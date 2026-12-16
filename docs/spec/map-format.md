@@ -1,0 +1,278 @@
+# Map file format (`.dungeondraft_map`)
+
+This document describes the map format as macDraft reads it and, from M5 on, writes it.
+
+Evidence levels:
+
+- **C** (confirmed): observed in real map files.
+- **D** (derived): known from behavioural analysis, not yet seen in a real file.
+- **A** (assumed): plausible, needs a test map.
+
+## 1. Container
+
+A UTF-8 JSON object, tab-indented, with a trailing newline.
+
+| Key | Type | Level | Meaning |
+|---|---|---|---|
+| `header` | object | C | Creation data, asset manifest, editor state |
+| `world` | object | C | The map |
+| `mod` | object | C | Data stored by mods, for example `.node_table`; absent in older files; preserve untouched |
+
+### Value encodings
+
+| Encoding | Example | Used for |
+|---|---|---|
+| Vector | `"Vector2( 10368, 11136 )"` | positions, scales, directions |
+| Vector list | `"PoolVector2Array( 0, 0, 640, -384 )"` | points, flat x/y sequence |
+| Byte list | `"PoolByteArray( 171, 0, 0, 83 )"` | terrain weights, bitmaps |
+| Integer list | `"PoolIntArray( -1, -1 )"` | floor cells |
+| Null in text | `"null"` | optional vectors |
+| Colour | `"ff6b3834"` | hex, **alpha first** (AARRGGBB); six digits mean opaque |
+| Id | `"5c"` | hexadecimal, lower case, no prefix |
+| Texture | `"res://packs/<pack id>/textures/…"` | see section 7 |
+
+Numbers may appear as integers or floats for the same field (`0`, `0.5`).
+Readers accept both.
+Angles are radians unless stated otherwise.
+
+### Coordinates
+
+- Origin is the top left corner, x points right, y points down.
+- One grid cell is **256 units**.
+  At 256 PPI one unit is one pixel.
+- Map size in units is `width * 256` by `height * 256`.
+
+## 2. `header`
+
+| Field | Level | Default if absent | Meaning |
+|---|---|---|---|
+| `creation_build` | C | – | Version string of the creating build |
+| `creation_date` | C | – | `year`, `month`, `day`, `weekday`, `dst`, `hour`, `minute`, `second` |
+| `uses_default_assets` | C | `false` | Whether built-in assets were enabled |
+| `asset_manifest` | C | – | List of packs enabled for the map |
+| `editor_state` | C | – | View and tool state |
+
+Each `asset_manifest` entry has `name`, `id`, `version`, `author`, `keywords`, `allow_3rd_party_mapping_software_to_read` and `custom_color_overrides` (`enabled`, `min_redness`, `min_saturation`, `red_tolerance`).
+`keywords` and the third-party flag are missing in older files.
+Packs are matched by `id`.
+A different `version` is a warning only.
+The manifest lists enabled packs, not used packs: it can be much longer than what the map needs.
+
+`editor_state` contains `current_level`, `camera_position`, `camera_zoom`, `guide_position`, `trace_image`, `color_palettes`, `object_tags_memory`, `scatter_tags_memory`, `object_library_memory`, `scatter_library_memory`, `path_library_memory`, `sharpen_fonts`.
+
+- `camera_zoom` is units per screen pixel: larger values show more of the map.
+- `trace_image` is `null` or holds `image` (path), `scale`, `opacity`, `position` (D).
+  It is never exported.
+- `color_palettes` holds lists of colours: `object_custom_colors`, `scatter_custom_colors`, `light_colors`, `grid_colors`, `deep_water_colors`, `shallow_water_colors`, `cave_ground_colors`, `cave_wall_colors`.
+- `object_tags_memory` and `scatter_tags_memory` hold `set` and `tags`.
+- The library memories hold `mode`, `scroll`, `selected`, `search_strictness`.
+
+macDraft uses only `current_level` and the camera, and preserves the rest.
+
+## 3. `world`
+
+| Field | Level | Default | Meaning |
+|---|---|---|---|
+| `format` | C | – | Format version, currently `3` |
+| `width`, `height` | C | – | Size in grid cells |
+| `next_node_id` | C | – | Next free element id (hex) |
+| `next_prefab_id` | C | – | Next free prefab id (hex) |
+| `msi` | C | – | Parameters of the organic outline distortion, section 6 |
+| `grid` | C | – | `color`, `texture` |
+| `building_wear` | C | built-in wear | Texture multiplied onto floors, walls and caves; `null` means none |
+| `wall_shadow` | C | `true` | Shadow default for new walls; cave walls never have a shadow |
+| `object_shadow` | C | `true` | Shadow default for new objects |
+| `trace_image_visible` | C | `true` | Editor only |
+| `embedded` | C | empty | Embedded images by name |
+| `levels` | C | – | Levels by index `"0"`, `"1"`, …; index 0 is the topmost list entry |
+
+An `embedded` entry (D) has `width`, `height`, `format` (`raw` = RGBA8 pixels, `png`; default `raw`) and `data` (Base64).
+Elements refer to it as `embedded://<name>`.
+
+**Older formats:** below format 3 the `wall_id` of a portal is decimal instead of hexadecimal (D).
+Other differences are unknown.
+macDraft opens older files with a warning and refuses files with a higher `format` than it knows.
+
+## 4. Level
+
+| Field | Level | Section |
+|---|---|---|
+| `label` | C | Display name |
+| `environment` | C | `baked_lighting` (bool), `ambient_light` (colour) |
+| `layers` | C | User layers: number → name |
+| `shapes` | C | 5.1 |
+| `tiles` | C | 5.1 |
+| `patterns` | C (empty) | 5.2, optional |
+| `walls` | C | 5.3 |
+| `portals` | C (empty) | 5.4, free-standing only |
+| `cave` | C | 5.5 |
+| `terrain` | C | 5.6 |
+| `water` | C | 5.7 |
+| `materials` | C (empty) | 5.8 |
+| `paths` | C | 5.9 |
+| `objects` | C | 5.10 |
+| `lights` | C (empty) | 5.11 |
+| `roofs` | C | 5.12, optional |
+| `texts` | C (empty) | 5.13, optional |
+
+`ambient_light` is authoritative on load.
+`baked_lighting` records whether lights were visible and is not evaluated on load.
+
+### Layers
+
+Fixed layers are not stored: -500 Terrain, -300 Caves, -200 Floor, 0 Water, 500 Portals, 600 Walls, 800 Roofs.
+Default user layers: -400 Below Ground, -100 Below Water, 100 to 400 User Layer 1 to 4, 700 Above Walls, 900 Above Roofs.
+
+### Fields shared by placed elements
+
+| Field | Meaning |
+|---|---|
+| `node_id` | Hex id, unique in the map; missing or duplicate: assign a new one |
+| `prefab_id` | Optional; groups elements placed as one prefab |
+| `locked` | Optional bool; protects against editing |
+
+List order is drawing order within a layer: later entries are on top.
+
+## 5. Elements
+
+### 5.1 Building floors: `shapes` and `tiles`
+
+`shapes.polygons` is a list of vector lists: the outlines of all floors after merging.
+`shapes.walls` lists the ids of the walls generated from them, as **decimal** integers (D), unlike every other id.
+
+`tiles` describes the floor texture per cell, row by row:
+
+| Field | Meaning |
+|---|---|
+| `cells` | `width * height` integers; `-1` is empty, others are keys of `lookup` |
+| `colors` | `width * height` colours; absent: default colour of the tileset |
+| `lookup` | Number → texture path |
+
+Numbers in `cells` are only valid together with the `lookup` of the same file.
+`tiles` may be a plain integer-list string in very old files (D).
+Cells are visible only inside the polygons.
+
+### 5.2 `patterns` (D)
+
+`position`, `shape_rotation`, `scale` (default `1, 1`), `points`, `layer`, `color`, `outline` (bool), `texture`, `rotation`.
+`shape_rotation` turns the shape, `rotation` only the texture.
+
+### 5.3 `walls`
+
+| Field | Meaning |
+|---|---|
+| `points` | Absolute map coordinates |
+| `texture`, `color` | Texture and tint |
+| `loop` | Closed outline |
+| `type` | `0` generated by a building, `1` drawn manually, `2` cave (never stored) |
+| `joint` | `0` sharp, `1` bevel, `2` round |
+| `normalize_uv` | Texture coordinates follow the line length |
+| `shadow` | Default `true` |
+| `portals` | Portals anchored in this wall |
+
+### 5.4 Portals
+
+Same fields for anchored and free-standing portals: `position`, `rotation`, `scale`, `direction`, `texture`, `radius`, `point_index`, `wall_id`, `wall_distance`, `closed`.
+
+- `direction` is the unit vector along the wall.
+  The opening spans `position ± direction * radius`.
+- `point_index` is the wall segment.
+  `wall_distance` is that index plus the fraction along the segment.
+- `closed` means the portal blocks light.
+- For free-standing portals `wall_id` is the hex form of -1 (`ffffffff`).
+
+### 5.5 `cave`
+
+`bitmap`, `entrance_bitmap` (optional), `ground_color`, `wall_color`, `texture` (floor; the wall texture is the file with `floor` replaced by `wall`).
+
+Both bitmaps have `(4*width + 3) * (4*height + 3)` bits, row by row, least significant bit first.
+Byte length is `floor(bits / 8) + 1`.
+An `entrance_bitmap` of the wrong length is ignored with a warning.
+The grid has a margin of one cell on each side; the cell size is 64 units.
+
+### 5.6 `terrain`
+
+| Field | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Off means the level is transparent here |
+| `expand_slots` | `false` | Eight instead of four textures |
+| `smooth_blending` | `false` | Linear blend instead of height blend |
+| `texture_1` … `texture_4` | – | Slots 1 to 4 |
+| `texture_5` … `texture_8` | – | Only with `expand_slots` |
+| `splat` | – | Weights of slots 1 to 4 |
+| `splat2` | – | Weights of slots 5 to 8, only with `expand_slots` |
+
+A weight map has `4*width` by `4*height` samples with four bytes each, row by row.
+Byte length is `width * height * 64`.
+A slot may name a texture that has no weight anywhere; a missing texture is only a problem if its slot is used.
+
+### 5.7 `water` (contents D)
+
+`disable_border` (bool, default `false`) and optionally `tree`.
+A tree node has `ref`, `polygon`, `join`, `end`, `is_open`, `deep_color`, `shallow_color`, `blend_distance` (in cells) and `children`.
+The root has no polygon.
+Children alternate between areas and holes.
+Older files keep the two colours and the distance once, next to `tree`.
+
+### 5.8 `materials` (D)
+
+Layer number → list of `bitmap`, `texture`, `smooth`.
+The bitmap has `(2*width + 3) * (2*height + 3)` bits, encoded like caves, with a cell size of 128 units.
+The border texture is the file with `_tile` replaced by `_border`.
+
+### 5.9 `paths`
+
+| Field | Meaning |
+|---|---|
+| `position`, `rotation`, `scale` | Placement |
+| `edit_points` | Control points relative to `position` |
+| `smoothness` | 0 to 1 |
+| `texture`, `width`, `layer` | Appearance; width in units |
+| `fade_in`, `fade_out` | Transparent ends |
+| `grow`, `shrink` | Width tapers at start or end |
+| `block_light` | Default `false` |
+| `loop` | Closed path |
+
+Paths with fewer than two points are ignored.
+
+### 5.10 `objects`
+
+`position` (centre), `rotation`, `scale`, `mirror` (flip x), `texture`, `layer`, `shadow` (default `true`), `block_light` (default `false`), `custom_color` (optional).
+
+### 5.11 `lights` (D)
+
+`position`, `rotation`, `range` (radius in cells), `intensity`, `color`, `texture`, `shadows`.
+
+### 5.12 `roofs`
+
+`shade` (bool), `shade_contrast` (0 to 1), `sun_direction` (**degrees**) and the list `roofs` with `position`, `rotation`, `scale`, `points` (ridge line), `texture` (the `tiles` file), `width` (ridge to eave) and `type` (`0` gable, `1` hip, `2` dormer).
+
+### 5.13 `texts` (D)
+
+`text`, `position`, `font_name`, `font_size`, `font_color`, `box_shape` (`0` none, `1` square, `2` rounded).
+With a box also `box_border_width`, `box_background_color`, `box_border_color`.
+
+## 6. Organic outline distortion (`msi`)
+
+`offset_map_size` (512), `max_offset_distance` (0.2), `cell_size` (64), `seed` (hex).
+Caves, materials and water brushes move their outline points by offsets from a square table filled with pseudo-random vectors, measured in cells of the bitmap.
+The table must be reproduced exactly, otherwise cave outlines differ from the original: see [DEC-008](../decisions/008-reproduce-legacy-random-numbers.md).
+
+## 7. Texture references
+
+| Prefix | Source | Handling |
+|---|---|---|
+| `res://packs/<id>/` | Asset pack | Look up in the pack library |
+| `res://textures/` | Built-in asset | Not available, see [DEC-004](../decisions/004-only-user-supplied-assets.md) |
+| `embedded://` | `world.embedded` | Decode from the map |
+
+Derived files (wall end, cave wall, roof parts, material border) are never stored in the map.
+
+## 8. Rules for writing (M5)
+
+1. Unknown fields, field order and number notation stay as read.
+2. Elements that were not edited are written unchanged.
+3. Unresolvable texture paths are kept.
+   The original drops such objects when loading; macDraft must not.
+4. Write to a temporary file, then replace the target.
+   Keep a backup of the previous version.

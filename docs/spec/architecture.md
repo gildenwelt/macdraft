@@ -1,0 +1,82 @@
+# Architecture
+
+```
+platforms/macos/          SwiftUI app: windows, menus, dialogs, input
+        │  UniFFI
+crates/macdraft-app/      facade: sessions, jobs, settings, view model
+        │
+crates/macdraft-render/   wgpu renderer for screen and export
+        │
+crates/macdraft-core/     map format, packs, asset index, geometry, scene
+```
+
+Dependencies point downwards only.
+Reasons: [DEC-001](../decisions/001-rust-core-with-swiftui.md), [DEC-002](../decisions/002-one-renderer.md).
+
+## Modules
+
+| Crate | Module | Task |
+|---|---|---|
+| core | `variant` | Parse and write text-encoded vectors, lists and colours |
+| core | `map` | Lossless document and typed view of it |
+| core | `pack` | Read archives and descriptions |
+| core | `library` | Index of all packs, resolve texture paths, companion files |
+| core | `geometry` | Smoothing, strips, outlines, roofs, clipping; no GPU types |
+| core | `scene` | Ordered drawing list of a level, plus problems found |
+| render | `textures` | Decode, mipmaps, memory limit |
+| render | `passes` | Terrain, sprites, strips, areas, water, lighting, filters |
+| render | `export` | Tiled rendering, PNG and WebP writers |
+| app | `session` | One open map |
+| app | `jobs` | Background work with progress and cancellation |
+
+A command line tool in `macdraft-app` inspects maps and packs and exports images.
+It serves tests and diagnosis.
+
+## Data flow
+
+1. The app opens a file.
+   `map` reads it into a document and typed elements.
+2. `library` resolves all texture paths.
+   Unresolved ones become problems.
+3. `scene` builds the drawing list for the chosen level.
+4. The renderer draws the visible part, or tile by tile for an export.
+
+The scene is immutable.
+A change of level, pack or option creates a new one.
+
+## Interface to Swift
+
+- Coarse-grained: open, describe, set view, draw, export, cancel.
+  No single elements cross the boundary while drawing.
+- Swift owns the `CAMetalLayer` and passes its pointer and size.
+  Rust draws into it.
+  Swift guarantees that the layer outlives the renderer.
+- Errors are typed.
+  The app turns them into localised text.
+  German and English are planned.
+
+## Threads
+
+- Drawing runs on one dedicated render thread.
+  The main thread never waits for decoding or export.
+- Image decoding uses a worker pool.
+  Until a texture is ready, a lower resolution or a neutral area is shown and replaced later.
+- An export uses its own render target and waits until all required textures are complete.
+
+## Memory
+
+- Packs are memory-mapped.
+  Only the file table is kept, see [DEC-006](../decisions/006-index-packs-lazily.md).
+- Textures have a fixed budget, by default one quarter of the physical memory and at most 4 GB.
+  The least recently used are dropped first.
+- The pack index is cached in the app's cache folder, keyed by path, size and modification date.
+
+## File access
+
+The user chooses pack folders and maps in system dialogs.
+The app stores security-scoped bookmarks so that access also works if the app is sandboxed later.
+
+## Build
+
+Cargo workspace, Swift package and a Makefile as the single entry point: core tests run on Linux and macOS, the app builds on macOS only.
+Renderer tests run without a screen, on Linux with a software Vulkan driver.

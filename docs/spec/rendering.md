@@ -1,0 +1,196 @@
+# Rendering
+
+This document describes what a map looks like, independent of any implementation.
+Evidence levels as in [map-format.md](map-format.md).
+Everything marked D is verified against reference images before the milestone that implements it is accepted.
+
+## 1. Drawing order
+
+Elements are sorted by layer number, then by kind, then by list order:
+
+1. terrain
+2. caves
+3. building floors
+4. water
+5. patterns
+6. materials
+7. paths
+8. objects
+9. portals
+10. walls
+11. roofs
+
+| Layer | Fixed content |
+|---|---|
+| -500 | Terrain |
+| -300 | Cave floor |
+| -200 | Building floors |
+| 0 | Water |
+| 500 | Free-standing portals |
+| 599 | Manual walls, cave walls, shadows of building and manual walls |
+| 600 | Building walls, anchored portals |
+| 800 | Roofs |
+| 900 | Grid, below user content on the same layer |
+| 1000 | Lighting |
+| above all | Texts, not affected by lighting |
+
+On export the grid lies above the whole source level and is not lit.
+On screen it is lit.
+macDraft uses the export behaviour in both places, so the screen matches the exported image.
+
+## 2. Sampling and colour
+
+- Blending happens on the stored sRGB values, without conversion to linear light.
+- Seamless textures repeat: terrain, paths, walls, caves, roofs, materials, patterns.
+  Others clamp.
+- The original filters bilinearly, and recoloured objects not at all.
+  macDraft adds mipmaps when shrinking to avoid flicker, and records this as an intended difference.
+
+## 3. Elements
+
+### Terrain
+
+Each texture is tiled at native size from the map origin.
+Weights are interpolated bilinearly across the map.
+
+- **Height blend** (default): the height of a slot is texture alpha times weight.
+  Only slots within 0.04 of the greatest height contribute, in proportion to how far they exceed that threshold.
+- **Smooth blend**: sum of colour times weight.
+  With eight slots the result is divided by the sum of the weights.
+
+The result is opaque.
+Terrain alpha is height, never transparency.
+
+### Objects
+
+The image is centred on `position`, then mirrored, scaled and rotated.
+The shadow is the same silhouette in black at 18 % opacity, directly below its object.
+It is larger than the image by 32 image pixels per axis in total, before the scale of the object is applied.
+
+**Recolouring** applies only to objects with `custom_color`.
+A pixel is recoloured if green and blue differ by at most `red_tolerance`, the value `1 - (green + blue) / 2` is at least `min_saturation`, and `red - (green + blue) / 2` is greater than `min_redness`.
+The new colour is the custom colour times the red value.
+If the perceived brightness of the original exceeds one third, the excess is mixed in as white.
+Custom alpha multiplies the pixel alpha.
+Defaults: tolerance 0.04, saturation 0, redness 0.1, unless the pack overrides them.
+
+### Paths
+
+1. With exactly two control points, insert their midpoint.
+2. Smooth by corner cutting.
+   Cut distance is `0.05 + 0.2 * smoothness` of each segment.
+   Number of rounds by control point count: 4 up to 10, 3 up to 30, 2 up to 100, 1 above.
+   End points of open paths stay fixed.
+3. Draw a textured strip of the given width.
+   The texture repeats along the length and keeps its aspect ratio relative to the width.
+
+Fades run over the first and last tenth of the length.
+`grow` and `shrink` taper the width to zero over one third of the points, at most 50 points, with an ease-in-out curve.
+
+### Walls
+
+A strip as wide as the texture is high, tinted with `color` and multiplied by the wear texture.
+Portals cut openings; wall points inside an opening are skipped.
+Open ends and both sides of an opening get the end texture, mirrored at the start.
+The shadow is a soft strip of twice the width, drawn only if `shadow` is set.
+Cave walls have neither shadow nor end texture.
+
+### Portals
+
+The image is centred on `position` and rotated.
+A portal without image is only an opening.
+
+### Building floors
+
+Cells are drawn with their tileset, tinted with the cell colour, multiplied by the wear texture at double size, and clipped to the floor polygons.
+Tilesets of type `custom_color` recolour only reddish pixels, with a soft transition.
+
+Smart tilesets choose the tile by its neighbours of the same tileset.
+With bits for up 2, left 8, centre 16, right 32 and down 128, the lower half of the image is laid out as follows:
+
+| Row | Column 0 | Column 1 | Column 2 | Column 3 |
+|---|---|---|---|---|
+| 3 | full | full | full | 186 |
+| 4 | 176 | 56 | 184 | 152 |
+| 5 | 178 | 24 | 18 | 146 |
+| 6 | 146 | 144 | 48 | 154 |
+| 7 | 50 | 58 | 56 | 26 |
+
+Rows 0 to 2 are full tiles.
+"Full" means all eight neighbours are present; 186 is the tile for four straight neighbours with at least one corner missing.
+Corners count only if both adjacent straight neighbours are present.
+Double smart tilesets repeat the layout in columns 4 to 7.
+If several tiles fit, the original picks one at random and does not store it, see [DEC-009](../decisions/009-deterministic-tile-variation.md).
+
+### Patterns
+
+The texture is tiled at native size in the local space of the shape and turned by `rotation`.
+Colour tints the whole pattern, or only reddish pixels for colourable textures.
+Simple tilesets used as patterns are also multiplied by the wear texture.
+`outline` adds a thin border line.
+
+### Caves and materials
+
+The outline follows from the bitmap: each group of four neighbouring points forms a cell whose shape depends on which points are set, with cuts at the middle of the edges.
+Points are then moved by the distortion table, caves fully and materials by half.
+Adjacent cells are merged.
+
+- Caves: tiled floor with `ground_color`, times wear.
+  Walls run along the outline with `wall_color`, except where the entrance bitmap opens them or building floors cover them.
+  At entrances the floor fades out.
+- Materials: tiled texture with a border strip along the outline.
+  `smooth` rounds the outline once.
+- Colours apply only to colourable cave textures.
+
+### Water
+
+Colour runs from `shallow_color` at the shore to `deep_color` at `blend_distance` cells from it.
+Alpha of both colours makes water transparent.
+The ground below is slightly distorted, and dark ground darkens the water.
+The original animates the distortion; macDraft draws one fixed state so that exports are reproducible.
+Unless disabled, the shore has a border line and a ripple line 96 units further in.
+
+### Roofs
+
+Along the ridge line each segment has two sloping sides of `width`, joined at bends.
+Hip roofs shorten the ridge by `width` at both ends and close it with triangles.
+Dormers are open at one end.
+Order: sides, hip faces, ridge, eave edge, hip lines.
+With `shade`, a side facing the sun is bright and the opposite side is darkened by `shade_contrast`.
+The eave edge is always darkened by the full contrast, even without `shade`.
+
+### Grid
+
+Lines of 8 units on every cell border, including the outer ones, tinted with `grid.color`.
+The pattern is chosen by the name of the grid texture: `dashes`, `dotted_line`, `narrow_line`, `thick_line`.
+
+### Texts
+
+Drawn at four times `font_size` in map units.
+Missing fonts fall back to a system font and are reported.
+
+## 4. Lighting
+
+The finished image of a level is multiplied by the sum of ambient light and all lights.
+A light contributes colour times intensity times its image.
+The image covers `512 * range` units.
+Lights with `shadows` are blocked by walls (centre line), closed portals, and objects and paths with `block_light`.
+
+## 5. Helper textures
+
+Wear, wall shadow, water border, ripple, outline and grid patterns are built-in assets of the original.
+macDraft generates its own replacements: see [DEC-004](../decisions/004-only-user-supplied-assets.md).
+The wear replacement is neutral, so floors and walls can look slightly brighter than in the original.
+
+## 6. Export
+
+- Image size is cells times PPI, or the chosen crop area.
+- Presets: 256 best quality, 128 half, 300 commercial print, 70 Roll20, 54 TV 40", 80 TV 55".
+- The image is rendered in tiles and written row by row.
+  Tile borders must not be visible.
+- PNG stores the physical resolution.
+  Areas without content stay transparent.
+- WebP allows at most **16383 pixels** per side.
+  The largest possible PPI is `floor(16383 / cells of the longer side)`, for example 204 for 80 cells and 195 for 84 cells.
+- Export composition, in this order: source level with its lighting, brightness and blur, overlay level with opacity and its own lighting, grid, texts, camera filter.
+- Camera filters: none; printer-friendly (brightened greyscale); sepia (tinted greyscale with darkened edges).

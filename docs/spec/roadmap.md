@@ -1,0 +1,76 @@
+# Roadmap
+
+A milestone is finished when its acceptance criteria are met.
+
+## Version 1: display and export
+
+### M1 Formats
+
+Read maps and packs; command line tool for inspection.
+
+- All maps of the local corpus open without error, and writing them back in memory yields the same JSON content.
+- All packs of the corpus are indexed.
+  Damaged archives give an error, never a crash (fuzz tests).
+- The tool lists levels, element counts, used packs and missing textures.
+
+### M2 Renderer
+
+Terrain, objects, paths, walls, portals, roofs, grid, shadows, recolouring.
+
+- Reference images show no relevant difference side by side.
+  Measured differences and their causes are documented.
+- Tile borders are invisible: tiled and untiled rendering are identical.
+
+### M3 macOS app
+
+REQ-001 to REQ-005, REQ-007 (grid), REQ-008, REQ-009, REQ-011.
+First usable version.
+
+- A real map with several hundred objects opens in under three seconds with a warm pack index.
+- Zooming and panning run at 60 frames per second on an Apple M1.
+
+### M4 Complete display
+
+Floors, patterns, caves, materials, water, lights, texts, several levels: REQ-006, rest of REQ-007, REQ-010.
+Version 1 is finished.
+
+- The test map of each element type matches its reference image as in M2.
+- REQ-011 reports nothing for maps of the corpus.
+
+## Version 2: editing
+
+### M5 Edit and save
+
+Selection, objects, paths, walls, portals, terrain, undo, backups, replacing missing assets.
+
+- A map saved by macDraft opens in the original program and looks the same.
+- An unchanged map is identical in content after saving.
+
+## Version 3: remaining tools
+
+### M6
+
+Buildings, caves, water, materials, patterns, lights, roofs, texts, scatter, prefabs, tags, trace image, map size, Universal VTT, JPEG, pack creation, map wizard.
+
+## Feature coverage
+
+| Feature of the original | Milestone |
+|---|---|
+| Open, recent maps, asset selection | M3 |
+| Zoom, pan, grid toggle | M3 |
+| PNG and WebP export, PPI presets, crop | M3 |
+| Lighting toggle, level switch, compare levels | M4 |
+| Export overlay, brightness, focus, camera filter | M4 |
+| New map, save, save as, automatic backups, undo and redo | M5 |
+| Select, move, rotate, scale, mirror, copy, delete, layer change | M5 |
+| Object tool with library, search and colours | M5 |
+| Path, wall and portal tool, edit points, snap | M5 |
+| Terrain brush, fill, biomes | M5 |
+| Building, cave, pattern, water, material, roof, text and light tool | M6 |
+| Scatter tool, prefabs, tags and tag sets | M6 |
+| Environment, map and level settings, grid style | M6 |
+| Trace image, change map size, map wizard | M6 |
+| JPEG and Universal VTT export | M6 |
+| Create asset packs | M6 |
+| Mods | not planned |
+| Update check through the original vendor | not planned |
