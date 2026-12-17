@@ -7,4 +7,4 @@ Tests with real files read the folder in the environment variable `MACDRAFT_CORP
 
 **Consequences:** continuous integration covers only synthetic cases.
 Before a release the corpus tests run locally.
-A missing corpus is reported as skipped, not as passed.
+Without the corpus these tests are listed as ignored, not as passed.

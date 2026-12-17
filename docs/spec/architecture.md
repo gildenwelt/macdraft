@@ -18,9 +18,12 @@ Reasons: [DEC-001](../decisions/001-rust-core-with-swiftui.md), [DEC-002](../dec
 | Crate | Module | Task |
 |---|---|---|
 | core | `variant` | Parse and write text-encoded vectors, lists and colours |
+| core | `json` | Write JSON in the notation of the original |
+| core | `texture` | Texture references and the names of companion files |
 | core | `map` | Lossless document and typed view of it |
 | core | `pack` | Read archives and descriptions |
 | core | `library` | Index of all packs, resolve texture paths, companion files |
+| core | `report` | Contents of a map, used packs, missing textures |
 | core | `geometry` | Smoothing, strips, outlines, roofs, clipping; no GPU types |
 | core | `scene` | Ordered drawing list of a level, plus problems found |
 | render | `textures` | Decode, mipmaps, memory limit |
@@ -29,8 +32,9 @@ Reasons: [DEC-001](../decisions/001-rust-core-with-swiftui.md), [DEC-002](../dec
 | app | `session` | One open map |
 | app | `jobs` | Background work with progress and cancellation |
 
-A command line tool in `macdraft-app` inspects maps and packs and exports images.
-It serves tests and diagnosis.
+A command line tool in `macdraft-app` inspects maps and packs, see [REQ-012](../requirements/012-inspect-from-command-line.md).
+From M2 on it also exports images.
+The crate `macdraft-fixtures` builds synthetic maps and packs and is used by tests only.
 
 ## Data flow
 
@@ -65,8 +69,8 @@ A change of level, pack or option creates a new one.
 
 ## Memory
 
-- Packs are memory-mapped.
-  Only the file table is kept, see [DEC-006](../decisions/006-index-packs-lazily.md).
+- Only the file table and metadata of packs are kept, see [DEC-006](../decisions/006-index-packs-lazily.md).
+  Contents are read by position, see [DEC-014](../decisions/014-read-packs-by-position.md).
 - Textures have a fixed budget, by default one quarter of the physical memory and at most 4 GB.
   The least recently used are dropped first.
 - The pack index is cached in the app's cache folder, keyed by path, size and modification date.

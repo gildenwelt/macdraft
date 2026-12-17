@@ -11,6 +11,7 @@ Evidence levels:
 ## 1. Container
 
 A UTF-8 JSON object, tab-indented, with a trailing newline.
+Empty objects and lists contain one empty line (C).
 
 | Key | Type | Level | Meaning |
 |---|---|---|---|
@@ -33,6 +34,7 @@ A UTF-8 JSON object, tab-indented, with a trailing newline.
 
 Numbers may appear as integers or floats for the same field (`0`, `0.5`).
 Readers accept both.
+The original writes at most six significant digits, with an exponent from one million upwards (`1e+06`) and below 0.0001 (C for plain numbers, D for exponents).
 Angles are radians unless stated otherwise.
 
 ### Coordinates

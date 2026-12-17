@@ -15,13 +15,14 @@ Code, comments, documentation and commit messages are in English.
 - Version 1 never writes to a map file (DEC-011).
 - No third-party artwork, code or shaders in the repository (DEC-004, DEC-010).
 - Maps and packs are untrusted input: no panics, checked ranges, bounded memory.
+- No `unsafe` code in the crates (DEC-014).
 - Anything that cannot be displayed is reported, never dropped silently (REQ-003, REQ-011).
 
 ## Documentation
 
 - Every functional change has a file in `docs/requirements/`, every non-obvious technical choice one in `docs/decisions/`.
   Numbers are consecutive.
-  Next free: **REQ-012**, **DEC-014**.
+  Next free: **REQ-013**, **DEC-015**.
 - Markdown files have one sentence per line: a line break after every full stop that ends a sentence, none within a sentence, no limit on line length.
   Further sentences of a list item are indented to stay in that item.
   Table cells use a semicolon instead of a full stop between sentences.
@@ -30,6 +31,7 @@ Code, comments, documentation and commit messages are in English.
 
 ## Tests
 
+- `make lint` and `make test` must pass without warnings before a change is finished.
 - Fixtures in the repository are synthetic (DEC-013).
 - Tests against real files use the directory in `MACDRAFT_CORPUS`.
-  Without it they are reported as skipped.
+  They are ignored by default and run with `make test-corpus`.

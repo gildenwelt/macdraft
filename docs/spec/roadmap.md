@@ -6,11 +6,11 @@ A milestone is finished when its acceptance criteria are met.
 
 ### M1 Formats
 
-Read maps and packs; command line tool for inspection.
+Read maps and packs; command line tool for inspection: REQ-012.
 
 - All maps of the local corpus open without error, and writing them back in memory yields the same JSON content.
 - All packs of the corpus are indexed.
-  Damaged archives give an error, never a crash (fuzz tests).
+  Damaged archives give an error, never a crash (randomised tests).
 - The tool lists levels, element counts, used packs and missing textures.
 
 ### M2 Renderer

@@ -1,1 +1,8 @@
 /INPUT
+
+/target/
+.DS_Store
+.build/
+.swiftpm/
+/.idea/
+/dist/
