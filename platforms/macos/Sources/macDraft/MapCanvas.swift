@@ -30,6 +30,12 @@ final class CanvasView: NSView {
     /// The pointer chooses or changes objects.
     private var isEditing = false
     private var isOverGrip = false
+    /// Where the pointer is, while it is above the map.
+    private var lastPoint: CGPoint?
+    /// The current scrolling changes the new object, not the view.
+    private var scrollsBrush = false
+    /// Movement on a trackpad that was too short for a step so far.
+    private var scrolled: CGFloat = 0
     private var observers: [NSObjectProtocol] = []
 
     private var density: CGFloat { window?.backingScaleFactor ?? 1 }
@@ -72,6 +78,9 @@ final class CanvasView: NSView {
         updateSize()
         connect()
         window.makeFirstResponder(self)
+        model.focusMap = { [weak self] in
+            self?.window?.makeFirstResponder(self)
+        }
         let center = NotificationCenter.default
         observers.append(
             center.addObserver(
@@ -141,6 +150,24 @@ final class CanvasView: NSView {
     private func updatePointer(_ event: NSEvent) {
         let at = pixel(event)
         model.pointer = session.cell(x: at.x, y: at.y)
+        lastPoint = at
+        hover(event)
+    }
+
+    /// Command turns snapping on or off as long as it is held.
+    private func invertsSnapping(_ event: NSEvent) -> Bool {
+        event.modifierFlags.contains(.command)
+    }
+
+    private func hover(_ event: NSEvent) {
+        if model.isPlacing, let lastPoint {
+            session.hover(x: lastPoint.x, y: lastPoint.y, invert: invertsSnapping(event))
+        }
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        hover(event)
+        super.flagsChanged(with: event)
     }
 
     override func updateTrackingAreas() {
@@ -159,6 +186,12 @@ final class CanvasView: NSView {
             NSCursor.crosshair.set()
             return
         }
+        if model.isPlacing {
+            NSCursor.crosshair.set()
+            // The arrow comes back with the first movement afterwards.
+            isOverGrip = true
+            return
+        }
         let at = pixel(event)
         let isOver = session.grip(x: at.x, y: at.y) != .nothing
         if isOver {
@@ -171,9 +204,56 @@ final class CanvasView: NSView {
 
     override func mouseExited(with event: NSEvent) {
         model.pointer = nil
+        lastPoint = nil
+        session.leave()
+        if isOverGrip {
+            NSCursor.arrow.set()
+        }
+    }
+
+    /// Control scales the object at the pointer, Option turns it.
+    private func scrollBrush(_ event: NSEvent) {
+        let isPrecise = event.hasPreciseScrollingDeltas
+        let steps: Double
+        if isPrecise {
+            if event.phase.contains(.began) {
+                scrolled = 0
+            }
+            scrolled += event.scrollingDeltaY / 4
+            steps = Double(scrolled.rounded(.towardZero))
+            scrolled -= CGFloat(steps)
+        } else {
+            // One for each notch. The system reports more if the wheel is fast.
+            let delta = event.scrollingDeltaY
+            steps = delta > 0 ? 1 : delta < 0 ? -1 : 0
+        }
+        guard steps != 0 else { return }
+        if event.modifierFlags.contains(.control) {
+            model.changeBrush { brush in
+                let percent = (brush.scale * 100).rounded()
+                let change = percent * (pow(isPrecise ? 1.01 : 1.05, steps) - 1)
+                // Small sizes have to change as well.
+                let visible = steps > 0 ? max(change, 1) : min(change, -1)
+                brush.scale = max((percent + visible).rounded(), 1) / 100
+            }
+        } else {
+            model.changeBrush { $0.rotation += steps * (isPrecise ? 1 : 5) }
+        }
     }
 
     override func scrollWheel(with event: NSEvent) {
+        // What follows after the fingers have left the trackpad belongs to the movement before.
+        let isMomentum = !event.momentumPhase.isEmpty
+        if !isMomentum {
+            let modifiers = event.modifierFlags.intersection([.control, .option])
+            scrollsBrush = model.isPlacing && !modifiers.isEmpty
+        }
+        if scrollsBrush {
+            if !isMomentum {
+                scrollBrush(event)
+            }
+            return
+        }
         let isPrecise = event.hasPreciseScrollingDeltas
         if event.modifierFlags.contains(.command) {
             let at = pixel(event)
@@ -204,6 +284,9 @@ final class CanvasView: NSView {
             let at = pixel(event)
             dragStart = event.locationInWindow
             session.beginArea(x: at.x, y: at.y)
+        } else if model.isPlacing {
+            let at = pixel(event)
+            model.edit { $0.place(x: at.x, y: at.y, invert: invertsSnapping(event)) }
         } else {
             let at = pixel(event)
             isEditing = true
@@ -214,13 +297,17 @@ final class CanvasView: NSView {
     override func mouseDragged(with event: NSEvent) {
         if isEditing {
             let at = pixel(event)
-            session.drag(x: at.x, y: at.y, snap: event.modifierFlags.contains(.shift))
+            session.drag(
+                x: at.x, y: at.y, steps: event.modifierFlags.contains(.shift),
+                invert: invertsSnapping(event))
             updatePointer(event)
         } else if isSpaceDown {
             drag(event)
         } else if dragStart != nil {
             let at = pixel(event)
             _ = session.extendArea(x: at.x, y: at.y)
+            updatePointer(event)
+        } else {
             updatePointer(event)
         }
     }
@@ -261,7 +348,7 @@ final class CanvasView: NSView {
     override func rightMouseUp(with event: NSEvent) {
         if isSpaceDown {
             NSCursor.openHand.set()
-        } else if model.isChoosing {
+        } else if model.isChoosing || model.isPlacing {
             NSCursor.crosshair.set()
         } else {
             NSCursor.arrow.set()
@@ -281,6 +368,8 @@ final class CanvasView: NSView {
     private static let space: UInt16 = 49
     private static let escape: UInt16 = 53
     private static let deleteKeys: Set<UInt16> = [51, 117]
+    /// In degrees.
+    private static let turns: [String: Double] = [",": -15, ".": 15]
     /// Columns and rows for left, right, down and up.
     private static let arrows: [UInt16: (Double, Double)] = [
         123: (-1, 0), 124: (1, 0), 125: (0, 1), 126: (0, -1),
@@ -299,6 +388,8 @@ final class CanvasView: NSView {
             session.cancelEditing()
         } else if Self.deleteKeys.contains(event.keyCode) {
             delete(nil)
+        } else if model.isPlacing, let turn = Self.turns[event.charactersIgnoringModifiers ?? ""] {
+            model.changeBrush { $0.rotation += turn }
         } else if let (columns, rows) = Self.arrows[event.keyCode] {
             let step = event.modifierFlags.contains(.shift) ? 1 : 0.125
             model.edit { $0.shiftChosen(columns: columns * step, rows: rows * step) }

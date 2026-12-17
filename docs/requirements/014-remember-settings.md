@@ -8,6 +8,7 @@
 - On another screen and in a window of another size, the same place is in the middle at the same size.
 - Levels that no longer exist and impossible numbers are ignored.
 - Pack folders, preferred packs and the values of the export dialog are kept as well.
+- Favourite objects, the objects placed last and snapping are kept too.
 - The files lie in `~/.config/macdraft`, see [DEC-025](../decisions/025-settings-as-json-files.md).
 - Files that cannot be read or written are named in the settings window.
 

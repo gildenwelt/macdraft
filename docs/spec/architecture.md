@@ -25,6 +25,7 @@ Reasons: [DEC-001](../decisions/001-rust-core-with-swiftui.md), [DEC-002](../dec
 | core | `map` | Lossless document and typed view of it |
 | core | `pack` | Read archives and descriptions |
 | core | `library` | Index of all packs, resolve texture paths, companion files |
+| core | `browse` | Find objects in the packs by words, pack and tag |
 | core | `edit` | Changes of objects and their opposites, see [DEC-030](../decisions/030-edits-with-opposites.md) |
 | core | `pick` | Objects at a point or in a rectangle |
 | core | `report` | Contents of a map, used packs, missing textures |
@@ -44,6 +45,7 @@ Reasons: [DEC-001](../decisions/001-rust-core-with-swiftui.md), [DEC-002](../dec
 | app | `workspace` | What all windows share: device, packs, memory |
 | app | `session` | One open map in one window, drawing thread |
 | app | `editing` | Selection, pointer, undo |
+| app | `placing` | Library of objects, object at the pointer, snapping |
 | app | `save` | Copy of the previous version |
 | app | `settings` | Settings and the last view of each map, see [DEC-025](../decisions/025-settings-as-json-files.md) |
 | app | `export_job` | One export of one or more levels in the background: progress, cancellation |

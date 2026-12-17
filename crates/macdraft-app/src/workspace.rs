@@ -228,7 +228,7 @@ impl Workspace {
         file
     }
 
-    pub(crate) fn library(&self) -> Option<Arc<Library>> {
+    pub fn library(&self) -> Option<Arc<Library>> {
         lock(&self.inner.packs).library.clone()
     }
 

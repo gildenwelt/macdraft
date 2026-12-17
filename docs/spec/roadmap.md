@@ -54,7 +54,8 @@ Selection, objects, paths, walls, portals, terrain, undo, backups, writing repla
 It is built in steps:
 
 - **M5a Objects:** select, change, undo, save with a backup, write replaced textures into the map: REQ-018, REQ-019, rest of REQ-017.
-- Further steps: new objects from the packs, paths, walls, portals, terrain, snapping, new maps.
+- **M5b New objects:** library, placing, colours, snapping: REQ-020, REQ-021.
+- Further steps: paths, walls, portals, terrain, new maps.
 
 Criteria for all steps:
 

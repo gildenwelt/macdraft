@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use macdraft_core::replace::Replacements;
+use macdraft_core::texture::TextureRef;
 use macdraft_render::{Composition, Filter};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -22,6 +23,8 @@ const MAPS: &str = "maps.json";
 const MAX_FILE: u64 = 16 << 20;
 /// Of more maps the ones used last are kept.
 const MAX_MAPS: usize = 500;
+/// Of more objects the ones placed last are kept.
+const MAX_RECENT: usize = 100;
 /// Time between a change and writing it.
 const DELAY: Duration = Duration::from_secs(1);
 
@@ -122,6 +125,10 @@ struct State {
     folders: Vec<PackFolder>,
     preferred: BTreeMap<String, String>,
     export: ExportDefaults,
+    /// Newest first, as the next ones.
+    favorites: Vec<TextureRef>,
+    recent: Vec<TextureRef>,
+    snaps: bool,
     maps: HashMap<String, MapState>,
     /// Values that the files do not have yet, by key.
     changed: Map<String, Value>,
@@ -165,6 +172,9 @@ impl Settings {
                     take(&mut values, "pack_folders", &mut state.folders, &mut wrong);
                     take(&mut values, "preferred_packs", &mut state.preferred, &mut wrong);
                     take(&mut values, "export", &mut state.export, &mut wrong);
+                    take(&mut values, "favorite_objects", &mut state.favorites, &mut wrong);
+                    take(&mut values, "recent_objects", &mut state.recent, &mut wrong);
+                    take(&mut values, "snap", &mut state.snaps, &mut wrong);
                     if !wrong.is_empty() {
                         let text = format!("{SETTINGS}: {} cannot be used", wrong.join(", "));
                         state.problems.insert(SETTINGS, text);
@@ -235,6 +245,50 @@ impl Settings {
                 state.export = export;
             });
         }
+    }
+
+    /// Objects that the user wants to find again, newest first.
+    pub fn favorite_objects(&self) -> Vec<TextureRef> {
+        lock(&self.inner.state).favorites.clone()
+    }
+
+    pub fn set_favorite_object(&self, texture: TextureRef, is_favorite: bool) {
+        self.change(|state| {
+            state.favorites.retain(|known| *known != texture);
+            if is_favorite {
+                state.favorites.insert(0, texture);
+            }
+            state.changed.insert("favorite_objects".into(), json!(state.favorites));
+        });
+    }
+
+    /// Objects placed last, on any map.
+    pub fn recent_objects(&self) -> Vec<TextureRef> {
+        lock(&self.inner.state).recent.clone()
+    }
+
+    pub fn add_recent_object(&self, texture: TextureRef) {
+        if lock(&self.inner.state).recent.first() == Some(&texture) {
+            return;
+        }
+        self.change(|state| {
+            state.recent.retain(|known| *known != texture);
+            state.recent.insert(0, texture);
+            state.recent.truncate(MAX_RECENT);
+            state.changed.insert("recent_objects".into(), json!(state.recent));
+        });
+    }
+
+    /// Whether objects snap to the grid (REQ-021).
+    pub fn snaps(&self) -> bool {
+        lock(&self.inner.state).snaps
+    }
+
+    pub fn set_snaps(&self, snaps: bool) {
+        self.change(|state| {
+            state.snaps = snaps;
+            state.changed.insert("snap".into(), json!(snaps));
+        });
     }
 
     pub fn map(&self, file: &str) -> Option<MapState> {
@@ -415,6 +469,14 @@ mod tests {
         settings.set_preferred_packs([("id".into(), "/file".into())].into());
         let export = ExportDefaults { format: "webp".into(), ppi: 70, quality: 5, lossless: true };
         settings.set_export(export.clone());
+        let object = |number: usize| TextureRef::new(format!("res://{number}.png"));
+        for number in (0..150).chain([100]) {
+            settings.add_recent_object(object(number));
+        }
+        settings.set_favorite_object(object(1), true);
+        settings.set_favorite_object(object(2), true);
+        settings.set_favorite_object(object(1), false);
+        settings.set_snaps(true);
         settings.set_map("/map", state(3));
         settings.save();
 
@@ -423,6 +485,9 @@ mod tests {
         assert_eq!(again.pack_folders(), folders);
         assert_eq!(again.preferred_packs()["id"], "/file");
         assert_eq!(again.export(), export);
+        let recent = again.recent_objects();
+        assert_eq!((recent.len(), &recent[..2]), (100, &[object(100), object(149)][..]));
+        assert!(again.snaps() && again.favorite_objects() == [object(2)]);
         assert_eq!(again.map("/map"), Some(state(3)));
         assert_eq!(again.map("/other"), None);
     }

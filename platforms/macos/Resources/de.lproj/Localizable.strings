@@ -189,6 +189,30 @@
 "Write into Map" = "In die Karte übernehmen";
 "Other programs show them as well once the map is saved" = "Auch andere Programme zeigen sie, sobald die Karte gesichert ist";
 "Only macDraft shows them until you write them into the map." = "Nur macDraft zeigt sie, bis du sie in die Karte übernimmst.";
+"Show" = "Anzeigen";
+"On this map" = "Auf dieser Karte";
+"All objects" = "Alle Objekte";
+"Recently used" = "Zuletzt benutzt";
+"Favorites" = "Favoriten";
+"Tag" = "Schlagwort";
+"All tags" = "Alle Schlagwörter";
+"Remove Tag" = "Schlagwort entfernen";
+"Search Tags" = "Schlagwörter durchsuchen";
+"No fitting objects" = "Keine passenden Objekte";
+"%lld objects" = "%lld Objekte";
+"%lld objects not available" = "%lld Objekte nicht verfügbar";
+"No pack in your folders contains them." = "Kein Pack in deinen Ordnern enthält sie.";
+"Favorite" = "Favorit";
+"Add to Favorites" = "Zu Favoriten hinzufügen";
+"Remove from Favorites" = "Aus Favoriten entfernen";
+"Mirrored" = "Gespiegelt";
+"Snap to Grid" = "Am Raster einrasten";
+"Color" = "Farbe";
+"Click to place. Control and the mouse wheel change the size, Option and the wheel the angle." = "Klicken setzt das Objekt. Ctrl und Mausrad ändern die Größe, Option und Mausrad den Winkel.";
+"Stop Placing" = "Setzen beenden";
+"Object Library" = "Objektbibliothek";
+"Objects" = "Objekte";
+"Find objects and place them on the map" = "Objekte suchen und auf die Karte setzen";
 
 /* Kinds of elements that are incomplete. */
 "kind.caves" = "Höhlen";

@@ -244,6 +244,10 @@ Paths with fewer than two points are ignored.
 
 `position` (centre), `rotation`, `scale`, `mirror` (flip x, decides alone), `texture`, `layer`, `shadow` (default `true`), `block_light` (default `false`), `custom_color` (optional).
 
+The original writes the fields in this order, followed by `node_id`.
+Every object that can be recoloured has a `custom_color` (C).
+Most objects are on layer 100.
+
 ### 5.11 `lights` (D)
 
 `position`, `rotation`, `range` (radius in cells), `intensity`, `color`, `texture`, `shadows`.

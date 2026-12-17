@@ -31,7 +31,7 @@ enum Preparation {
 impl Key {
     pub fn new(batch: &Batch) -> Self {
         let preparation = match batch.effect {
-            Effect::Recolor(_) => Preparation::Object,
+            Effect::Recolor { .. } => Preparation::Object,
             Effect::RecolorPattern => Preparation::Pattern,
             Effect::Tile { sheet, recolor, .. } => Preparation::Tiles(sheet, recolor),
             _ => Preparation::None,
@@ -96,7 +96,7 @@ impl Request {
                 image = image.window(sheet_size(sheet));
                 recolor
             }
-            Effect::Recolor(_) | Effect::RecolorPattern => true,
+            Effect::Recolor { .. } | Effect::RecolorPattern => true,
             _ => false,
         };
         let levels = if is_recolored {

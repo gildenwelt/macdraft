@@ -16,7 +16,8 @@ Objects can be selected on the map, changed, and every change can be taken back.
   Escape while dragging brings everything back.
 - M mirrors, ⌘D duplicates, Delete removes.
   Copies get ids of their own.
-- A list next to the map shows and changes position, angle, size, layer, order within the layer, and shadow.
+- A list next to the map shows and changes position, angle, size, layer, order within the layer, shadow and colour.
+  Angle and size have small arrows that change them by 5.
 - ⌘Z and ⇧⌘Z take back and repeat up to 500 steps.
   Afterwards the map is the same as before, byte by byte.
 - Locked objects cannot be selected.
@@ -24,6 +25,8 @@ Objects can be selected on the map, changed, and every change can be taken back.
 - While a part of the map is being chosen for an export, nothing can be edited.
 - Frames and handles never appear in an export.
 
-Not included yet: snapping to the grid, changing the ratio of the sides, and other elements than objects.
+Snapping is described in [REQ-021](021-snap-to-grid.md).
+
+Not included yet: changing the ratio of the sides, and other elements than objects.
 
 Milestone: M5

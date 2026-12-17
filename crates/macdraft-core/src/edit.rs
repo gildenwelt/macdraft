@@ -9,8 +9,8 @@ use serde_json::{Map, Number, Value};
 use crate::library::Library;
 use crate::map::{Level, MapFile, Object, Placement};
 use crate::replace::Replaced;
-use crate::texture::Source;
-use crate::variant::{self, Vec2};
+use crate::texture::{Source, TextureRef};
+use crate::variant::{self, Color, Vec2};
 
 /// Places of objects in the list of their level.
 pub type Places = Vec<usize>;
@@ -199,6 +199,10 @@ fn number(value: f64) -> Value {
     text.parse::<Number>().map_or(Value::Null, Value::Number)
 }
 
+fn vector(value: Vec2) -> Value {
+    Value::String(Vec2::new(value.x + 0.0, value.y + 0.0).to_text())
+}
+
 /// Writes only what is different.
 fn place(object: &mut Map<String, Value>, before: &Placement, after: &Placement) {
     let mut set = |key: &str, before: Value, after: Value| {
@@ -206,10 +210,20 @@ fn place(object: &mut Map<String, Value>, before: &Placement, after: &Placement)
             object.insert(key.to_owned(), after);
         }
     };
-    let vector = |v: Vec2| Value::String(Vec2::new(v.x + 0.0, v.y + 0.0).to_text());
     set("position", vector(before.position), vector(after.position));
     set("rotation", number(before.rotation), number(after.rotation));
     set("scale", vector(before.scale), vector(after.scale));
+}
+
+/// An object that does not exist yet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewObject {
+    pub texture: TextureRef,
+    pub placement: Placement,
+    pub mirror: bool,
+    pub layer: i32,
+    pub shadow: bool,
+    pub color: Option<Color>,
 }
 
 /// Builds edits for chosen objects of a level.
@@ -298,6 +312,51 @@ impl<'a> Editor<'a> {
                 fields.insert("shadow".into(), shadow.into());
             }
         })
+    }
+
+    pub fn set_color(&self, places: &[usize], color: Color) -> Edit {
+        self.each(places, |object, fields| {
+            if object.custom_color == Some(color) {
+                return;
+            }
+            // Where the original has it.
+            let end = fields.len();
+            let at = fields.keys().position(|key| key == "custom_color" || key == "node_id");
+            fields.shift_insert(at.unwrap_or(end), "custom_color".into(), color.to_text().into());
+        })
+    }
+
+    /// Adds an object above all others on its layer, and its pack to the list of the map. Returns
+    /// its place as well.
+    pub fn insert(&self, library: &Library, object: &NewObject) -> (Edit, Places) {
+        let mut ids = Counter::new(self.map, "next_node_id", "node_id");
+        // Limits apply to new objects as well.
+        let Placement { position, rotation, scale } = Motion::NONE.placement(&object.placement);
+        let numbers = [position.x, position.y, rotation, scale.x, scale.y];
+        let Some(id) = ids.next().filter(|_| numbers.iter().all(|n| n.is_finite())) else {
+            return (Edit::default(), Vec::new());
+        };
+        let width = scale.x.abs() * if object.mirror { -1.0 } else { 1.0 };
+        let mut fields = Map::new();
+        let mut set = |key: &str, value: Value| _ = fields.insert(key.to_owned(), value);
+        set("position", vector(position));
+        set("rotation", number(rotation));
+        set("scale", vector(Vec2::new(width, scale.y)));
+        set("mirror", object.mirror.into());
+        set("texture", object.texture.path().into());
+        set("layer", object.layer.into());
+        set("shadow", object.shadow.into());
+        set("block_light", false.into());
+        if let Some(color) = object.color {
+            set("custom_color", color.to_text().into());
+        }
+        set("node_id", id);
+        let (level, at) = (self.level.index, self.list.len());
+        let after = Some(Value::Object(fields));
+        let mut changes = vec![Change::Object { level, at, before: None, after }];
+        changes.extend(ids.change());
+        changes.extend(list_packs(self.map, library, [&object.texture]));
+        (Edit { changes }, vec![at])
     }
 
     pub fn delete(&self, places: &[usize]) -> Edit {
@@ -431,10 +490,21 @@ pub fn write_replacements(map: &MapFile, library: &Library, replaced: &[Replaced
     if changes.is_empty() {
         return Edit::default();
     }
+    changes.extend(list_packs(map, library, replaced.iter().map(|r| &r.chosen)));
+    Edit { changes }
+}
+
+/// Adds the packs of textures to the list of the map, as far as they are not there yet.
+fn list_packs<'a>(
+    map: &MapFile,
+    library: &Library,
+    textures: impl IntoIterator<Item = &'a TextureRef>,
+) -> Vec<Change> {
+    let mut changes = Vec::new();
     let listed: BTreeSet<&str> = map.header.packs.iter().map(|pack| pack.id.as_str()).collect();
-    let new: BTreeSet<&str> = replaced
-        .iter()
-        .filter_map(|r| match r.chosen.source() {
+    let new: BTreeSet<&str> = textures
+        .into_iter()
+        .filter_map(|texture| match texture.source() {
             Source::Pack(id) if !listed.contains(id) => Some(id),
             _ => None,
         })
@@ -458,7 +528,7 @@ pub fn write_replacements(map: &MapFile, library: &Library, replaced: &[Replaced
             after: Some(entry),
         });
     }
-    Edit { changes }
+    changes
 }
 
 /// Every place in a level that names one of the textures.

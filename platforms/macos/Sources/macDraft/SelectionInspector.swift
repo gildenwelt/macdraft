@@ -27,20 +27,22 @@ struct SelectionInspector: View {
                 }
                 if let column = selection.column, let row = selection.row {
                     Section {
-                        number("Column", column, digits: 3) { value in
+                        NumberField(title: "Column", value: column, digits: 3) { value in
                             place(at: CellPosition(column: value, row: row))
                         }
-                        number("Row", row, digits: 3) { value in
+                        NumberField(title: "Row", value: row, digits: 3) { value in
                             place(at: CellPosition(column: column, row: value))
                         }
                         if let rotation = selection.rotation {
-                            number("Angle in degrees", rotation, digits: 1) { value in
+                            NumberField(title: "Angle in degrees", value: rotation, digits: 1, step: 5) {
+                                value in
                                 place(rotation: value)
                             }
                         }
                         if let scale = selection.scale {
-                            number("Size in percent", scale * 100, digits: 1) { value in
-                                place(scale: value / 100)
+                            NumberField(title: "Size in percent", value: scale * 100, digits: 1, step: 5) {
+                                value in
+                                place(scale: max(value, 1) / 100)
                             }
                         }
                     }
@@ -51,10 +53,15 @@ struct SelectionInspector: View {
                             Text("Various").tag(Int32?.none)
                         }
                         ForEach(model.layers, id: \.number) { layer in
-                            Text(verbatim: title(of: layer)).tag(Optional(layer.number))
+                            Text(verbatim: layerTitle(layer)).tag(Optional(layer.number))
                         }
                     }
                     Toggle("Shadow", isOn: shadow)
+                    if selection.isColorable {
+                        ColorField(palette: model.palette, color: selection.color) { color in
+                            model.edit { $0.setColor(color: color) }
+                        }
+                    }
                     HStack {
                         Button("Bring to Front") { model.edit { $0.bringToFront() } }
                         Button("Send to Back") { model.edit { $0.sendToBack() } }
@@ -88,29 +95,9 @@ struct SelectionInspector: View {
             set: { shadow in model.edit { $0.setShadow(shadow: shadow) } })
     }
 
-    private func title(of layer: LayerName) -> String {
-        layer.name.isEmpty ? "\(layer.number)" : "\(layer.name) (\(layer.number))"
-    }
-
     private func place(
         at position: CellPosition? = nil, rotation: Double? = nil, scale: Double? = nil
     ) {
         model.edit { $0.placeChosen(at: position, rotation: rotation, scale: scale) }
-    }
-
-    /// Leaving a field without a change must not round the value.
-    private func number(
-        _ title: LocalizedStringKey, _ value: Double, digits: Int,
-        change: @escaping (Double) -> Void
-    ) -> some View {
-        let binding = Binding(
-            get: { value },
-            set: { new in
-                if abs(new - value) > 0.5 * pow(10, -Double(digits)) {
-                    change(new)
-                }
-            })
-        return TextField(
-            title, value: binding, format: .number.precision(.fractionLength(0...digits)))
     }
 }

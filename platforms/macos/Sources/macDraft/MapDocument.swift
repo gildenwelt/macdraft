@@ -121,6 +121,7 @@ final class MapDocument: NSDocument {
         } else {
             _ = model?.session.redo()
         }
+        model?.steppedBack()
         // While something is taken back, this goes to the list of steps to repeat.
         register(undoes: !undoes)
     }
@@ -129,9 +130,17 @@ final class MapDocument: NSDocument {
 
     @objc func exportImage(_ sender: Any?) { model?.startExport() }
     @objc func duplicateObjects(_ sender: Any?) { model?.edit { $0.duplicateChosen() } }
-    @objc func mirrorObjects(_ sender: Any?) { model?.edit { $0.mirrorChosen() } }
+    @objc func mirrorObjects(_ sender: Any?) {
+        if model?.isPlacing == true {
+            model?.changeBrush { $0.mirror.toggle() }
+        } else {
+            model?.edit { $0.mirrorChosen() }
+        }
+    }
     @objc func bringToFront(_ sender: Any?) { model?.edit { $0.bringToFront() } }
     @objc func sendToBack(_ sender: Any?) { model?.edit { $0.sendToBack() } }
+    @objc func toggleLibrary(_ sender: Any?) { model?.showsLibrary.toggle() }
+    @objc func toggleSnapping(_ sender: Any?) { PackLibrary.shared.snaps.toggle() }
     @objc func toggleSelection(_ sender: Any?) { model?.showsSelection.toggle() }
     @objc func zoomIn(_ sender: Any?) { model?.session.zoomBy(factor: 1.25) }
     @objc func zoomOut(_ sender: Any?) { model?.session.zoomBy(factor: 0.8) }
@@ -150,11 +159,17 @@ final class MapDocument: NSDocument {
             (item as? NSMenuItem)?.state = isOn ? .on : .off
         }
         switch item.action {
-        case #selector(duplicateObjects(_:)), #selector(mirrorObjects(_:)),
+        case #selector(mirrorObjects(_:)):
+            return model.canEdit || model.isPlacing
+        case #selector(duplicateObjects(_:)),
             #selector(bringToFront(_:)), #selector(sendToBack(_:)):
             return model.canEdit
         case #selector(exportImage(_:)):
             return !model.isChoosing
+        case #selector(toggleLibrary(_:)):
+            mark(model.showsLibrary)
+        case #selector(toggleSnapping(_:)):
+            mark(PackLibrary.shared.snaps)
         case #selector(toggleSelection(_:)):
             mark(model.showsSelection)
         case #selector(toggleGrid(_:)):

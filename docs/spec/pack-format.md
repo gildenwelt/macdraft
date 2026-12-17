@@ -70,6 +70,7 @@ The overrides apply only if `enabled` is true.
 - `data/default.dungeondraft_tags`: `tags` (tag → list of image paths) and `sets` (set → list of tags).
   Paths are relative to the pack.
   The tag `Colorable` marks recolourable objects.
+  Some packs have surplus commas before closing brackets, see [DEC-032](../decisions/032-read-tags-leniently.md).
 - `data/default.dungeondraft_biomes`: name → list of four terrain paths.
 
 A broken metadata file disables only itself and is reported with the pack name.

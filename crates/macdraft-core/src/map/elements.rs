@@ -498,6 +498,8 @@ pub struct Object {
     pub shadow: bool,
     pub block_light: bool,
     pub custom_color: Option<Color>,
+    /// Only for the display: an object that is about to be placed lets the map shine through.
+    pub opacity: f64,
 }
 
 impl Object {
@@ -512,6 +514,7 @@ impl Object {
             shadow: r.or("shadow", true),
             block_light: r.or("block_light", false),
             custom_color: r.opt("custom_color"),
+            opacity: 1.0,
         })
     }
 }

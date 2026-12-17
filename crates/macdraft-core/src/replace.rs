@@ -1,9 +1,10 @@
 //! Other textures in place of missing ones (REQ-017). The map itself does not change (DEC-027).
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use crate::browse::{Known, Words};
 use crate::library::Library;
 use crate::map::{Level, MapFile};
 use crate::pack::Category;
@@ -135,6 +136,8 @@ pub struct Choices {
     pub textures: Vec<Choice>,
     /// Ids and names of all packs with textures of these kinds, by name.
     pub packs: Vec<(String, String)>,
+    /// Number of wanted textures that no pack contains.
+    pub unavailable: usize,
 }
 
 /// Textures of the given kinds whose path or pack contains every word of the search.
@@ -145,12 +148,11 @@ pub fn choices(
     search: &str,
     pack: Option<&str>,
 ) -> Choices {
-    let search = search.to_lowercase();
-    let search: Vec<&str> = search.split_whitespace().collect();
+    let search = Words::new(search);
     let missing_name = file_name(missing.path());
     let words = words(&missing_name);
     let mut packs = BTreeMap::new();
-    let mut seen = HashSet::new();
+    let mut known = Known::new(library);
     let mut found = Vec::new();
     for pack_file in library.packs() {
         let (id, name) = (pack_file.id(), pack_file.description.name.as_str());
@@ -162,15 +164,10 @@ pub fn choices(
             if !is_wanted {
                 break;
             }
-            let path = texture.inner().unwrap_or_default().to_lowercase();
-            if !search.iter().all(|word| path.contains(word) || lower_name.contains(word)) {
+            if !search.fit(&texture, &lower_name) || !known.is_new(pack_file, &texture) {
                 continue;
             }
-            // Several versions of a pack have the same textures.
-            if !seen.insert(texture.clone()) {
-                continue;
-            }
-            let file = file_name(&path);
+            let file = file_name(texture.path());
             let similar = words.iter().filter(|word| file.contains(*word)).count();
             let rank = (Reverse(file == missing_name), Reverse(similar));
             found.push((rank, Choice { texture, pack: shared_name.clone() }));
@@ -180,7 +177,11 @@ pub fn choices(
     let mut packs: Vec<(String, String)> =
         packs.into_iter().map(|(id, name)| (id.to_owned(), name.to_owned())).collect();
     packs.sort_by_key(|(_, name)| name.to_lowercase());
-    Choices { textures: found.into_iter().map(|(_, choice)| choice).collect(), packs }
+    Choices {
+        textures: found.into_iter().map(|(_, choice)| choice).collect(),
+        packs,
+        unavailable: 0,
+    }
 }
 
 /// Without folder and extension, in lower case.

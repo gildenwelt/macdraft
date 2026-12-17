@@ -4,15 +4,18 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use macdraft_core::browse;
 use macdraft_core::edit::{self, Edit, Editor, Motion, Order, Places};
+use macdraft_core::library::Library;
 use macdraft_core::map::{Level, MapFile, Object};
 use macdraft_core::pick;
 use macdraft_core::replace;
 use macdraft_core::scene::CELL;
 use macdraft_core::texture::TextureRef;
-use macdraft_core::variant::Vec2;
+use macdraft_core::variant::{Color, Vec2};
 use macdraft_render::{Images, Marks};
 
+use crate::placing::{snapped, Brush};
 use crate::session::{Session, Shared};
 use crate::workspace::lock;
 
@@ -39,6 +42,8 @@ enum Grab {
     /// `only` is the object that stays chosen if the pointer does not move.
     Move {
         only: Option<usize>,
+        /// Position of the object at the pointer, which is the one that snaps to the grid.
+        anchor: Vec2,
     },
     Turn,
     Scale,
@@ -67,6 +72,10 @@ pub(crate) struct Editing {
     drag: Option<Drag>,
     /// What the pointer does to the chosen objects at the moment.
     motion: Option<Motion>,
+    /// What new objects look like, nothing before the first one.
+    pub brush: Option<Brush>,
+    /// Where on the map a new object would be.
+    pub pointer: Option<Vec2>,
     undo: Vec<Step>,
     redo: Vec<Step>,
 }
@@ -92,28 +101,39 @@ pub struct Chosen {
     pub scale: Option<f64>,
     pub layer: Option<i32>,
     pub shadow: Option<bool>,
+    /// Of those that can have a colour.
+    pub color: Option<Color>,
+    /// Whether any of them can have a colour.
+    pub is_colorable: bool,
 }
 
 impl Editing {
     pub fn clear(&mut self) {
         (self.chosen, self.outlines, self.frame) = Default::default();
-        (self.drag, self.motion) = (None, None);
+        (self.drag, self.motion, self.pointer) = (None, None, None);
     }
 
     pub fn is_moving(&self) -> bool {
-        self.motion.is_some()
+        self.motion.is_some() || self.pointer.is_some()
     }
 
-    /// The map while something is being moved.
+    /// The map while something is being moved or placed.
     pub fn preview(&self, map: Arc<MapFile>, level: Option<u32>) -> Arc<MapFile> {
-        let Some(motion) = &self.motion else { return map };
+        let ghost = self.pointer.and_then(|at| self.brush.as_ref()?.ghost(at));
+        if self.motion.is_none() && ghost.is_none() {
+            return map;
+        }
         let mut map = MapFile::clone(&map);
         let level = map.world.levels.iter_mut().find(|l| Some(l.index) == level);
-        for object in level.into_iter().flat_map(|level| &mut level.objects) {
-            if self.chosen.binary_search(&object.at).is_ok() {
-                object.placement = motion.placement(&object.placement);
+        let Some(level) = level else { return Arc::new(map) };
+        if let Some(motion) = &self.motion {
+            for object in &mut level.objects {
+                if self.chosen.binary_search(&object.at).is_ok() {
+                    object.placement = motion.placement(&object.placement);
+                }
             }
         }
+        level.objects.extend(ghost);
         Arc::new(map)
     }
 
@@ -147,6 +167,13 @@ impl Editing {
         }
         marks
     }
+}
+
+fn is_colorable(library: Option<&Library>, object: &Object) -> bool {
+    let is_known = || {
+        object.texture.as_ref().is_some_and(|t| library.is_some_and(|l| browse::is_colorable(l, t)))
+    };
+    object.custom_color.is_some() || is_known()
 }
 
 fn level(map: &MapFile, index: Option<u32>) -> Option<&Level> {
@@ -196,7 +223,7 @@ impl Shared {
         }
     }
 
-    fn choose(&self, mut chosen: Places) {
+    pub(crate) fn choose(&self, mut chosen: Places) {
         chosen.sort_unstable();
         chosen.dedup();
         if lock(&self.state).editing.chosen != chosen {
@@ -207,7 +234,7 @@ impl Shared {
     }
 
     /// Applies an edit of the current level and chooses the given objects.
-    fn perform(self: &Arc<Self>, edit: Edit, after: Places) -> bool {
+    pub(crate) fn perform(self: &Arc<Self>, edit: Edit, after: Places) -> bool {
         let (before, level) = {
             let state = lock(&self.state);
             (state.editing.chosen.clone(), state.status.level)
@@ -274,7 +301,8 @@ impl Session {
         let shared = &self.shared;
         let (start, scale, density) = {
             let state = lock(&shared.state);
-            if state.choice.is_some() {
+            let is_placing = state.editing.brush.as_ref().is_some_and(|b| b.texture.is_some());
+            if state.choice.is_some() || is_placing {
                 return;
             }
             (state.view.map_position(at), state.view.scale(), state.density.unwrap_or(1.0))
@@ -293,6 +321,9 @@ impl Session {
         let (Some(images), Some(level)) = (images, level(&map, index)) else { return };
         let mut chosen = lock(&shared.state).editing.chosen.clone();
         let hit = pick::at(level, &*images, start, NEAR_OBJECT * density / scale);
+        let position =
+            |hit| level.objects.iter().find(|o| o.at == hit).map(|o| o.placement.position);
+        let anchor = hit.and_then(position).unwrap_or(start);
         let grab = match hit {
             Some(hit) if extend => {
                 match chosen.binary_search(&hit) {
@@ -301,10 +332,10 @@ impl Session {
                 }
                 None
             }
-            Some(hit) if chosen.contains(&hit) => Some(Grab::Move { only: Some(hit) }),
+            Some(hit) if chosen.contains(&hit) => Some(Grab::Move { only: Some(hit), anchor }),
             Some(hit) => {
                 chosen = vec![hit];
-                Some(Grab::Move { only: None })
+                Some(Grab::Move { only: None, anchor })
             }
             None => {
                 if !extend {
@@ -317,8 +348,9 @@ impl Session {
         shared.choose(chosen);
     }
 
-    /// The pointer was moved while it is pressed. `snap` turns in steps.
-    pub fn drag(&self, at: Vec2, snap: bool) {
+    /// The pointer was moved while it is pressed. `steps` turns in steps, `invert` turns snapping to
+    /// the grid on or off for the moment.
+    pub fn drag(&self, at: Vec2, steps: bool, invert: bool) {
         let shared = &self.shared;
         let (grab, start, end, frame, images, index) = {
             let mut state = lock(&shared.state);
@@ -347,7 +379,7 @@ impl Session {
         let motion = match grab {
             Grab::Turn => {
                 let mut angle = from.cross(to).atan2(from.dot(to));
-                if snap {
+                if steps {
                     // A single object snaps to whole angles, several to steps of the turn.
                     let turned = lock(&shared.state).editing.motion.map_or(0.0, |m| m.angle);
                     let rotation = self.chosen().rotation;
@@ -358,6 +390,9 @@ impl Session {
             }
             Grab::Scale => {
                 Motion { center, factor: to.length() / from.length().max(1e-6), ..Motion::NONE }
+            }
+            Grab::Move { anchor, .. } if shared.workspace.settings().snaps() != invert => {
+                Motion::shift(snapped(anchor + end - start) - anchor)
             }
             _ => Motion::shift(end - start),
         };
@@ -376,7 +411,7 @@ impl Session {
         };
         let is_changed = match (drag, motion) {
             (Some(_), Some(motion)) => self.change_chosen(|e, chosen| e.transform(chosen, &motion)),
-            (Some(Drag { grab: Grab::Move { only: Some(only) }, .. }), None) => {
+            (Some(Drag { grab: Grab::Move { only: Some(only), .. }, .. }), None) => {
                 self.shared.choose(vec![only]);
                 false
             }
@@ -389,7 +424,7 @@ impl Session {
     }
 
     /// Returns whether something was being dragged.
-    fn stop_drag(&self) -> bool {
+    pub(crate) fn stop_drag(&self) -> bool {
         let mut was_dragging = false;
         let mut was_moved = false;
         self.shared.change(|state| {
@@ -403,9 +438,9 @@ impl Session {
         was_dragging || was_moved
     }
 
-    /// Stops what the pointer is doing, or else chooses nothing.
+    /// Stops what the pointer is doing, or else placing objects, or else chooses nothing.
     pub fn cancel_editing(&self) {
-        if !self.stop_drag() {
+        if !self.stop_drag() && !self.stop_placing() {
             self.shared.choose(Vec::new());
         }
     }
@@ -436,6 +471,7 @@ impl Session {
     /// Describes the chosen objects as they are shown at the moment.
     pub fn chosen(&self) -> Chosen {
         let map = self.shared.map();
+        let library = self.shared.workspace.library();
         let state = lock(&self.shared.state);
         let Some(level) = level(&map, state.status.level) else { return Chosen::default() };
         let is_chosen = |o: &&Object| state.editing.chosen.binary_search(&o.at).is_ok();
@@ -447,6 +483,14 @@ impl Session {
             shadow: objects.iter().all(|o| o.shadow == first.shadow).then_some(first.shadow),
             ..Default::default()
         };
+        let colors: Vec<Option<Color>> = objects
+            .iter()
+            .filter(|o| is_colorable(library.as_deref(), o))
+            .map(|o| o.custom_color)
+            .collect();
+        chosen.is_colorable = !colors.is_empty();
+        let first = colors.first().copied().flatten();
+        chosen.color = first.filter(|_| colors.iter().all(|color| *color == first));
         if let [object] = objects[..] {
             let motion = state.editing.motion.unwrap_or(Motion::NONE);
             let placement = motion.placement(&object.placement);
@@ -461,9 +505,11 @@ impl Session {
     /// Layers for objects on the current level, lowest first.
     pub fn layers(&self) -> Vec<(i32, String)> {
         let map = self.shared.map();
+        let brush = self.brush();
         let index = lock(&self.shared.state).status.level;
         let Some(level) = level(&map, index) else { return Vec::new() };
         let mut layers = level.layers.clone();
+        layers.entry(brush.layer).or_default();
         // Layers without a name are in use as well.
         let used: BTreeSet<i32> = level.objects.iter().map(|object| object.layer).collect();
         for layer in used {
@@ -520,6 +566,22 @@ impl Session {
 
     pub fn set_shadow(&self, shadow: bool) -> bool {
         self.change_chosen(|e, chosen| e.set_shadow(chosen, shadow))
+    }
+
+    /// Only changes objects that can have a colour.
+    pub fn set_color(&self, color: Color) -> bool {
+        let (map, library) = (self.shared.map(), self.shared.workspace.library());
+        let index = lock(&self.shared.state).status.level;
+        let Some(level) = level(&map, index) else { return false };
+        let is_chosen = lock(&self.shared.state).editing.chosen.clone();
+        let objects = level.objects.iter().filter(|o| is_chosen.contains(&o.at));
+        let objects = objects.filter(|o| is_colorable(library.as_deref(), o));
+        let colorable: BTreeSet<usize> = objects.map(|object| object.at).collect();
+        self.change_chosen(|e, chosen| {
+            let chosen: Vec<usize> =
+                chosen.iter().copied().filter(|at| colorable.contains(at)).collect();
+            e.set_color(&chosen, color)
+        })
     }
 
     pub fn reorder_chosen(&self, order: Order) -> bool {

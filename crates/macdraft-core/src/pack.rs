@@ -1,7 +1,7 @@
 //! Asset packs. Only the file table and the metadata are read (DEC-006). File contents are
 //! read by position when needed (DEC-014).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -59,6 +59,8 @@ pub struct Pack {
     pub wall_colors: BTreeMap<String, Color>,
     /// Tag to full texture paths.
     pub tags: BTreeMap<String, Vec<String>>,
+    /// Files with the tag for recolourable objects.
+    colorable: HashSet<String>,
     /// Set to tags.
     pub tag_sets: BTreeMap<String, Vec<String>>,
     /// Problems that affect only parts of the pack.
@@ -164,6 +166,7 @@ impl Pack {
             tilesets: BTreeMap::new(),
             wall_colors: BTreeMap::new(),
             tags: BTreeMap::new(),
+            colorable: HashSet::new(),
             tag_sets: BTreeMap::new(),
             problems,
         };
@@ -211,6 +214,11 @@ impl Pack {
         // The identity decides, whatever the file says.
         entry["id"] = self.id().into();
         Some(entry)
+    }
+
+    /// Whether an object gets a colour of its own. `path` is complete.
+    pub fn is_colorable(&self, path: &str) -> bool {
+        path.contains("colorable") || self.colorable.contains(path)
     }
 
     pub fn contains(&self, path: &str) -> bool {
@@ -284,6 +292,8 @@ impl Pack {
             };
             if is_tags {
                 self.tags = text_lists(object.get("tags"), &root);
+                let colorable = self.tags.get("Colorable").into_iter().flatten();
+                self.colorable = colorable.cloned().collect();
                 self.tag_sets = text_lists(object.get("sets"), "");
                 continue;
             }
@@ -394,7 +404,30 @@ fn parse_object(
     }
     let bytes = read_entry(reader, entry).map_err(|e| e.to_string())?;
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-    serde_json::from_slice(bytes).map_err(|e| format!("invalid JSON: {e}"))
+    serde_json::from_slice(bytes)
+        .or_else(|error| serde_json::from_slice(&without_trailing_commas(bytes)).map_err(|_| error))
+        .map_err(|e| format!("invalid JSON: {e}"))
+}
+
+/// Several packs have commas before a closing bracket, which the original accepts (DEC-032).
+fn without_trailing_commas(json: &[u8]) -> Vec<u8> {
+    let mut result = Vec::with_capacity(json.len());
+    let (mut is_text, mut is_escaped) = (false, false);
+    for (at, &byte) in json.iter().enumerate() {
+        if is_text {
+            is_text = is_escaped || byte != b'"';
+            is_escaped = !is_escaped && byte == b'\\';
+        } else if byte == b'"' {
+            is_text = true;
+        } else if byte == b',' {
+            let next = json[at + 1..].iter().find(|byte| !byte.is_ascii_whitespace());
+            if matches!(next, Some(b']' | b'}')) {
+                continue;
+            }
+        }
+        result.push(byte);
+    }
+    result
 }
 
 fn read_table(

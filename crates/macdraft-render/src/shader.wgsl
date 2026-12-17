@@ -106,7 +106,8 @@ fn mesh_fragment(in: Fragment) -> @location(0) vec4f {
     switch i32(in.effect.x) {
         case 1: { color = vec4f(in.color.rgb, in.color.a * texel.a); }
         case 2: {
-            color = vec4f(texel.rgb + share.r * in.color.rgb, texel.a * mix(1.0, in.color.a, share.g));
+            let alpha = texel.a * mix(1.0, in.color.a, share.g) * in.effect.y;
+            color = vec4f(texel.rgb + share.r * in.color.rgb, alpha);
         }
         case 3: {
             let core = band(in.uv.y - 0.5, 0.227, pixel.y);

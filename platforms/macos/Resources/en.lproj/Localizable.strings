@@ -189,6 +189,30 @@
 "Write into Map" = "Write into Map";
 "Other programs show them as well once the map is saved" = "Other programs show them as well once the map is saved";
 "Only macDraft shows them until you write them into the map." = "Only macDraft shows them until you write them into the map.";
+"Show" = "Show";
+"On this map" = "On this map";
+"All objects" = "All objects";
+"Recently used" = "Recently used";
+"Favorites" = "Favorites";
+"Tag" = "Tag";
+"All tags" = "All tags";
+"Remove Tag" = "Remove Tag";
+"Search Tags" = "Search Tags";
+"No fitting objects" = "No fitting objects";
+"%lld objects" = "%lld objects";
+"%lld objects not available" = "%lld objects not available";
+"No pack in your folders contains them." = "No pack in your folders contains them.";
+"Favorite" = "Favorite";
+"Add to Favorites" = "Add to Favorites";
+"Remove from Favorites" = "Remove from Favorites";
+"Mirrored" = "Mirrored";
+"Snap to Grid" = "Snap to Grid";
+"Color" = "Color";
+"Click to place. Control and the mouse wheel change the size, Option and the wheel the angle." = "Click to place. Control and the mouse wheel change the size, Option and the wheel the angle.";
+"Stop Placing" = "Stop Placing";
+"Object Library" = "Object Library";
+"Objects" = "Objects";
+"Find objects and place them on the map" = "Find objects and place them on the map";
 
 /* Kinds of elements that are incomplete. */
 "kind.caves" = "caves";

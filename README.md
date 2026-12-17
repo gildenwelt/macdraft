@@ -7,7 +7,8 @@ Further editing tools follow.
 **Status:** version 0.1.0, milestone M5: display and export work, editing has begun with objects.
 The app displays maps, exports them as PNG and WebP, manages packs and lists missing textures.
 For missing textures others can be chosen from the packs, and written into the map.
-Objects can be selected, moved, turned, scaled, mirrored, duplicated and deleted.
+Objects can be selected, moved, turned, scaled, mirrored, recoloured, duplicated and deleted.
+New ones are found in a library by words, pack and tag, and placed with the pointer.
 Maps are only written when you save, and the previous version stays next to the map as `.bak`.
 A second level can be shown below the current one, darkened and blurred, and camera filters change the colours.
 The command line tool inspects maps and packs and exports maps as well.

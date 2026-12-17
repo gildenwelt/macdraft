@@ -114,8 +114,15 @@ enum MainMenu {
                 item(String(localized: "Send to Back"), #selector(MapDocument.sendToBack(_:))),
                 .separator(),
                 item(
+                    String(localized: "Object Library"), #selector(MapDocument.toggleLibrary(_:)),
+                    "o", []),
+                item(
                     String(localized: "Show Selection"), #selector(MapDocument.toggleSelection(_:)),
                     "i"),
+                .separator(),
+                item(
+                    String(localized: "Snap to Grid"), #selector(MapDocument.toggleSnapping(_:)), "s",
+                    []),
             ])
     }
 

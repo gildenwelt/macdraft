@@ -12,6 +12,16 @@ final class PackLibrary: ObservableObject {
     @Published private(set) var packs: [PackInfo] = []
     /// Files with settings that cannot be read or written.
     @Published private(set) var settingsProblems: [String] = []
+    /// Objects that the user wants to find again.
+    @Published private(set) var favorites: Set<String> = []
+    /// Whether objects snap to the grid (REQ-021).
+    @Published var snaps = false {
+        didSet {
+            if snaps != oldValue {
+                core.setSnaps(snaps: snaps)
+            }
+        }
+    }
     /// Pack id to the file that the user has chosen for it.
     private var preferred: [String: String]
 
@@ -34,6 +44,8 @@ final class PackLibrary: ObservableObject {
         folders = located
         preferred = core.preferredPacks()
         settingsProblems = core.settingsProblems()
+        favorites = Set(core.favoriteObjects())
+        snaps = core.snaps()
         if located != known {
             core.setPackFolders(folders: located)
         }
@@ -83,6 +95,11 @@ final class PackLibrary: ObservableObject {
     private func store() {
         watcher.watch(folders.map(\.path))
         core.setPackFolders(folders: folders)
+    }
+
+    func setFavorite(_ path: String, _ isFavorite: Bool) {
+        core.setFavoriteObject(path: path, isFavorite: isFavorite)
+        favorites = Set(core.favoriteObjects())
     }
 
     func checkSettings() {

@@ -6,13 +6,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use macdraft_app::{
-    back_up, backup_file, ExportJob, ExportRequest, ExportState, Grip, LevelExport, Output, Phase,
-    Session, Settings, Status, Workspace,
+    back_up, backup_file, Brush, ExportJob, ExportRequest, ExportState, Grip, LevelExport, Output,
+    Phase, Scope, Session, Settings, Status, Workspace,
 };
 use macdraft_core::edit::Order;
 use macdraft_core::map::MapFile;
 use macdraft_core::texture::TextureRef;
-use macdraft_core::variant::Vec2;
+use macdraft_core::variant::{Color, Vec2};
 use macdraft_fixtures as fixtures;
 use macdraft_render::{Area, Composition, ExportOptions, Filter, Format, Frame, Presented};
 use serde_json::Value;
@@ -734,13 +734,13 @@ fn objects_are_moved_with_the_pointer() {
     red_at(&session, &picture, &[(32, 32), (96, 32)]);
     session.press(at(32.0, 32.0), false);
     assert_eq!(session.chosen().count, 1);
-    session.drag(at(33.0, 32.0), false);
+    session.drag(at(33.0, 32.0), false, false);
     assert!(!session.release(), "the hand was not quite still");
     assert_eq!(session.text().unwrap(), original);
 
     session.press(at(32.0, 32.0), false);
-    session.drag(at(40.0, 50.0), false);
-    session.drag(at(32.0, 96.0), false);
+    session.drag(at(40.0, 50.0), false, false);
+    session.drag(at(32.0, 96.0), false, false);
     red_at(&session, &picture, &[(32, 96), (96, 32)]);
     assert_eq!(session.text().unwrap(), original, "only the picture changes");
     assert_eq!(session.chosen().position, Some(at(0.5, 1.5)));
@@ -759,7 +759,7 @@ fn objects_are_moved_with_the_pointer() {
     let moved = session.text().unwrap();
     for leave in [false, true] {
         session.press(at(32.0, 96.0), false);
-        session.drag(at(160.0, 96.0), false);
+        session.drag(at(160.0, 96.0), false, false);
         red_at(&session, &picture, &[(160, 96), (96, 32)]);
         if leave {
             session.select_level(1);
@@ -789,7 +789,7 @@ fn objects_are_chosen_with_the_pointer() {
     assert_eq!(click(160.0, false), 0);
     let frame = |extend: bool, to: f64| {
         session.press(at(2.0, 2.0), extend);
-        session.drag(at(to, 60.0), false);
+        session.drag(at(to, 60.0), false, false);
         let count = session.chosen().count;
         assert!(!session.release());
         assert_eq!(session.chosen().count, count);
@@ -816,12 +816,12 @@ fn handles_turn_and_scale() {
     assert_eq!(session.grip(at(32.0, 0.0)), Grip::Turn);
     assert_eq!(session.grip(at(32.0, 90.0)), Grip::Nothing);
     session.press(at(40.0, 40.0), false);
-    session.drag(at(48.0, 48.0), false);
+    session.drag(at(48.0, 48.0), false, false);
     assert_eq!(session.chosen().scale, Some(2.0));
     assert!(session.release());
     session.press(at(32.0, -8.0), false);
     for x in [60.0, 70.0] {
-        session.drag(at(x, 2.0), true);
+        session.drag(at(x, 2.0), true, false);
     }
     assert!(session.release());
     let rotation = session.chosen().rotation.unwrap();
@@ -887,4 +887,137 @@ fn a_saved_map_shows_the_same() {
     again.zoom_by(0.25 / again.status().scale);
     red_at(&again, &picture, &[(32, 96), (96, 96)]);
     assert!(picture.lock().unwrap().pixels == expected);
+}
+
+#[test]
+fn new_objects_are_placed_with_the_pointer() {
+    let (folder, workspace, session, picture) = editable();
+    // A pack that the map does not know yet.
+    let red = image([250, 0, 0]);
+    let files = [
+        ("textures/objects/new.png", red.as_slice()),
+        ("textures/objects/colorable/cloth.png", &red),
+    ];
+    let pack = fixtures::pack("Fresh", "1", &files);
+    fs::write(folder.path().join("b.dungeondraft_pack"), pack).unwrap();
+    workspace.set_packs(vec![folder.path().to_owned()], Vec::new());
+    let start = Instant::now();
+    while session.objects(Scope::All, "", None, None).textures.len() < 3 {
+        assert!(start.elapsed() < Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    wait(&session, "a picture", is_settled);
+    let names = |scope| {
+        let found = session.objects(scope, "", None, None).textures;
+        let name = |t: &TextureRef| t.path().rsplit('/').next().unwrap().to_owned();
+        found.iter().map(|choice| name(&choice.texture)).collect::<Vec<_>>()
+    };
+    assert_eq!(names(Scope::Map), ["red.png"]);
+    assert!(names(Scope::Recent).is_empty() && names(Scope::Favorites).is_empty());
+
+    let original = session.text().unwrap();
+    let texture =
+        |path: &str| TextureRef::new(format!("res://packs/Fresh/textures/objects/{path}"));
+    session.choose_all();
+    session.start_placing(texture("new.png"));
+    assert_eq!(session.chosen().count, 0);
+    let brush = session.brush();
+    assert!(!brush.is_colorable && brush.shadow && brush.layer == 100);
+    session.set_brush(Brush { shadow: false, rotation: -90.0, ..brush });
+    assert_eq!(session.brush().rotation, 270.0);
+
+    // At the pointer it is paler than the others, and neither in the map nor in an export.
+    session.hover(Some(at(34.0, 98.0)), false);
+    let start = Instant::now();
+    loop {
+        let shown = picture.lock().unwrap().pixels[(98 * 192 + 34) * 4..][..3].to_vec();
+        if shown[0] > 110 && shown[0] < 245 && shown[0] > shown[1] + 60 {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "{shown:?}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(session.text().unwrap(), original);
+    let exported = |name: &str| {
+        let file = folder.path().join(name);
+        let job = export(&session, file.clone(), 16);
+        job.wait();
+        assert_eq!(job.state(), ExportState::Finished);
+        fs::read(file).unwrap()
+    };
+    let with_ghost = exported("a.png");
+    session.hover(None, false);
+    assert!(with_ghost == exported("b.png"));
+    red_at(&session, &picture, &[(32, 32), (96, 32)]);
+
+    // A click on another object places one as well. The next click places one more.
+    assert!(session.place(at(34.0, 98.0), false));
+    assert!(session.text().unwrap().contains("Vector2( 136, 392 )"));
+    assert!(!session.place(at(300.0, 98.0), false), "outside of the map");
+    workspace.settings().set_snaps(true);
+    session.press(at(150.0, 90.0), false);
+    assert!(session.place(at(150.0, 90.0), false));
+    assert!(session.text().unwrap().contains("Vector2( 640, 384 )"), "the middle of a cell");
+    assert!(session.place(at(97.0, 97.0), true));
+    assert!(session.text().unwrap().contains("Vector2( 388, 388 )"), "not snapped");
+    session.hover(None, false);
+    let all = [(32, 32), (96, 32), (32, 96), (96, 96), (160, 96)];
+    red_at(&session, &picture, &all);
+    assert_eq!(names(Scope::Map), ["new.png", "red.png"]);
+    assert_eq!(names(Scope::Recent), ["new.png"]);
+    let map = MapFile::from_bytes(session.text().unwrap().as_bytes()).unwrap();
+    assert!(map.header.packs.iter().any(|pack| pack.id == "Fresh"));
+    workspace.settings().set_favorite_object(texture("colorable/cloth.png"), true);
+    assert_eq!(names(Scope::Favorites), ["cloth.png"]);
+
+    // The colour belongs to those that can have one.
+    let green = Color { a: 255, r: 0, g: 200, b: 0 };
+    session.start_placing(texture("colorable/cloth.png"));
+    assert!(session.brush().is_colorable);
+    session.set_brush(Brush { color: green, ..session.brush() });
+    assert!(session.place(at(160.0, 32.0), false));
+    session.cancel_editing();
+    assert_eq!(session.brush().texture, None);
+    session.hover(Some(at(10.0, 10.0)), false);
+    assert!(!session.place(at(10.0, 10.0), false), "nothing to place");
+    session.press(at(160.0, 32.0), false);
+    session.release();
+    let chosen = session.chosen();
+    assert_eq!((chosen.count, chosen.is_colorable, chosen.color), (1, true, Some(green)));
+    session.choose_all();
+    assert_eq!(session.chosen().color, Some(green), "the others have none");
+    let white = Color { a: 255, r: 255, g: 255, b: 255 };
+    assert!(session.set_color(white) && !session.set_color(white));
+    assert_eq!(session.text().unwrap().matches("custom_color\"").count(), 1);
+
+    let mut steps = 0;
+    while session.undo() {
+        steps += 1;
+    }
+    assert_eq!((steps, session.text().unwrap()), (5, original));
+}
+
+#[test]
+fn moved_objects_snap_to_the_grid() {
+    let (_folder, workspace, session, _picture) = editable();
+    let drag = |to: Vec2, invert: bool| {
+        session.press(at(32.0, 32.0), false);
+        session.drag(to, false, invert);
+        let position = session.chosen().position;
+        session.cancel_editing();
+        position
+    };
+    assert_eq!(drag(at(41.0, 32.0), false), Some(at(0.640625, 0.5)));
+    assert_eq!(drag(at(41.0, 32.0), true), Some(at(0.5, 0.5)));
+    assert_eq!(drag(at(51.0, 83.0), true), Some(at(1.0, 1.5)));
+    workspace.settings().set_snaps(true);
+    assert_eq!(drag(at(51.0, 83.0), false), Some(at(1.0, 1.5)));
+    assert_eq!(drag(at(41.0, 32.0), true), Some(at(0.640625, 0.5)));
+    // Several keep their distance.
+    session.choose_all();
+    session.press(at(32.0, 32.0), false);
+    session.drag(at(32.0, 83.0), false, false);
+    assert!(session.release());
+    let text = session.text().unwrap();
+    assert!(text.contains("Vector2( 128, 384 )") && text.contains("Vector2( 384, 384 )"));
 }

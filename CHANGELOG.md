@@ -14,6 +14,8 @@ Before 1.0.0 everything may change.
 - Manage asset packs, list missing textures and fonts with their places on the map.
 - Choose other textures from the packs for missing ones, with the result visible on the map at once.
 - Select objects and move, turn, scale, mirror, duplicate, delete and reorder them, with undo.
+- Find objects in the packs by words, pack and tag, keep favourites, and place them on the map.
+- Recolour objects, and snap them to the grid.
 - Save maps, with a copy of the previous version next to them.
 - Write replaced textures into the map.
 - Settings and the view of each map are kept in `~/.config/macdraft`.

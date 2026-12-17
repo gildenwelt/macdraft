@@ -62,7 +62,7 @@ fn every_text_is_translated() {
         let source = std::fs::read_to_string(file.unwrap().path()).unwrap();
         // Texts for users start with a capital letter or a number. Others are names.
         let is_text = |t: &String| {
-            t.starts_with(char::is_uppercase) || (t.starts_with("%lld ") && t.len() > 12)
+            t.starts_with(char::is_uppercase) || (t.starts_with("%lld ") && t.len() >= 12)
         };
         used.extend(literals(&source).into_iter().filter(is_text));
     }

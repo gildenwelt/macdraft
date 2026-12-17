@@ -3,9 +3,10 @@
 use std::sync::Arc;
 
 use macdraft_ffi::{
-    back_up_map, ChangeObserver, ColorFilter, Composition, Core, ExportCheck, ExportDefaults,
-    ExportProgress, ExportSettings, ImageFormat, LevelFile, MapArea, MapContent, MapSession,
-    MissingOrigin, OpenError, PackFolder, SaveError, SessionPhase,
+    back_up_map, Brush, ChangeObserver, ColorFilter, Composition, Core, ExportCheck,
+    ExportDefaults, ExportProgress, ExportSettings, ImageFormat, LevelFile, MapArea, MapContent,
+    MapSession, MissingOrigin, ObjectScope, ObjectTag, OpenError, PackFolder, SaveError,
+    SessionPhase,
 };
 use macdraft_fixtures as fixtures;
 
@@ -151,4 +152,41 @@ fn maps_are_edited_and_saved() {
     assert_eq!(std::fs::read(folder.path().join("a.dungeondraft_map.bak")).unwrap(), original);
     let lost = folder.path().join("a.dungeondraft_map/b").to_string_lossy().into_owned();
     assert!(matches!(back_up_map(lost), Err(SaveError::Backup { .. })));
+}
+
+#[test]
+fn objects_are_found_and_placed() {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("a.dungeondraft_pack"), fixtures::sample_pack()).unwrap();
+    let core = Core::new(1 << 30, None, Arc::new(Silent));
+    let map = content(&fixtures::sample_map().to_string()).unwrap();
+    let session = MapSession::new(core.clone(), map, None, Arc::new(Silent));
+    let objects = |scope| session.objects(scope, String::new(), None, None);
+    assert_eq!(objects(ObjectScope::All).count(), 0, "the packs are not known yet");
+    core.set_packs(vec![folder.path().to_string_lossy().into_owned()], Vec::new());
+    let begin = std::time::Instant::now();
+    while !matches!(session.status().phase, SessionPhase::Ready) {
+        assert!(begin.elapsed().as_secs() < 60);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let found = objects(ObjectScope::All);
+    assert_eq!((found.count(), found.unavailable()), (2, 0));
+    assert_eq!(core.object_tags(None), [ObjectTag { name: "Colorable".into(), count: 1 }]);
+    let chair = fixtures::texture("objects/chair.png");
+    core.set_favorite_object(chair.clone(), true);
+    core.set_favorite_object("res://packs/lost/textures/objects/a.png".into(), true);
+    assert_eq!(core.favorite_objects().len(), 2);
+    let favorites = objects(ObjectScope::Favorites);
+    assert_eq!((favorites.count(), favorites.unavailable()), (1, 1));
+    session.start_placing(chair.clone());
+    let brush = session.brush();
+    assert_eq!((brush.texture.clone(), brush.is_colorable), (Some(chair), true));
+    session.set_brush(Brush { color: 0xff01_0203, ..brush });
+    core.set_snaps(true);
+    assert!(core.snaps());
+    session.resize(300.0, 200.0, 1.0);
+    session.fit();
+    assert!(session.place(150.0, 100.0, false));
+    let text = String::from_utf8(session.text().unwrap()).unwrap();
+    assert!(text.contains(r#""custom_color": "ff010203""#) && session.undo());
 }

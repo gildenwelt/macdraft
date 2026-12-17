@@ -13,11 +13,8 @@ struct TexturePicker: View {
     @State private var pack: String?
     @State private var packs: [ChoicePack] = []
     @State private var choices: TextureChoices?
-    /// The part of the choices that the grid knows. It grows while scrolling.
     @State private var shown: [TextureChoice] = []
     @State private var count = 0
-
-    private static let part = 200
 
     private struct Request: Equatable {
         let path: String
@@ -60,29 +57,19 @@ struct TexturePicker: View {
     }
 
     @ViewBuilder private var grid: some View {
-        if choices == nil {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if shown.isEmpty {
-            ContentUnavailableView("No fitting textures", systemImage: "photo.on.rectangle.angled")
-        } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("\(count) textures").font(.caption).foregroundStyle(.secondary)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), alignment: .top)], spacing: 12) {
-                        ForEach(shown, id: \.path) { choice in
-                            TextureTile(choice: choice, isChosen: choice.path == model.chosen) {
-                                model.choose(choice.path)
-                            }
-                            .onAppear {
-                                if choice.path == shown.last?.path {
-                                    more()
-                                }
-                            }
-                        }
+        if let choices {
+            if shown.isEmpty {
+                ContentUnavailableView(
+                    "No fitting textures", systemImage: "photo.on.rectangle.angled")
+            } else {
+                TextureGrid(title: "\(count) textures", choices: choices, shown: $shown) { choice in
+                    TextureTile(choice: choice, isChosen: choice.path == model.chosen) {
+                        model.choose(choice.path)
                     }
                 }
-                .padding(12)
             }
+        } else {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -100,23 +87,60 @@ struct TexturePicker: View {
         choices = found
         count = Int(found.count())
         packs = found.packs()
-        shown = found.part(start: 0, count: UInt64(Self.part))
+        shown = found.part(start: 0, count: UInt64(textureGridPart))
+    }
+}
+
+/// Number of textures that a grid asks for at once.
+let textureGridPart = 200
+
+/// Textures side by side. The part of them that the grid knows grows while scrolling.
+@MainActor
+struct TextureGrid<Tile: View>: View {
+    let title: LocalizedStringKey
+    let choices: TextureChoices
+    @Binding var shown: [TextureChoice]
+    @ViewBuilder let tile: (TextureChoice) -> Tile
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title).font(.caption).foregroundStyle(.secondary)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), alignment: .top)], spacing: 12) {
+                    ForEach(shown, id: \.path) { choice in
+                        tile(choice)
+                            .onAppear {
+                                if choice.path == shown.last?.path {
+                                    more()
+                                }
+                            }
+                    }
+                }
+            }
+            .padding(12)
+        }
     }
 
     private func more() {
-        guard let choices, shown.count < count else { return }
-        shown += choices.part(start: UInt64(shown.count), count: UInt64(Self.part))
+        guard shown.count < Int(choices.count()) else { return }
+        shown += choices.part(start: UInt64(shown.count), count: UInt64(textureGridPart))
     }
 }
 
 @MainActor
-private struct TextureTile: View {
+struct TextureTile: View {
     let choice: TextureChoice
     let isChosen: Bool
     let action: () -> Void
 
     @State private var image: NSImage?
     @State private var isUnreadable = false
+
+    init(choice: TextureChoice, isChosen: Bool, action: @escaping () -> Void) {
+        self.choice = choice
+        self.isChosen = isChosen
+        self.action = action
+    }
 
     var body: some View {
         Button(action: action) {

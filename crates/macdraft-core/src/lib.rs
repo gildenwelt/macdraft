@@ -1,5 +1,6 @@
 //! Map format, asset packs and reports. No UI, no GPU.
 
+pub mod browse;
 pub mod edit;
 pub mod geometry;
 pub mod json;

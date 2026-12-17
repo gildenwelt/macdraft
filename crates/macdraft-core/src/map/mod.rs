@@ -15,7 +15,7 @@ use crate::edit::Edit;
 use crate::json;
 use crate::texture::TextureRef;
 use crate::variant::{Color, Vec2};
-use read::{Id, Issues, Reader};
+use read::{FromJson, Id, Issues, Reader};
 
 /// The newest format version this code knows.
 pub const FORMAT: i32 = 3;
@@ -57,6 +57,8 @@ pub struct Header {
     pub camera_position: Option<Vec2>,
     /// Units per screen pixel.
     pub camera_zoom: Option<f64>,
+    /// Palette for objects.
+    pub object_colors: Vec<Color>,
 }
 
 /// A pack that was enabled for the map. It is not necessarily used.
@@ -78,6 +80,8 @@ pub struct World {
     pub grid_texture: Option<TextureRef>,
     pub building_wear: Option<TextureRef>,
     pub embedded: BTreeMap<String, EmbeddedImage>,
+    /// Whether new objects have a shadow.
+    pub object_shadow: bool,
     /// Topmost level first.
     pub levels: Vec<Level>,
 }
@@ -217,7 +221,6 @@ fn read_objects(document: &Value, level: u32) -> Vec<Object> {
 
 /// Version and size decide whether the map can be read at all.
 fn context(world: &Value) -> Result<Context, MapError> {
-    use read::FromJson;
     let number = |key: &str| world.get(key).and_then(i32::from_json);
     let format = number("format").ok_or(MapError::NotAMap)?;
     if format > FORMAT {
@@ -249,7 +252,6 @@ impl Header {
             r.known(&[
                 "guide_position",
                 "trace_image",
-                "color_palettes",
                 "object_tags_memory",
                 "scatter_tags_memory",
                 "object_library_memory",
@@ -257,9 +259,19 @@ impl Header {
                 "path_library_memory",
                 "sharpen_fonts",
             ]);
-            Some((r.or("current_level", 0), r.opt("camera_position"), r.opt("camera_zoom")))
+            let colors = r.raw("color_palettes").and_then(|p| p.get("object_custom_colors"));
+            let colors = colors.map(<Vec<Color>>::from_json).map(|colors| {
+                colors.unwrap_or_else(|| {
+                    let expected = <Vec<Color>>::EXPECTED;
+                    r.issue("color_palettes", IssueKind::InvalidValue { expected });
+                    Vec::new()
+                })
+            });
+            let camera = (r.opt("camera_position"), r.opt("camera_zoom"));
+            Some((r.or("current_level", 0), camera, colors.unwrap_or_default()))
         });
-        let (current_level, camera_position, camera_zoom) = state.unwrap_or_default();
+        let (current_level, (camera_position, camera_zoom), object_colors) =
+            state.unwrap_or_default();
         Self {
             creation_build: r.opt("creation_build"),
             uses_default_assets: r.or("uses_default_assets", false),
@@ -267,6 +279,7 @@ impl Header {
             current_level,
             camera_position,
             camera_zoom,
+            object_colors,
         }
     }
 }
@@ -280,7 +293,6 @@ impl World {
             "next_node_id",
             "next_prefab_id",
             "wall_shadow",
-            "object_shadow",
             "trace_image_visible",
         ]);
         if context.format < FORMAT {
@@ -298,6 +310,7 @@ impl World {
             format: context.format,
             width: context.width,
             height: context.height,
+            object_shadow: r.or("object_shadow", true),
             distortion,
             grid_color: grid_color.unwrap_or(Color { a: 0x7f, r: 0, g: 0, b: 0 }),
             grid_texture,

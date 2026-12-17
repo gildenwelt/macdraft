@@ -1159,7 +1159,8 @@ fn effect(effect: &Effect) -> [f32; 4] {
     match effect {
         Effect::Plain => [0.0; 4],
         Effect::Silhouette => [1.0, 0.0, 0.0, 0.0],
-        Effect::Recolor(_) | Effect::RecolorPattern => [2.0, 0.0, 0.0, 0.0],
+        Effect::Recolor { opacity, .. } => [2.0, *opacity, 0.0, 0.0],
+        Effect::RecolorPattern => [2.0, 1.0, 0.0, 0.0],
         Effect::Tile { column, row, sheet, recolor, worn } => {
             let flags = u8::from(*recolor) + 2 * u8::from(*worn);
             [6.0, f32::from(column + 16 * sheet.0), f32::from(row + 16 * sheet.1), f32::from(flags)]

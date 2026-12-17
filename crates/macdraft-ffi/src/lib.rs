@@ -14,7 +14,7 @@ use macdraft_core::map::{MapError, MapFile, FORMAT};
 use macdraft_core::replace::Choices;
 use macdraft_core::report::{Origin, Place};
 use macdraft_core::texture::TextureRef;
-use macdraft_core::variant::Vec2;
+use macdraft_core::variant::{Color, Vec2};
 use macdraft_render::{Area, ExportError, ExportOptions, Filter, Format, Window};
 
 uniffi::setup_scaffolding!("macdraft");
@@ -79,6 +79,52 @@ pub struct ChosenObjects {
     pub scale: Option<f64>,
     pub layer: Option<i32>,
     pub shadow: Option<bool>,
+    /// Of those that can have a colour, as AARRGGBB.
+    pub color: Option<u32>,
+    pub is_colorable: bool,
+}
+
+/// Where to look for objects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum ObjectScope {
+    All,
+    /// Those of the map, frequent ones first.
+    Map,
+    /// Those placed last on any map.
+    Recent,
+    Favorites,
+}
+
+/// What new objects look like.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Brush {
+    /// Nothing while no object is being placed.
+    pub texture: Option<String>,
+    /// Whether the texture takes on the colour.
+    pub is_colorable: bool,
+    /// In degrees.
+    pub rotation: f64,
+    pub scale: f64,
+    pub mirror: bool,
+    pub layer: i32,
+    pub shadow: bool,
+    /// As AARRGGBB.
+    pub color: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ObjectTag {
+    pub name: String,
+    pub count: u64,
+}
+
+fn number_of(color: Color) -> u32 {
+    u32::from_be_bytes([color.a, color.r, color.g, color.b])
+}
+
+fn color_of(number: u32) -> Color {
+    let [a, r, g, b] = number.to_be_bytes();
+    Color { a, r, g, b }
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -164,6 +210,11 @@ pub struct TextureChoices(Choices);
 impl TextureChoices {
     pub fn count(&self) -> u64 {
         self.0.textures.len() as u64
+    }
+
+    /// Number of favourites and the like that no pack contains at the moment.
+    pub fn unavailable(&self) -> u64 {
+        self.0.unavailable as u64
     }
 
     /// At most `count` textures from a position on.
@@ -526,6 +577,31 @@ impl Core {
         Some(file.to_vec())
     }
 
+    /// Tags of objects, optionally of one pack only. Takes a moment with many packs.
+    pub fn object_tags(&self, pack: Option<String>) -> Vec<ObjectTag> {
+        let Some(library) = self.workspace.library() else { return Vec::new() };
+        let tags = macdraft_core::browse::tags(&library, pack.as_deref()).into_iter();
+        tags.map(|(name, count)| ObjectTag { name, count: count as u64 }).collect()
+    }
+
+    pub fn favorite_objects(&self) -> Vec<String> {
+        let favorites = self.workspace.settings().favorite_objects();
+        favorites.iter().map(|texture| texture.path().to_owned()).collect()
+    }
+
+    pub fn set_favorite_object(&self, path: String, is_favorite: bool) {
+        self.workspace.settings().set_favorite_object(TextureRef::new(path), is_favorite);
+    }
+
+    /// Whether objects snap to the grid (REQ-021).
+    pub fn snaps(&self) -> bool {
+        self.workspace.settings().snaps()
+    }
+
+    pub fn set_snaps(&self, snaps: bool) {
+        self.workspace.settings().set_snaps(snaps);
+    }
+
     pub fn pack_status(&self) -> PackStatus {
         let status = self.workspace.pack_status();
         PackStatus {
@@ -844,9 +920,10 @@ impl MapSession {
         self.session.press(Vec2::new(x, y), extend);
     }
 
-    /// The pointer was moved while it is pressed. `snap` turns in steps.
-    pub fn drag(&self, x: f64, y: f64, snap: bool) {
-        self.session.drag(Vec2::new(x, y), snap);
+    /// The pointer was moved while it is pressed. `steps` turns in steps, `invert` turns snapping to
+    /// the grid on or off for the moment.
+    pub fn drag(&self, x: f64, y: f64, steps: bool, invert: bool) {
+        self.session.drag(Vec2::new(x, y), steps, invert);
     }
 
     /// The pointer was released. Like all the following methods that return `bool`, it tells
@@ -855,7 +932,7 @@ impl MapSession {
         self.session.release()
     }
 
-    /// Stops what the pointer is doing, or else chooses nothing.
+    /// Stops what the pointer is doing, or else placing objects, or else chooses nothing.
     pub fn cancel_editing(&self) {
         self.session.cancel_editing();
     }
@@ -884,6 +961,8 @@ impl MapSession {
             scale: chosen.scale,
             layer: chosen.layer,
             shadow: chosen.shadow,
+            color: chosen.color.map(number_of),
+            is_colorable: chosen.is_colorable,
         }
     }
 
@@ -926,6 +1005,82 @@ impl MapSession {
 
     pub fn set_shadow(&self, shadow: bool) -> bool {
         self.session.set_shadow(shadow)
+    }
+
+    /// Only changes objects that can have a colour.
+    pub fn set_color(&self, color: u32) -> bool {
+        self.session.set_color(color_of(color))
+    }
+
+    /// Objects from the packs (REQ-020). Takes a moment with many packs.
+    pub fn objects(
+        &self,
+        scope: ObjectScope,
+        search: String,
+        pack: Option<String>,
+        tag: Option<String>,
+    ) -> Arc<TextureChoices> {
+        let scope = match scope {
+            ObjectScope::All => macdraft_app::Scope::All,
+            ObjectScope::Map => macdraft_app::Scope::Map,
+            ObjectScope::Recent => macdraft_app::Scope::Recent,
+            ObjectScope::Favorites => macdraft_app::Scope::Favorites,
+        };
+        let found = self.session.objects(scope, &search, pack.as_deref(), tag.as_deref());
+        Arc::new(TextureChoices(found))
+    }
+
+    /// Colours that the map offers for objects, as AARRGGBB.
+    pub fn palette(&self) -> Vec<u32> {
+        self.session.palette().into_iter().map(number_of).collect()
+    }
+
+    pub fn brush(&self) -> Brush {
+        let brush = self.session.brush();
+        Brush {
+            texture: brush.texture.map(|texture| texture.path().to_owned()),
+            is_colorable: brush.is_colorable,
+            rotation: brush.rotation,
+            scale: brush.scale,
+            mirror: brush.mirror,
+            layer: brush.layer,
+            shadow: brush.shadow,
+            color: number_of(brush.color),
+        }
+    }
+
+    /// Changes everything but the texture.
+    pub fn set_brush(&self, brush: Brush) {
+        self.session.set_brush(macdraft_app::Brush {
+            texture: None,
+            is_colorable: false,
+            rotation: brush.rotation,
+            scale: brush.scale,
+            mirror: brush.mirror,
+            layer: brush.layer,
+            shadow: brush.shadow,
+            color: color_of(brush.color),
+        });
+    }
+
+    /// From now on the object is at the pointer, until `cancel_editing`.
+    pub fn start_placing(&self, texture: String) {
+        self.session.start_placing(TextureRef::new(texture));
+    }
+
+    /// The pointer was moved without being pressed. `invert` is meant as for `drag`.
+    pub fn hover(&self, x: f64, y: f64, invert: bool) {
+        self.session.hover(Some(Vec2::new(x, y)), invert);
+    }
+
+    /// The pointer has left the window.
+    pub fn leave(&self) {
+        self.session.hover(None, false);
+    }
+
+    /// Puts the object at the pointer into the map.
+    pub fn place(&self, x: f64, y: f64, invert: bool) -> bool {
+        self.session.place(Vec2::new(x, y), invert)
     }
 
     /// Within their layer.

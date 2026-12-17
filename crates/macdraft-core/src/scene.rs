@@ -76,7 +76,11 @@ pub enum Effect {
     /// Vertex colour with the alpha of the texture.
     Silhouette,
     /// The vertex colour replaces reddish pixels of an object.
-    Recolor(ColorOverrides),
+    Recolor {
+        limits: ColorOverrides,
+        /// Of the whole object. The alpha of the colour only applies to the replaced pixels.
+        opacity: f32,
+    },
     /// The vertex colour replaces reddish pixels of a pattern, with a soft transition.
     RecolorPattern,
     /// One of the tiles of 256 pixels in the upper left corner of a tileset. The texture
@@ -503,6 +507,7 @@ impl Builder<'_> {
         let size = self.size(texture);
         let transform = object_transform(object);
         let image = size.unwrap_or(MISSING_IMAGE);
+        let faded = |[r, g, b, a]: [f32; 4]| [r, g, b, a * object.opacity as f32];
         if object.shadow && size.is_some() {
             let larger = image + Vec2::new(32.0, 32.0);
             let effect = Effect::Silhouette;
@@ -513,12 +518,15 @@ impl Builder<'_> {
                 larger,
                 transform,
                 effect,
-                OBJECT_SHADOW,
+                faded(OBJECT_SHADOW),
             );
         }
         let (effect, color) = match object.custom_color {
-            Some(color) => (Effect::Recolor(self.overrides(texture)), rgba(color)),
-            None => (Effect::Plain, WHITE),
+            Some(color) => {
+                let (limits, opacity) = (self.overrides(texture), object.opacity as f32);
+                (Effect::Recolor { limits, opacity }, rgba(color))
+            }
+            None => (Effect::Plain, faded(WHITE)),
         };
         self.image(object.layer, Kind::Object, texture, image, transform, effect, color);
     }

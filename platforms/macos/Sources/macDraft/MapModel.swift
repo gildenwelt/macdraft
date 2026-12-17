@@ -9,6 +9,14 @@ final class MapModel: ObservableObject {
     @Published private(set) var status: SessionStatus
     /// The chosen objects (REQ-018).
     @Published private(set) var selection: ChosenObjects
+    /// What new objects look like (REQ-020).
+    @Published private(set) var brush: Brush
+    /// Grows with every change of the map.
+    @Published private(set) var edits = 0
+    /// Colours that the map offers for objects.
+    let palette: [UInt32]
+    /// Gives the keyboard to the map.
+    var focusMap: (() -> Void)?
     /// Cell below the pointer.
     @Published var pointer: CellPosition?
     /// Missing textures of the whole map.
@@ -24,6 +32,7 @@ final class MapModel: ObservableObject {
         didSet {
             if showsMissing {
                 showsSelection = false
+                showsLibrary = false
             } else {
                 cancelReplacing()
             }
@@ -34,6 +43,18 @@ final class MapModel: ObservableObject {
         didSet {
             if showsSelection {
                 showsMissing = false
+                showsLibrary = false
+            }
+        }
+    }
+    /// New objects next to the map.
+    @Published var showsLibrary = false {
+        didSet {
+            if showsLibrary {
+                showsMissing = false
+                showsSelection = false
+            } else {
+                stopPlacing()
             }
         }
     }
@@ -62,6 +83,8 @@ final class MapModel: ObservableObject {
         self.session = session
         self.document = document
         selection = session.chosen()
+        brush = session.brush()
+        palette = session.palette()
         let (info, status) = (session.info(), session.status())
         self.info = info
         self.status = status
@@ -80,6 +103,7 @@ final class MapModel: ObservableObject {
         }
         if status.selection != before.selection {
             selection = session.chosen()
+            brush = session.brush()
         }
     }
 
@@ -87,9 +111,38 @@ final class MapModel: ObservableObject {
     func edit(_ change: (MapSession) -> Bool) {
         if !isChoosing && change(session) {
             document?.registerChange()
+            edits += 1
         }
         // Controls must not jump back until the observer is called.
         refresh()
+    }
+
+    /// An object is at the pointer.
+    var isPlacing: Bool { brush.texture != nil }
+
+    func startPlacing(_ texture: String) {
+        guard !isChoosing else { return }
+        session.startPlacing(texture: texture)
+        refresh()
+        focusMap?()
+    }
+
+    func stopPlacing() {
+        guard isPlacing else { return }
+        session.cancelEditing()
+        refresh()
+    }
+
+    func changeBrush(_ change: (inout Brush) -> Void) {
+        var brush = session.brush()
+        change(&brush)
+        session.setBrush(brush: brush)
+        refresh()
+    }
+
+    /// After a step was taken back or repeated.
+    func steppedBack() {
+        edits += 1
     }
 
     var canEdit: Bool { !isChoosing && selection.count > 0 }
@@ -102,11 +155,12 @@ final class MapModel: ObservableObject {
     }
 
     var showsInspector: Bool {
-        get { showsMissing || showsSelection }
+        get { showsMissing || showsSelection || showsLibrary }
         set {
             if !newValue {
                 showsMissing = false
                 showsSelection = false
+                showsLibrary = false
             }
         }
     }

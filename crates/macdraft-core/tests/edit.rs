@@ -5,14 +5,14 @@ use std::f64::consts::FRAC_PI_2;
 use std::fs;
 use std::sync::Arc;
 
-use macdraft_core::edit::{self, Edit, Editor, Motion, Order};
+use macdraft_core::edit::{self, Edit, Editor, Motion, NewObject, Order};
 use macdraft_core::library::Library;
-use macdraft_core::map::{MapFile, Object};
+use macdraft_core::map::{MapFile, Object, Placement};
 use macdraft_core::pick;
 use macdraft_core::replace::{self, Replacements};
 use macdraft_core::scene::{Assets, TextShape};
 use macdraft_core::texture::TextureRef;
-use macdraft_core::variant::Vec2;
+use macdraft_core::variant::{Color, Vec2};
 use macdraft_fixtures::{self as fixtures, texture};
 use proptest::prelude::*;
 use serde_json::{json, Value};
@@ -261,6 +261,68 @@ fn the_visible_shape_is_picked() {
     assert_eq!(within((-50.0, 190.0), (300.0, 450.0)), [1], "only complete ones");
 }
 
+fn new_object(path: &str, position: Vec2, scale: f64) -> NewObject {
+    NewObject {
+        texture: TextureRef::new(texture(path)),
+        placement: Placement { position, rotation: 0.5, scale: Vec2::new(scale, scale) },
+        mirror: false,
+        layer: 100,
+        shadow: true,
+        color: None,
+    }
+}
+
+#[test]
+fn new_objects_look_like_those_of_the_original() {
+    let mut document = document();
+    document["header"]["asset_manifest"] = json!([]);
+    let mut map = read(&document);
+    let folder = tempfile::tempdir().unwrap();
+    fs::write(folder.path().join("a.dungeondraft_pack"), fixtures::sample_pack()).unwrap();
+    let library = Library::scan(&[folder.path()]);
+    let color = Color { a: 255, r: 1, g: 2, b: 3 };
+    let new = NewObject {
+        mirror: true,
+        color: Some(color),
+        ..new_object("objects/chair.png", Vec2::new(128.0, 1.0 / 3.0), 1.5)
+    };
+    let (edit, places) = editor(&map).insert(&library, &new);
+    assert_eq!(places, [7]);
+    apply(&mut map, &edit);
+    let expected = json!({
+        "position": "Vector2( 128, 0.333333 )", "rotation": 0.5,
+        "scale": "Vector2( -1.5, 1.5 )", "mirror": true,
+        "texture": texture("objects/chair.png"), "layer": 100, "shadow": true,
+        "block_light": false, "custom_color": "ff010203", "node_id": "27"
+    });
+    let written = &map.document()["world"]["levels"]["0"]["objects"][7];
+    // The order counts as well.
+    assert_eq!(written.to_string(), expected.to_string());
+    assert_eq!(map.document()["world"]["next_node_id"], "28");
+    assert_eq!(map.header.packs.len(), 1, "its pack is new");
+    let (edit, _) = editor(&map).insert(&library, &new);
+    apply(&mut map, &edit);
+    assert_eq!(map.header.packs.len(), 1, "the pack is known now");
+
+    let other = Color { r: 9, ..color };
+    let edit = editor(&map).set_color(&[0, 7], other);
+    apply(&mut map, &edit);
+    let keys: Vec<_> = map.document()["world"]["levels"]["0"]["objects"][0]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
+    assert_eq!(keys[8..10], ["custom_color", "node_id"]);
+    assert_eq!(
+        (find(&map, 0).custom_color, find(&map, 7).custom_color),
+        (Some(other), Some(other))
+    );
+    assert!(editor(&map).set_color(&[0, 7], other).is_empty());
+    let nowhere = new_object("objects/chair.png", Vec2::new(f64::NAN, 0.0), 1.0);
+    assert!(editor(&map).insert(&library, &nowhere).0.is_empty());
+}
+
 #[derive(Debug, Clone)]
 enum Step {
     Transform(Vec<usize>, f64, f64, f64, f64),
@@ -270,6 +332,8 @@ enum Step {
     Layer(Vec<usize>, i32),
     Shadow(Vec<usize>, bool),
     Reorder(Vec<usize>, bool),
+    Color(Vec<usize>, u32),
+    Insert(f64, f64, bool),
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -283,6 +347,8 @@ fn step() -> impl Strategy<Value = Step> {
         (places(), -500..900).prop_map(|(p, l)| Step::Layer(p, l)),
         (places(), any::<bool>()).prop_map(|(p, s)| Step::Shadow(p, s)),
         (places(), any::<bool>()).prop_map(|(p, s)| Step::Reorder(p, s)),
+        (places(), any::<u32>()).prop_map(|(p, c)| Step::Color(p, c)),
+        (-1e4..1e4, 0.1..9.0, any::<bool>()).prop_map(|(x, s, m)| Step::Insert(x, s, m)),
     ]
 }
 
@@ -303,6 +369,14 @@ proptest! {
                 Step::Delete(p) => editor.delete(&p),
                 Step::Layer(p, layer) => editor.set_layer(&p, layer),
                 Step::Shadow(p, shadow) => editor.set_shadow(&p, shadow),
+                Step::Color(p, color) => {
+                    let [a, r, g, b] = color.to_be_bytes();
+                    editor.set_color(&p, Color { a, r, g, b })
+                }
+                Step::Insert(x, scale, mirror) => {
+                    let new = new_object("objects/chair.png", Vec2::new(x, -x / 3.0), scale);
+                    editor.insert(&Library::default(), &NewObject { mirror, ..new }).0
+                }
                 Step::Reorder(p, front) => {
                     editor.reorder(&p, if front { Order::Front } else { Order::Back }).0
                 }

@@ -179,7 +179,7 @@ pub(crate) struct State {
 }
 
 pub(crate) struct Shared {
-    workspace: Workspace,
+    pub workspace: Workspace,
     /// Is replaced as a whole when the map is edited. Size and levels stay the same.
     map: Mutex<Arc<MapFile>>,
     /// The map is remembered by the name of its file.
@@ -394,6 +394,7 @@ impl Session {
 
     /// Darkens everything around an area, or around nothing, until `stop_choosing`.
     pub fn start_choosing(&self, area: Option<Area>) {
+        self.stop_placing();
         self.shared.change(|state| state.choice = Some(Choice { start: None, area }));
     }
 

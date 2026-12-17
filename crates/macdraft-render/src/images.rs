@@ -304,7 +304,7 @@ impl Recolorable {
             let rest = (green + blue) / 2.0;
             // Share of the pixel that is recoloured, and what is added as white.
             let (amount, highlight) = match effect {
-                Effect::Recolor(limits) => {
+                Effect::Recolor { limits, .. } => {
                     let is_reddish = (green - blue).abs() <= limits.red_tolerance
                         && 1.0 - rest >= limits.min_saturation
                         && red - rest > limits.min_redness;
@@ -320,7 +320,7 @@ impl Recolorable {
             for (channel, value) in pixel.iter_mut().zip([red, green, blue]) {
                 *channel = byte(value * (1.0 - amount) + highlight * amount);
             }
-            let applies = if matches!(effect, Effect::Recolor(_)) { amount } else { 1.0 };
+            let applies = if matches!(effect, Effect::Recolor { .. }) { amount } else { 1.0 };
             let colour = red * amount * (1.0 - highlight);
             share.copy_from_slice(&[byte(colour), byte(applies), 0, pixel[3]]);
         });
@@ -353,7 +353,8 @@ mod tests {
     fn recolouring_keeps_other_pixels() {
         let data = vec![200, 0, 0, 255, 10, 20, 200, 255];
         let image = Pixels { width: 2, height: 1, data };
-        let effect = Effect::Recolor(macdraft_core::pack::ColorOverrides::DEFAULT);
+        let effect =
+            Effect::Recolor { limits: macdraft_core::pack::ColorOverrides::DEFAULT, opacity: 1.0 };
         let Recolorable { base, share } = Recolorable::new(image, &effect);
         assert_eq!(base.data, [0, 0, 0, 255, 10, 20, 200, 255]);
         assert_eq!(share.data, [200, 255, 0, 255, 0, 0, 0, 255]);

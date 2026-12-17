@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use macdraft_app::{
-    ExportRequest, ExportState, LevelExport, Output, Phase, Session, Settings, Workspace,
+    ExportRequest, ExportState, LevelExport, Output, Phase, Scope, Session, Settings, Workspace,
 };
 use macdraft_core::map::MapFile;
 use macdraft_core::variant::Vec2;
@@ -177,10 +177,10 @@ fn objects_follow_the_pointer() {
         if session.chosen().count == 0 {
             continue;
         }
-        session.drag(at + Vec2::new(20.0, 20.0), false);
+        session.drag(at + Vec2::new(20.0, 20.0), false, false);
         settle();
         let start = Instant::now();
-        session.drag(at + Vec2::new(40.0, 30.0), false);
+        session.drag(at + Vec2::new(40.0, 30.0), false, false);
         std::thread::sleep(Duration::from_millis(400));
         // The last picture shows the object in its new place.
         let time = last.lock().unwrap().saturating_duration_since(start);
@@ -190,4 +190,35 @@ fn objects_follow_the_pointer() {
     }
     assert!(count > 0, "no objects found");
     eprintln!("{count} maps: {:?} on average, at most {slowest:?}", sum / count);
+}
+
+/// How long searches in all packs take, and whether all tags can be read.
+#[test]
+#[ignore = "needs real files, run make test-corpus"]
+fn objects_are_found_quickly() {
+    let root = std::env::var_os("MACDRAFT_CORPUS").expect("MACDRAFT_CORPUS is not set");
+    let workspace = Workspace::new(1 << 30, Settings::open(None), || ());
+    workspace.set_packs(vec![PathBuf::from(root).join("packs")], Vec::new());
+    while workspace.pack_status().is_scanning {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let library = workspace.library().unwrap();
+    let damaged = library.packs().iter().flat_map(|pack| &pack.problems);
+    let damaged: Vec<_> = damaged.filter(|problem| problem.contains("tags")).collect();
+    assert!(damaged.is_empty(), "{damaged:?}");
+    let start = Instant::now();
+    let tags = macdraft_core::browse::tags(&library, None);
+    eprintln!("{} tags in {:?}", tags.len(), start.elapsed());
+    let tag = tags.iter().max_by_key(|(_, count)| *count).unwrap().0.as_str();
+    let map = Arc::new(
+        MapFile::from_bytes(macdraft_fixtures::empty_map().to_string().as_bytes()).unwrap(),
+    );
+    let session = Session::new(&workspace, map, None, || ());
+    for (search, tag) in [("", None), ("tree", None), ("chair wood", None), ("", Some(tag))] {
+        let start = Instant::now();
+        let count = session.objects(Scope::All, search, None, tag).textures.len();
+        let time = start.elapsed();
+        eprintln!("\"{search}\" {tag:?}: {count} objects in {time:?}");
+        assert!(count > 0 && time < Duration::from_secs(2));
+    }
 }
