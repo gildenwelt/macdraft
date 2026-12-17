@@ -141,6 +141,8 @@ fn join(name: &str, items: impl Iterator<Item = String>) -> String {
 }
 
 impl Color {
+    pub const WHITE: Self = Self { a: 255, r: 255, g: 255, b: 255 };
+
     /// Eight digits are AARRGGBB, six digits are opaque.
     pub fn parse(text: &str) -> Option<Self> {
         let hex = text.strip_prefix('#').unwrap_or(text);

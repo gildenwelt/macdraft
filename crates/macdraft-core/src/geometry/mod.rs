@@ -1,10 +1,12 @@
 //! Shapes of paths, walls, roofs and areas, in map units and without GPU types.
 //! The rules are described in `docs/spec/rendering.md`, section 3.
 
+mod floor;
 mod roof;
 mod strip;
 mod wall;
 
+pub use floor::{floor_pieces, FloorPiece};
 pub use roof::{roof_shape, RoofFace, RoofShape};
 pub use strip::{strip, Strip, StripVertex};
 pub use wall::{wall_pieces, Opening};
@@ -83,10 +85,25 @@ pub fn tapered_widths(count: usize, width: f64, start: bool, end: bool) -> Vec<f
 
 /// Divides an outline into triangles. Returns positions in the outline, three per triangle.
 pub fn triangulate(outline: &[Vec2]) -> Vec<u32> {
+    triangulate_with_holes(&[outline])
+}
+
+/// Divides an outline and the holes that follow it into triangles. The positions count through all
+/// outlines.
+pub fn triangulate_with_holes(outlines: &[&[Vec2]]) -> Vec<u32> {
+    /// The library refuses much larger numbers with a panic.
+    const MAX_POINTS: usize = 1 << 24;
     let mut triangles = Vec::new();
-    if u32::try_from(outline.len()).is_ok() {
-        let points = outline.iter().map(|p| [p.x, p.y]);
-        earcut::Earcut::new().earcut(points, &[], &mut triangles);
+    let mut count = 0;
+    let ends = outlines.iter().map(|outline| {
+        count += outline.len();
+        count as u32
+    });
+    let ends: Vec<u32> = ends.collect();
+    if count <= MAX_POINTS {
+        let points = outlines.iter().copied().flatten().map(|p| [p.x, p.y]);
+        let holes = &ends[..ends.len().saturating_sub(1)];
+        earcut::Earcut::new().earcut(points, holes, &mut triangles);
     }
     triangles
 }

@@ -98,6 +98,7 @@ fn map_export() {
     let report: Value = serde_json::from_str(&text).unwrap();
     assert_eq!((code, &report["width"], &report["height"]), (1, &48.into(), &32.into()));
     assert_eq!(report["not_drawn"]["texts"], 1);
+    assert_eq!(report["not_drawn"].get("floors"), None);
     assert!(!report["failed"].as_object().unwrap().is_empty());
     assert!(fs::read(folder.path().join("a.png")).unwrap().starts_with(b"\x89PNG"));
 

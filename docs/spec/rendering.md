@@ -118,6 +118,13 @@ A portal without image is only an opening.
 ### Building floors
 
 Cells are drawn with their tileset, tinted with the cell colour, multiplied by the wear texture at double size, and clipped to the floor polygons.
+Without a wear texture in the map nothing is multiplied.
+Floors are opaque.
+Polygons that run in the opposite direction are holes, see [map-format.md](map-format.md).
+
+A simple tileset has 4 × 4 tiles of 256 pixels in the upper left corner of its image.
+The rest of a larger image is not used.
+The original picks one of the 16 tiles at random for every cell, also at the edge of a floor.
 Tilesets of type `custom_color` recolour only reddish pixels, with a soft transition.
 
 Smart tilesets choose the tile by its neighbours of the same tileset.
@@ -135,6 +142,7 @@ Rows 0 to 2 are full tiles.
 "Full" means all eight neighbours are present; 186 is the tile for four straight neighbours with at least one corner missing.
 Corners count only if both adjacent straight neighbours are present.
 Double smart tilesets repeat the layout in columns 4 to 7.
+macDraft does not evaluate the neighbours yet: it draws full tiles everywhere and reports the cells.
 If several tiles fit, the original picks one at random and does not store it, see [DEC-009](../decisions/009-deterministic-tile-variation.md).
 
 ### Patterns
@@ -227,12 +235,17 @@ A pixel counts as different if a channel differs by more than 16 of 255.
 | Maps with only elements of M2 and all textures available | Usually below 3 % different pixels, in the best cases below 0.1 % |
 | Position and shape of terrain, objects, paths, walls, portals, patterns and roofs | No difference found |
 | Brightness of patterns | Equal |
+| Outline of floors and their average colour per map | Outline equal, colour mostly within 1 %, at most 8 % in single channels of dark floors with wear |
+| Arrangement of tiles in floors | Different, because the original does not store it |
 | Roof shading | Equal if the export was made with the settings stored in the map |
 | Grid | Not compared, no reference image available |
 
 Known causes of larger differences:
 
-- Building floors are not drawn before M4.
+- Elements of M4 are not drawn.
+- The export contains a second level below or above the drawn one.
+- Floors are darker although the map names no wear texture.
+  This was seen only in exports made shortly after the map was created; the original seems to apply its default wear until the map is opened again.
 - Built-in textures of the original are placeholders.
 - The map was changed after its export.
 - Another variant of a pack was used, see [DEC-015](../decisions/015-choose-pack-version.md).

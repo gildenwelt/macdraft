@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use macdraft_core::library::{Library, Missing};
-use macdraft_core::map::MapFile;
+use macdraft_core::map::{MapFile, PackEntry};
 use macdraft_core::pack::{Category, Pack, PackError};
 use macdraft_core::report::{self, Origin};
 use macdraft_core::texture::TextureRef;
@@ -103,8 +103,9 @@ fn a_library_finds_packs_conflicts_and_damage() {
     assert_eq!((library.damaged.len(), library.unreadable.len()), (1, 1));
     assert_eq!(library.conflicts().count(), 1);
     assert_eq!(library.pack("One").unwrap().description.version, "2");
-    let version = |library: &Library, path: &str, noted| {
-        library.resolve(&TextureRef::new(path), noted).unwrap().description.version.clone()
+    let version = |library: &Library, path: &str, noted: Option<&str>| {
+        let noted = noted.map(|version| entry("Pack One", version));
+        library.resolve(&TextureRef::new(path), noted.as_ref()).unwrap().description.version.clone()
     };
     let common = "res://packs/One/pack.json";
     assert_eq!(version(&library, common, None), "2");
@@ -122,16 +123,36 @@ fn a_library_finds_packs_conflicts_and_damage() {
     assert_eq!(resolve("res://textures/x.png"), Err(Missing::BuiltIn));
 }
 
+fn entry(name: &str, version: &str) -> PackEntry {
+    PackEntry {
+        id: "One".into(),
+        name: name.into(),
+        version: version.into(),
+        author: String::new(),
+    }
+}
+
 #[test]
-fn of_equal_versions_the_shortest_file_name_wins() {
+fn variants_are_told_apart_by_name() {
     let folder = TempDir::new().unwrap();
-    for name in ["Pack Bright v1", "Pack v1"] {
-        let pack = fixtures::pack("One", "1", &[]);
-        store(folder.path(), &format!("{name}.dungeondraft_pack"), &pack);
+    for (name, version) in [("Plain", "1"), ("Bright", "1"), ("Bright", "2"), ("Plain", "3")] {
+        let description = format!(r#"{{"id": "One", "name": "{name}", "version": "{version}"}}"#);
+        let files = ["res://packs/One.json", "res://packs/One/pack.json"]
+            .map(|path| (path.to_owned(), description.clone().into_bytes()));
+        let file = format!("{name} {version}.dungeondraft_pack");
+        store(folder.path(), &file, &fixtures::archive(&files));
     }
     let library = Library::scan(&[folder.path()]);
-    let found = library.resolve(&TextureRef::new("res://packs/One/pack.json"), Some("1"));
-    assert!(found.unwrap().file.ends_with("Pack v1.dungeondraft_pack"));
+    let found = |name: &str, version: &str| {
+        let texture = TextureRef::new("res://packs/One/pack.json");
+        let pack = library.resolve(&texture, Some(&entry(name, version))).unwrap();
+        format!("{} {}", pack.description.name, pack.description.version)
+    };
+    assert_eq!(found("Bright", "1"), "Bright 1");
+    assert_eq!(found("Plain", "1"), "Plain 1");
+    assert_eq!(found("Other", "2"), "Bright 2");
+    assert_eq!(found("Bright", "7"), "Bright 2");
+    assert_eq!(found("Other", "7"), "Plain 3");
 }
 
 #[test]

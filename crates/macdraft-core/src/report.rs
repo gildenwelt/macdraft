@@ -182,7 +182,7 @@ fn describe_level(level: &Level) -> LevelReport {
     }
 }
 
-/// Finds the pack for a texture, with regard to the version noted in the map.
+/// Finds the pack for a texture, with regard to the pack noted in the map.
 pub fn resolve<'a>(
     map: &MapFile,
     library: &'a Library,
@@ -192,7 +192,7 @@ pub fn resolve<'a>(
         Source::Pack(id) => map.header.packs.iter().find(|pack| pack.id == id),
         _ => None,
     };
-    library.resolve(texture, noted.map(|pack| pack.version.as_str()))
+    library.resolve(texture, noted)
 }
 
 /// Name and version as noted in the map.

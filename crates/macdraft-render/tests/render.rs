@@ -50,7 +50,21 @@ impl Fixture {
                 255,
             ])
         });
-        let files: [(&str, Vec<u8>); 9] = [
+        // Larger than the used part. Every second tile is white, the rest must never be seen.
+        let tiles = RgbaImage::from_fn(1280, 1280, |x, y| {
+            Rgba(match (x / 256, y / 256) {
+                (4.., _) | (_, 4..) => RED,
+                (x, y) if (x + y) % 2 == 0 => WHITE,
+                _ => BLUE,
+            })
+        });
+        let tileset = br#"{"path": "textures/tilesets/simple/red.png", "name": "Red", "type": "custom_color", "color": "ff0000ff"}"#;
+        let files: [(&str, Vec<u8>); 14] = [
+            ("textures/tilesets/simple/plain.png", solid(1024, 1024, WHITE)),
+            ("textures/tilesets/simple/mixed.png", encode(&tiles)),
+            ("textures/tilesets/simple/red.png", solid(1024, 1024, RED)),
+            ("textures/tilesets/smart/full.png", solid(1024, 2048, WHITE)),
+            ("data/tilesets/red.dungeondraft_tileset", tileset.to_vec()),
             ("textures/terrain/grass.png", solid(64, 64, GROUND)),
             ("textures/objects/chair.png", solid(64, 64, RED)),
             ("textures/objects/checks.png", encode(&checks)),
@@ -204,6 +218,79 @@ fn walls_have_portals_and_wear() {
     let image = fixture.draw(&map);
     assert_pixel(&image, (20, MIDDLE.1), [0, 0, 161, 255]);
     assert_pixel(&image, MIDDLE, RED);
+}
+
+/// A map with one kind of tile everywhere, seen through the outlines.
+fn floor(tileset: &str, outlines: &[&str]) -> Value {
+    let mut map = map("shapes", json!({"polygons": outlines, "walls": []}));
+    let level = &mut map["world"]["levels"]["0"];
+    level["tiles"]["cells"] = json!("PoolIntArray( 5, 5, 5, 5, 5, 5 )");
+    level["tiles"]["lookup"] = json!({"5": texture(&format!("tilesets/{tileset}.png"))});
+    map
+}
+
+const EVERYWHERE: &str = "PoolVector2Array( 0, 0, 768, 0, 768, 512, 0, 512 )";
+
+#[test]
+fn floors_have_holes_tints_and_wear() {
+    let fixture = Fixture::new();
+    let area = "PoolVector2Array( 64, 64, 704, 64, 704, 448, 64, 448 )";
+    let hole = "PoolVector2Array( 320, 192, 320, 320, 448, 320, 448, 192 )";
+    let mut map = floor("simple/plain", &[hole, area]);
+    let image = fixture.draw(&map);
+    assert_pixel(&image, (30, 30), WHITE);
+    assert_pixel(&image, (64, 64), WHITE);
+    assert_pixel(&image, (12, 64), GROUND);
+    assert_pixel(&image, MIDDLE, GROUND);
+
+    let mut colors = vec!["ffffffff"; 6];
+    colors[0] = "ff102030";
+    map["world"]["levels"]["0"]["tiles"]["colors"] = json!(colors);
+    map["world"]["building_wear"] = json!("res://textures/wear/any.png");
+    let image = fixture.draw(&map);
+    assert_pixel(&image, (30, 30), [14, 26, 39, 255]);
+    assert_pixel(&image, (150, 30), [216, 211, 206, 255]);
+}
+
+#[test]
+fn tilesets_can_be_recoloured() {
+    let fixture = Fixture::new();
+    let mut map = floor("simple/red", &[EVERYWHERE]);
+    let tiles = &mut map["world"]["levels"]["0"]["tiles"];
+    tiles["colors"] =
+        json!(["ff00ff00", "ff00ff00", "ff00ff00", "ff00ff00", "ff00ff00", "ff00ff00"]);
+    assert_pixel(&fixture.draw(&map), MIDDLE, [0, 200, 0, 255]);
+    // Without stored colours, that of the tileset applies.
+    map["world"]["levels"]["0"]["tiles"].as_object_mut().unwrap().remove("colors");
+    assert_pixel(&fixture.draw(&map), MIDDLE, BLUE);
+}
+
+#[test]
+fn tiles_do_not_mix_with_their_neighbours() {
+    let fixture = Fixture::new();
+    let map = floor("simple/mixed", &[EVERYWHERE]);
+    for ppi in [4, 10, 64] {
+        fixture.with(&map, false, RendererOptions::new(ppi), |renderer, scene| {
+            let data = renderer.draw(0, 0, 3 * ppi, 2 * ppi).unwrap();
+            let is_pure = |p: &[u8]| p == WHITE || p == BLUE;
+            assert!(data.chunks_exact(4).all(is_pure), "{ppi} pixels per cell");
+            assert!(scene.not_drawn.is_empty());
+        });
+    }
+    assert!(fixture.draw(&map) == fixture.draw(&map));
+}
+
+#[test]
+fn inexact_floors_are_reported() {
+    let fixture = Fixture::new();
+    let reported = |map: &Value| {
+        let options = RendererOptions::new(PPI);
+        fixture.with(map, false, options, |_, scene| scene.not_drawn.clone())
+    };
+    let mut map = floor("smart/full", &[EVERYWHERE]);
+    assert_eq!(reported(&map), [("edges_of_smart_floors", 6)].into());
+    map["world"]["levels"]["0"]["tiles"]["lookup"] = json!({});
+    assert_eq!(reported(&map), [("floors", 6)].into());
 }
 
 #[test]

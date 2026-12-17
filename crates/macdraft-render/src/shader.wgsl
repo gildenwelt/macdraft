@@ -71,11 +71,34 @@ fn grid_line(style: i32, uv: vec2f, pixel: vec2f) -> f32 {
     }
 }
 
+// A tile of a tileset. Its neighbours must not shine through where the image is shrunk, so the
+// position stays half an image pixel away from the border, at the size that is drawn.
+fn tile(in: Fragment, dx: vec2f, dy: vec2f) -> vec4f {
+    let flags = i32(in.effect.w);
+    let side = f32(textureDimensions(image).x) / 4.0;
+    let step = max(length(dx), length(dy)) * side;
+    let margin = min(0.5 * exp2(ceil(log2(max(step, 1.0)))) / side, 0.5);
+    let uv = (in.effect.yz + clamp(in.uv, vec2f(margin), vec2f(1.0 - margin))) / 4.0;
+    let texel = textureSampleGrad(image, image_sampler, uv, dx / 4.0, dy / 4.0);
+    var color = texel.rgb * in.color.rgb;
+    if (flags & 1) != 0 {
+        let share = textureSampleGrad(share_image, image_sampler, uv, dx / 4.0, dy / 4.0);
+        color = texel.rgb + share.r * in.color.rgb;
+    }
+    if (flags & 2) != 0 {
+        color *= WEAR;
+    }
+    // Floors hide what is below them.
+    return vec4f(color * texel.a * in.color.a, 1.0);
+}
+
 @fragment
 fn mesh_fragment(in: Fragment) -> @location(0) vec4f {
     let texel = textureSample(image, image_sampler, in.uv);
     let share = textureSample(share_image, image_sampler, in.uv);
     let pixel = fwidth(in.uv);
+    let dx = dpdx(in.uv);
+    let dy = dpdy(in.uv);
     var color = texel * in.color;
     switch i32(in.effect.x) {
         case 1: { color = vec4f(in.color.rgb, in.color.a * texel.a); }
@@ -88,6 +111,7 @@ fn mesh_fragment(in: Fragment) -> @location(0) vec4f {
         }
         case 4: { color.a = in.color.a * band(in.uv.y - 0.45, 0.35, pixel.y); }
         case 5: { color.a = in.color.a * grid_line(i32(in.effect.y), in.uv, pixel); }
+        case 6: { color = tile(in, dx, dy); }
         default: {}
     }
     return vec4f(color.rgb * color.a, color.a);

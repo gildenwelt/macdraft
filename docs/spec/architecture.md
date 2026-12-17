@@ -24,7 +24,7 @@ Reasons: [DEC-001](../decisions/001-rust-core-with-swiftui.md), [DEC-002](../dec
 | core | `pack` | Read archives and descriptions |
 | core | `library` | Index of all packs, resolve texture paths, companion files |
 | core | `report` | Contents of a map, used packs, missing textures |
-| core | `geometry` | Smoothing, strips, wall openings, roofs, triangles; no GPU types |
+| core | `geometry` | Smoothing, strips, wall openings, floors, roofs, triangles; no GPU types |
 | core | `scene` | Ordered drawing list of a level, missing textures, elements that cannot be drawn |
 | render | `images` | Decode, size limits, smaller sizes, preparation for recolouring, placeholder |
 | render | `gpu` | Device, pipelines, shaders |

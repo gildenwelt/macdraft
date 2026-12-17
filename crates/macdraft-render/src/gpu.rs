@@ -52,7 +52,12 @@ impl Gpu {
                 memory_hints: wgpu::MemoryHints::MemoryUsage,
                 ..Default::default()
             }))?;
-        let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
+        let [red, green, blue] = macdraft_core::scene::WEAR;
+        let wear = format!("const WEAR = vec3f({red}, {green}, {blue});\n");
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("shader.wgsl"),
+            source: wgpu::ShaderSource::Wgsl((wear + include_str!("shader.wgsl")).into()),
+        });
         let sampler = |address, mipmap_filter| {
             device.create_sampler(&wgpu::SamplerDescriptor {
                 address_mode_u: address,

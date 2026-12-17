@@ -143,6 +143,21 @@ impl Pixels {
     }
 
     /// Half the width and height. Transparent pixels do not influence the colour of the others.
+    /// The upper left part of an image. A smaller image is repeated.
+    pub fn window(self, side: u32) -> Self {
+        if self.width == side && self.height == side {
+            return self;
+        }
+        let mut data = Vec::with_capacity(side as usize * side as usize * 4);
+        let stride = self.width as usize * 4;
+        for y in 0..side {
+            let row = &self.data[(y % self.height) as usize * stride..][..stride];
+            let part = row.iter().cycle().take(side as usize * 4);
+            data.extend(part);
+        }
+        Self { width: side, height: side, data }
+    }
+
     pub fn halved(&self) -> Self {
         let (width, height) = ((self.width / 2).max(1), (self.height / 2).max(1));
         let columns: Vec<_> = (0..width).map(|x| span(x, width, self.width)).collect();

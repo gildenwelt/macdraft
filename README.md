@@ -6,7 +6,7 @@ Editing follows later.
 
 **Status:** milestone M2.
 Maps and packs can be inspected and maps exported as PNG and WebP on the command line.
-Building floors, caves, materials, water, lights and texts are not drawn yet; the export lists what is missing.
+Caves, materials, water, lights and texts are not drawn yet; the export lists what is missing.
 There is no app yet, see the [roadmap](docs/spec/roadmap.md).
 
 ## Goals

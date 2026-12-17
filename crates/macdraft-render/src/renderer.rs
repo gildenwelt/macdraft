@@ -46,6 +46,8 @@ enum Preparation {
     /// All recoloured objects of a pack share the same limits.
     Object,
     Pattern,
+    /// Only the used part of a tileset, and whether it is recoloured.
+    Tiles(bool),
 }
 
 impl Key {
@@ -53,11 +55,15 @@ impl Key {
         let preparation = match batch.effect {
             Effect::Recolor(_) => Preparation::Object,
             Effect::RecolorPattern => Preparation::Pattern,
+            Effect::Tile { recolor, .. } => Preparation::Tiles(recolor),
             _ => Preparation::None,
         };
         Self { texture: batch.texture.clone(), preparation }
     }
 }
+
+/// Four tiles of 256 pixels.
+const TILESET_SIDE: u32 = 1024;
 
 /// Prepared image sizes, the largest first; the second list is only for recolouring.
 type Decoded = ([Vec<Pixels>; 2], Option<ImageError>);
@@ -306,8 +312,16 @@ impl<'a> Renderer<'a> {
     }
 
     fn decode_for(&self, batch: &Batch) -> Decoded {
-        let (image, problem) = self.load(batch.texture.as_ref());
-        let is_recolored = matches!(batch.effect, Effect::Recolor(_) | Effect::RecolorPattern);
+        let (mut image, problem) = self.load(batch.texture.as_ref());
+        let is_recolored = match batch.effect {
+            Effect::Tile { recolor, .. } => {
+                // Before shrinking, so that all sizes have the same borders between tiles.
+                image = image.window(TILESET_SIDE);
+                recolor
+            }
+            Effect::Recolor(_) | Effect::RecolorPattern => true,
+            _ => false,
+        };
         let levels = if is_recolored && problem.is_none() {
             let Recolorable { base, share } = Recolorable::new(image, &batch.effect);
             let texture = batch.texture.as_ref();
@@ -561,6 +575,10 @@ fn effect(effect: &Effect) -> [f32; 4] {
         Effect::Plain => [0.0; 4],
         Effect::Silhouette => [1.0, 0.0, 0.0, 0.0],
         Effect::Recolor(_) | Effect::RecolorPattern => [2.0, 0.0, 0.0, 0.0],
+        Effect::Tile { column, row, recolor, worn } => {
+            let flags = u8::from(*recolor) + 2 * u8::from(*worn);
+            [6.0, f32::from(*column), f32::from(*row), f32::from(flags)]
+        }
         Effect::WallShadow => [3.0, 0.0, 0.0, 0.0],
         Effect::Outline => [4.0, 0.0, 0.0, 0.0],
         Effect::Grid(style) => {

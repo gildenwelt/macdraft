@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use walkdir::WalkDir;
 
+use crate::map::PackEntry;
 use crate::pack::{self, Pack, PackError};
 use crate::texture::{Source, TextureRef};
 
@@ -102,24 +103,32 @@ impl Library {
     }
 
     /// Finds the pack that holds a texture. Of several packs with the same id, the first one that
-    /// contains the file is used: the one chosen by the user, then the version noted in the map,
-    /// then the others from new to old (DEC-015).
+    /// contains the file is used: the one chosen by the user, then those that match the entry in the
+    /// map by name and version, only version or only name, then the others from new to old
+    /// (DEC-015).
     ///
     /// Embedded images are no concern of the library.
-    pub fn resolve(&self, texture: &TextureRef, noted: Option<&str>) -> Result<&Pack, Missing> {
+    pub fn resolve(
+        &self,
+        texture: &TextureRef,
+        noted: Option<&PackEntry>,
+    ) -> Result<&Pack, Missing> {
         match texture.source() {
             Source::Pack(id) => {
                 let group = self.by_id.get(id).ok_or(Missing::Pack)?;
-                let noted = noted.map(version_key);
-                let is_noted =
-                    |i: &&usize| Some(version_key(&self.packs[**i].description.version)) == noted;
-                let order = self
-                    .preferred
-                    .get(id)
-                    .into_iter()
-                    .chain(group.iter().filter(is_noted))
-                    .chain(group);
-                let mut packs = order.map(|i| &self.packs[*i]);
+                let preferred = self.preferred.get(id);
+                let noted = noted.map(|entry| (version_key(&entry.version), entry.name.as_str()));
+                let rank = |i: usize| {
+                    let found = &self.packs[i].description;
+                    let (is_version, is_name) = noted.as_ref().map_or((false, false), |noted| {
+                        (version_key(&found.version) == noted.0, found.name == noted.1)
+                    });
+                    Reverse((preferred == Some(&i), is_version, is_name))
+                };
+                let mut order = group.clone();
+                // Stable: within a rank the newest stays first.
+                order.sort_by_key(|i| rank(*i));
+                let mut packs = order.into_iter().map(|i| &self.packs[i]);
                 packs.find(|pack| pack.contains(texture.path())).ok_or(Missing::File)
             }
             Source::BuiltIn => Err(Missing::BuiltIn),

@@ -2,7 +2,7 @@
 
 | # | Question | Needed to answer | Blocks |
 |---|---|---|---|
-| 3 | Tile choice of tilesets at the edge of a floor, where no tile matches exactly | Test map with rooms and corridors, all three tileset kinds | M4 |
+| 3 | Tile choice of smart tilesets at the edge of a floor, where no tile matches exactly | A pack with a smart tileset, test map with rooms and corridors, reference image | M4 |
 | 4 | Real data of patterns, lights, texts, water, materials, free-standing portals, several levels | One small test map each, with reference image | M4 |
 | 5 | Exact light falloff and shadow edges | Test map with lights, walls and closed doors | M4 |
 | 6 | Text size and position | Test map with texts of several sizes and boxes | M4 |

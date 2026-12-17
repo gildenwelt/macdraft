@@ -141,6 +141,8 @@ List order is drawing order within a layer: later entries are on top.
 ### 5.1 Building floors: `shapes` and `tiles`
 
 `shapes.polygons` is a list of vector lists: the outlines of all floors after merging.
+Areas run clockwise on the screen (y points down), holes in the opposite direction, in any order.
+A floor can lie inside the hole of another one.
 `shapes.walls` lists the ids of the walls generated from them, as **decimal** integers (D), unlike every other id.
 
 `tiles` describes the floor texture per cell, row by row:
