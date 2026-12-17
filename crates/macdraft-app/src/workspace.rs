@@ -1,12 +1,14 @@
 //! What all windows share: the graphics device, the packs and the memory for textures.
 
+use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use macdraft_core::library::Library;
-use macdraft_render::Gpu;
+use macdraft_core::pack::Pack;
+use macdraft_render::{thumbnail, Gpu};
 
 use crate::session::Shared;
 
@@ -26,8 +28,31 @@ pub struct PackStatus {
     pub problems: Vec<String>,
 }
 
+/// Largest side of a preview in pixels.
+const PREVIEW_SIDE: u32 = 640;
+
+/// A pack as the list shows it (REQ-002).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PackInfo {
+    pub file: PathBuf,
+    pub id: String,
+    pub name: String,
+    pub author: String,
+    pub version: String,
+    pub size: u64,
+    pub textures: usize,
+    /// Note of the author on other software, without effect (DEC-005).
+    pub allows_third_party: Option<bool>,
+    /// Other files have the same id.
+    pub is_conflict: bool,
+    /// The user has chosen this file among those with the same id.
+    pub is_preferred: bool,
+    pub problems: Vec<String>,
+}
+
 #[derive(Default)]
 struct Packs {
+    list: Arc<Vec<PackInfo>>,
     status: PackStatus,
     /// Nothing until the first search is finished.
     library: Option<Arc<Library>>,
@@ -79,28 +104,34 @@ impl Workspace {
     }
 
     /// Searches the folders in the background. Open maps follow when the search is finished.
-    pub fn set_pack_folders(&self, folders: Vec<PathBuf>) {
-        let search = {
+    ///
+    /// `preferred` are files that are used first for their pack id. Unknown ones are ignored.
+    pub fn set_packs(&self, folders: Vec<PathBuf>, preferred: Vec<PathBuf>) {
+        let (search, previous) = {
             let mut packs = lock(&self.inner.packs);
             packs.search += 1;
             packs.status.is_scanning = true;
-            packs.search
+            (packs.search, packs.library.clone().unwrap_or_default())
         };
         (self.inner.observer)();
         let workspace = self.clone();
         std::thread::spawn(move || {
-            let library = catch_unwind(AssertUnwindSafe(|| Library::scan(&folders)));
-            let library = library.unwrap_or_else(|_| {
+            let library = catch_unwind(AssertUnwindSafe(|| Library::rescan(&previous, &folders)));
+            let mut library = library.unwrap_or_else(|_| {
                 let mut library = Library::default();
                 library.unreadable.push("the search failed".into());
                 library
             });
-            workspace.finish_search(search, Arc::new(library));
+            for file in &preferred {
+                library.prefer(file);
+            }
+            workspace.finish_search(search, library);
         });
     }
 
-    fn finish_search(&self, search: u64, library: Arc<Library>) {
-        {
+    fn finish_search(&self, search: u64, library: Library) {
+        let list = Arc::new(list(&library));
+        let is_changed = {
             let mut packs = lock(&self.inner.packs);
             if packs.search != search {
                 return;
@@ -112,9 +143,18 @@ impl Workspace {
                 packs: library.packs().len(),
                 problems: library.unreadable.iter().cloned().chain(damaged).collect(),
             };
-            packs.library = Some(library);
-        }
+            packs.list = list;
+            // Open maps are not disturbed if everything is as before.
+            let is_same = packs.library.as_ref().is_some_and(|known| known.is_same(&library));
+            if !is_same {
+                packs.library = Some(Arc::new(library));
+            }
+            !is_same
+        };
         (self.inner.observer)();
+        if !is_changed {
+            return;
+        }
         let sessions: Vec<_> =
             lock(&self.inner.sessions).iter().filter_map(Weak::upgrade).collect();
         for session in sessions {
@@ -124,6 +164,17 @@ impl Workspace {
 
     pub fn pack_status(&self) -> PackStatus {
         lock(&self.inner.packs).status.clone()
+    }
+
+    pub fn packs(&self) -> Arc<Vec<PackInfo>> {
+        lock(&self.inner.packs).list.clone()
+    }
+
+    /// The preview of a pack as a PNG file. Nothing if it has none, or none that can be used.
+    pub fn preview(&self, file: &Path) -> Option<Vec<u8>> {
+        let library = self.library()?;
+        let pack = library.packs().iter().find(|pack| pack.file == file)?;
+        thumbnail(&pack.read_preview().ok()?, PREVIEW_SIDE).ok()
     }
 
     pub(crate) fn library(&self) -> Option<Arc<Library>> {
@@ -145,4 +196,25 @@ impl Workspace {
     pub(crate) fn unregister(&self) {
         self.inner.count.fetch_sub(1, Ordering::Relaxed);
     }
+}
+
+fn list(library: &Library) -> Vec<PackInfo> {
+    let mut files_per_id: BTreeMap<&str, usize> = BTreeMap::new();
+    for pack in library.packs() {
+        *files_per_id.entry(pack.id()).or_default() += 1;
+    }
+    let info = |pack: &Arc<Pack>| PackInfo {
+        file: pack.file.clone(),
+        id: pack.id().to_owned(),
+        name: pack.description.name.clone(),
+        author: pack.description.author.clone(),
+        version: pack.description.version.clone(),
+        size: pack.file_size,
+        textures: pack.textures().count(),
+        allows_third_party: pack.description.allows_third_party,
+        is_conflict: files_per_id[pack.id()] > 1,
+        is_preferred: library.is_preferred(pack),
+        problems: pack.problems.clone(),
+    };
+    library.packs().iter().map(info).collect()
 }

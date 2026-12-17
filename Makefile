@@ -9,12 +9,14 @@ export MACOSX_DEPLOYMENT_TARGET := 14.0
 VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 BINDGEN := $(CARGO) run --release -p macdraft-ffi --features bindgen --bin bindgen --
 
+TARGET_DIR := $(or $(CARGO_TARGET_DIR),target)
+
 ifeq ($(shell uname -s),Darwin)
 FFI_TARGET := --target aarch64-apple-darwin
-FFI_LIBRARY := target/aarch64-apple-darwin/release/libmacdraft_ffi.a
+FFI_LIBRARY := $(TARGET_DIR)/aarch64-apple-darwin/release/libmacdraft_ffi.a
 else
 FFI_TARGET :=
-FFI_LIBRARY := target/release/libmacdraft_ffi.a
+FFI_LIBRARY := $(TARGET_DIR)/release/libmacdraft_ffi.a
 endif
 
 help: ## Show this help

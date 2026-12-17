@@ -43,6 +43,26 @@ pub struct Pixels {
     pub data: Vec<u8>,
 }
 
+/// Decodes a picture that only describes something, at most `side` pixels wide and high. Returns a
+/// PNG file.
+pub fn thumbnail(bytes: &[u8], side: u32) -> Result<Vec<u8>, ImageError> {
+    let shrink = || {
+        check(reader(bytes)?.into_dimensions()?)?;
+        let image = reader(bytes)?.decode()?.into_rgba8();
+        let (width, height) = image.dimensions();
+        let mut pixels = Pixels { width, height, data: image.into_raw() };
+        while pixels.width.max(pixels.height) > side.max(1) {
+            pixels = pixels.halved();
+        }
+        let Pixels { width, height, data } = pixels;
+        let image = image::RgbaImage::from_raw(width, height, data).ok_or(ImageError::Size)?;
+        let mut file = Cursor::new(Vec::new());
+        image.write_to(&mut file, image::ImageFormat::Png)?;
+        Ok(file.into_inner())
+    };
+    catch_unwind(AssertUnwindSafe(shrink)).unwrap_or(Err(ImageError::Panic))
+}
+
 /// All images a map can refer to.
 pub struct Images {
     map: Arc<MapFile>,
@@ -278,5 +298,22 @@ mod tests {
         let data = [0, 0, 255].iter().flat_map(|v| [*v, *v, *v, 255]).collect();
         let half = Pixels { width: 3, height: 1, data }.halved();
         assert_eq!((half.width, half.data[0]), (1, 85));
+    }
+
+    #[test]
+    fn previews_are_limited() {
+        let file = |width, height| {
+            let mut file = Cursor::new(Vec::new());
+            let image = image::RgbaImage::from_pixel(width, height, image::Rgba([9, 8, 7, 255]));
+            image.write_to(&mut file, image::ImageFormat::Png).unwrap();
+            file.into_inner()
+        };
+        let size = |bytes: &[u8]| reader(bytes).unwrap().into_dimensions().unwrap();
+        assert_eq!(size(&thumbnail(&file(100, 40), 100).unwrap()), (100, 40));
+        assert_eq!(size(&thumbnail(&file(100, 40), 99).unwrap()), (50, 20));
+        assert!(thumbnail(&file(MAX_SIDE + 1, 1), 99).is_err());
+        assert!(thumbnail(b"no image", 99).is_err());
+        let damaged = file(100, 40);
+        assert!(thumbnail(&damaged[..damaged.len() / 2], 99).is_err());
     }
 }

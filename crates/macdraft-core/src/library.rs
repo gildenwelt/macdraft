@@ -3,6 +3,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use walkdir::WalkDir;
 
@@ -12,7 +13,7 @@ use crate::texture::{Source, TextureRef};
 
 #[derive(Debug, Default)]
 pub struct Library {
-    packs: Vec<Pack>,
+    packs: Vec<Arc<Pack>>,
     /// Pack id to the positions of all packs with it, newest version first, then the shortest file
     /// name (DEC-015).
     by_id: BTreeMap<String, Vec<usize>>,
@@ -38,6 +39,14 @@ pub enum Missing {
 impl Library {
     /// Searches the folders and their subfolders. Never fails as a whole.
     pub fn scan<P: AsRef<Path>>(folders: &[P]) -> Self {
+        Self::rescan(&Self::default(), folders)
+    }
+
+    /// Like `scan`, but packs that have not changed since the previous search are not read again.
+    /// Choices of the user are not taken over.
+    pub fn rescan<P: AsRef<Path>>(previous: &Self, folders: &[P]) -> Self {
+        let known: BTreeMap<&Path, &Arc<Pack>> =
+            previous.packs.iter().map(|pack| (pack.file.as_path(), pack)).collect();
         let mut library = Self::default();
         let mut seen = HashSet::new();
         for folder in folders {
@@ -56,8 +65,12 @@ impl Library {
                     && !item.file_name().to_string_lossy().starts_with("._");
                 let real = path.canonicalize().unwrap_or_else(|_| path.to_owned());
                 if is_pack && seen.insert(real) {
+                    if let Some(pack) = known.get(path).filter(|pack| pack.is_current()) {
+                        library.add(Arc::clone(pack));
+                        continue;
+                    }
                     match Pack::open(path) {
-                        Ok(pack) => library.add(pack),
+                        Ok(pack) => library.add(Arc::new(pack)),
                         Err(error) => library.damaged.push((path.to_owned(), error)),
                     }
                 }
@@ -74,12 +87,19 @@ impl Library {
         library
     }
 
-    fn add(&mut self, pack: Pack) {
+    /// Whether both have the same packs and the same choices, so that maps look the same.
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.packs.len() == other.packs.len()
+            && self.packs.iter().zip(&other.packs).all(|(a, b)| Arc::ptr_eq(a, b))
+            && self.preferred == other.preferred
+    }
+
+    fn add(&mut self, pack: Arc<Pack>) {
         self.by_id.entry(pack.id().to_owned()).or_default().push(self.packs.len());
         self.packs.push(pack);
     }
 
-    pub fn packs(&self) -> &[Pack] {
+    pub fn packs(&self) -> &[Arc<Pack>] {
         &self.packs
     }
 
@@ -92,7 +112,12 @@ impl Library {
     /// Groups of packs that share an id, newest version first.
     pub fn conflicts(&self) -> impl Iterator<Item = Vec<&Pack>> {
         let groups = self.by_id.values().filter(|group| group.len() > 1);
-        groups.map(|group| group.iter().map(|i| &self.packs[*i]).collect())
+        groups.map(|group| group.iter().map(|i| &*self.packs[*i]).collect())
+    }
+
+    /// Whether the user has chosen this file for its pack id.
+    pub fn is_preferred(&self, pack: &Pack) -> bool {
+        self.preferred.get(pack.id()).is_some_and(|i| self.packs[*i].file == pack.file)
     }
 
     /// Uses this file first for its pack id. Returns `false` if it is not part of the library.
@@ -128,7 +153,7 @@ impl Library {
                 let mut order = group.clone();
                 // Stable: within a rank the newest stays first.
                 order.sort_by_key(|i| rank(*i));
-                let mut packs = order.into_iter().map(|i| &self.packs[i]);
+                let mut packs = order.into_iter().map(|i| &*self.packs[i]);
                 packs.find(|pack| pack.contains(texture.path())).ok_or(Missing::File)
             }
             Source::BuiltIn => Err(Missing::BuiltIn),

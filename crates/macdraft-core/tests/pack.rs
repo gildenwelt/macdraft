@@ -199,3 +199,31 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn unchanged_packs_are_not_read_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &str| folder.path().join(format!("{name}.dungeondraft_pack"));
+    let write = |name: &str, id: &str, version: &str| {
+        std::fs::write(file(name), macdraft_fixtures::pack(id, version, &[])).unwrap();
+    };
+    for (name, id) in [("a", "aaaa"), ("b", "bbbb"), ("c", "cccc")] {
+        write(name, id, "1");
+    }
+    let first = Library::scan(&[folder.path()]);
+    let mut again = Library::rescan(&first, &[folder.path()]);
+    assert!(again.is_same(&first));
+    assert!(again.prefer(&file("a")));
+    assert!(!again.is_same(&first), "another choice can change a map");
+
+    write("b", "bbbb", "1.25");
+    std::fs::remove_file(file("c")).unwrap();
+    write("d", "aaaa", "2");
+    let mut changed = Library::rescan(&first, &[folder.path()]);
+    assert!(!changed.is_same(&first));
+    let versions: Vec<_> = changed.packs().iter().map(|p| p.description.version.clone()).collect();
+    assert_eq!(versions, ["1", "1.25", "2"]);
+    assert!(std::sync::Arc::ptr_eq(&changed.packs()[0], &first.packs()[0]));
+    assert_eq!(changed.conflicts().count(), 1);
+    assert!(!changed.prefer(&file("c")), "a file that is gone cannot be chosen");
+}

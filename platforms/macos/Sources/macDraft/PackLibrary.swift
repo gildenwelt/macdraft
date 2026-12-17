@@ -17,8 +17,13 @@ final class PackLibrary: ObservableObject {
     let core: Core
     @Published private(set) var folders: [Folder]
     @Published private(set) var status: PackStatus
+    @Published private(set) var packs: [PackInfo] = []
+    /// Pack id to the file that the user has chosen for it.
+    private var preferred: [String: String]
 
     private static let key = "packFolders"
+    private static let preferredKey = "preferredPacks"
+    private let watcher = FolderWatcher()
     private let relay: Relay
 
     private init() {
@@ -30,10 +35,17 @@ final class PackLibrary: ObservableObject {
         let stored = UserDefaults.standard.data(forKey: Self.key)
         let known = stored.flatMap { try? JSONDecoder().decode([Folder].self, from: $0) } ?? []
         folders = known.map(Self.located)
+        preferred =
+            UserDefaults.standard.dictionary(forKey: Self.preferredKey) as? [String: String] ?? [:]
         relay.action = { [weak self] in
             guard let self else { return }
             self.status = self.core.packStatus()
+            if !self.status.isScanning {
+                self.packs = self.core.packs()
+            }
         }
+        watcher.action = { [weak self] in self?.search() }
+        watcher.watch(folders.map(\.path))
         search()
     }
 
@@ -51,12 +63,25 @@ final class PackLibrary: ObservableObject {
         search()
     }
 
-    /// Reads all packs again. Open maps follow.
+    /// The folders are known, but there is nothing in them.
+    var isEmpty: Bool {
+        !folders.isEmpty && !status.isScanning && status.packs == 0
+    }
+
+    /// Uses this file first for its pack id, or lets the program decide again.
+    func prefer(_ pack: PackInfo, _ isPreferred: Bool) {
+        preferred[pack.id] = isPreferred ? pack.file : nil
+        UserDefaults.standard.set(preferred, forKey: Self.preferredKey)
+        search()
+    }
+
+    /// Looks for new and changed packs. Open maps follow.
     func search() {
-        core.setPackFolders(folders: folders.map(\.path))
+        core.setPacks(folders: folders.map(\.path), preferred: Array(preferred.values))
     }
 
     private func store() {
+        watcher.watch(folders.map(\.path))
         UserDefaults.standard.set(try? JSONEncoder().encode(folders), forKey: Self.key)
     }
 

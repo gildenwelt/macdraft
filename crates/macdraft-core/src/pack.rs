@@ -176,6 +176,20 @@ impl Pack {
         &self.description.id
     }
 
+    /// Whether the file on disk is still the one that was indexed, judging by size and date.
+    pub fn is_current(&self) -> bool {
+        std::fs::metadata(&self.file).is_ok_and(|info| {
+            info.len() == self.file_size
+                && self.modified.is_some()
+                && info.modified().ok() == self.modified
+        })
+    }
+
+    /// The optional picture that describes the pack, still encoded.
+    pub fn read_preview(&self) -> Result<Vec<u8>, PackError> {
+        self.read(&format!("{}preview.png", self.root()))
+    }
+
     pub fn contains(&self, path: &str) -> bool {
         self.entries.contains_key(path)
     }

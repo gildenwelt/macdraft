@@ -4,11 +4,11 @@ macDraft is a native macOS application for battle maps.
 It opens maps and asset packs in the formats of Dungeondraft, displays them and exports them as images.
 Editing follows later.
 
-**Status:** milestone M3a, a first viewer for macOS.
-The app opens maps, zooms, pans, shows the grid and switches levels.
-On the command line, maps and packs can be inspected and maps exported as PNG and WebP.
+**Status:** milestone M3, the first usable version for macOS.
+The app displays maps, exports them as PNG and WebP, manages packs and lists missing textures.
+The command line tool inspects maps and packs and exports maps as well.
 Caves, materials, water, lights and texts are not drawn yet; the export lists what is missing.
-The app has no export yet, see the [roadmap](docs/spec/roadmap.md).
+See the [roadmap](docs/spec/roadmap.md).
 
 ## Goals
 

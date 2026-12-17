@@ -151,6 +151,10 @@ pub fn export(
                 config.quality = 75.0;
             }
             let encoded = encoder.encode_advanced(&config).map_err(|_| ExportError::Webp)?;
+            // Encoding a large image takes a while.
+            let side = renderer.tile();
+            let total = width.div_ceil(side) * height.div_ceil(side);
+            check(progress(total, total))?;
             file.write_all(&encoded)?;
         }
     }
@@ -170,6 +174,13 @@ fn finish(file: NamedTempFile, path: &Path, overwrite: bool) -> Result<(), Expor
     }
 }
 
+fn check(flow: ControlFlow<()>) -> Result<(), ExportError> {
+    if flow.is_break() {
+        return Err(ExportError::Cancelled);
+    }
+    Ok(())
+}
+
 /// Draws the image and passes on complete rows from top to bottom.
 fn draw(
     renderer: &mut Renderer,
@@ -187,9 +198,7 @@ fn draw(
         let stride = width as usize * 4;
         let mut strip = vec![0; stride * rows as usize];
         for x in (0..width).step_by(side as usize) {
-            if progress(done, total).is_break() {
-                return Err(ExportError::Cancelled);
-            }
+            check(progress(done, total))?;
             let columns = side.min(width - x);
             let tile = renderer.draw(options.ppi, [left + x, top + y], [columns, rows])?;
             let start = x as usize * 4;
@@ -201,6 +210,6 @@ fn draw(
         }
         write(&strip)?;
     }
-    _ = progress(done, total);
-    Ok(())
+    // The caller may have changed its mind during the last tile.
+    check(progress(done, total))
 }

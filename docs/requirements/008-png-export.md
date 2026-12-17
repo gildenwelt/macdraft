@@ -9,6 +9,8 @@
 - Areas without content are transparent.
 - Progress is shown, and the export can be cancelled.
   A cancelled or failed export leaves no incomplete file.
+- The map can be used while it is exported, and its window can be closed.
+  Before the app quits, it asks whether to wait for running exports.
 - The physical resolution is stored in the file.
 
 Milestone: M3

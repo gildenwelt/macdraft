@@ -9,6 +9,12 @@ final class MapModel: ObservableObject {
     @Published private(set) var status: SessionStatus
     /// Cell below the pointer.
     @Published var pointer: CellPosition?
+    /// Missing textures of the whole map.
+    @Published private(set) var missing: [MissingGroup] = []
+    @Published var showsMissing = false
+    @Published var showsExport = false
+    /// Changes with every place that is shown, nothing when its mark has faded.
+    @Published var mark: Int?
 
     private let relay: Relay
 
@@ -22,7 +28,11 @@ final class MapModel: ObservableObject {
         status = session.status()
         relay.action = { [weak self] in
             guard let self else { return }
+            let before = self.status.revision
             self.status = self.session.status()
+            if self.status.revision != before {
+                self.missing = self.session.missing()
+            }
         }
     }
 
@@ -38,6 +48,22 @@ final class MapModel: ObservableObject {
     var grid: Bool {
         get { status.grid }
         set { session.setGrid(grid: newValue) }
+    }
+
+    /// Missing and unreadable textures. The same one can be both.
+    var missingCount: Int {
+        missing.reduce(0) { $0 + $1.textures.count } + status.failed.count
+    }
+
+    /// Textures that an export of the level would replace by placeholders.
+    func missingCount(on level: UInt32) -> Int {
+        let textures = missing.flatMap(\.textures)
+        return textures.filter { $0.places.contains { $0.level == level } }.count
+    }
+
+    func reveal(_ place: MissingPlace) {
+        session.reveal(place: place)
+        mark = place.position == nil ? nil : (mark ?? 0) + 1
     }
 
     func title(of level: LevelName) -> String {

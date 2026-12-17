@@ -26,13 +26,13 @@ Terrain, floors, objects, paths, walls, portals, patterns, roofs, grid, shadows,
 REQ-001 to REQ-005, REQ-007 (grid), REQ-008, REQ-009, REQ-011.
 First usable version.
 
-- A real map with several hundred objects opens in under three seconds with a warm pack index.
+- A real map with several hundred objects opens in under three seconds after the packs have been read.
 - Zooming and panning run at 60 frames per second on an Apple M1.
 
 It is built in two steps:
 
 - **M3a Viewer:** open maps, choose pack folders, zoom and pan, grid, switch levels, number of missing textures and of elements not displayed.
-- **M3b Export and packs:** export dialog, pack list with search and conflicts, places of missing textures, notice before an export, watching the folders, cached pack index.
+- **M3b Export and packs:** export dialog, pack list with search and conflicts, places of missing textures, notice before an export, watching the folders.
 
 ### M4 Complete display
 

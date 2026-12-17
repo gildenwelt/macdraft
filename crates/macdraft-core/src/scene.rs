@@ -230,7 +230,7 @@ impl Scene {
 }
 
 /// Kinds of elements the renderer does not support yet.
-fn not_drawn(level: &Level) -> BTreeMap<&'static str, usize> {
+pub fn not_drawn(level: &Level) -> BTreeMap<&'static str, usize> {
     let is_tinted = Color { a: 255, ..level.ambient_light } != Color::WHITE;
     let counts = [
         ("caves", usize::from(level.cave.as_ref().is_some_and(|c| !c.bitmap.is_empty()))),

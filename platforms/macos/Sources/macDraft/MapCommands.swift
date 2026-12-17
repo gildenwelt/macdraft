@@ -6,6 +6,11 @@ struct MapCommands: Commands {
     @FocusedObject private var model: MapModel?
 
     var body: some Commands {
+        CommandGroup(after: .importExport) {
+            Button("Export Image…") { model?.showsExport = true }
+                .keyboardShortcut("e")
+                .disabled(model == nil)
+        }
         CommandGroup(before: .toolbar) {
             Group {
                 Button("Zoom In") { model?.session.zoomBy(factor: 1.25) }

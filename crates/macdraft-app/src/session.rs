@@ -9,13 +9,19 @@ use std::time::Duration;
 
 use macdraft_core::library::Library;
 use macdraft_core::map::{MapFile, FORMAT};
-use macdraft_core::scene::{Scene, SceneOptions, CELL};
+use macdraft_core::report::{self, MissingGroup};
+use macdraft_core::scene::{not_drawn, Scene, SceneOptions, CELL};
 use macdraft_core::variant::Vec2;
-use macdraft_render::{Frame, Images, Presented, Renderer, Viewport, Window};
+use macdraft_render::{
+    ExportError, ExportOptions, Frame, Images, Presented, Renderer, Viewport, Window,
+};
 
+use crate::export_job::{ExportJob, ExportRequest, Material};
 use crate::view::View;
 use crate::workspace::{lock, Observer, Workspace};
 
+/// Pixels per map unit and point at which a single element is easy to see.
+const REVEAL_SCALE: f64 = 0.4;
 /// Time until the next attempt if the system was not ready for a picture.
 const RETRY: Duration = Duration::from_millis(30);
 
@@ -63,13 +69,15 @@ pub enum Phase {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Status {
     pub phase: Phase,
+    /// Grows when `Session::missing` may have changed.
+    pub revision: u64,
     pub level: Option<u32>,
     pub grid: bool,
     /// Pixels per map unit, 1 is the actual size.
     pub scale: f64,
     /// Finer textures are on their way.
     pub is_loading: bool,
-    /// Textures drawn as placeholders.
+    /// Textures of the level drawn as placeholders.
     pub missing: Vec<String>,
     /// Images that exist but cannot be read, with the reason.
     pub failed: BTreeMap<String, String>,
@@ -88,6 +96,8 @@ struct State {
     /// Screen pixels per point, nothing before the window is known.
     density: Option<f64>,
     images: Option<(Arc<Library>, Arc<Images>)>,
+    /// Missing textures of the whole map, for the images above.
+    missing: Arc<Vec<MissingGroup>>,
     /// Counts the preparations, so that only the last one has an effect.
     preparation: u64,
     prepared: Option<Prepared>,
@@ -128,6 +138,7 @@ impl Session {
         let state = State {
             status: Status {
                 phase: Phase::WaitingForPacks,
+                revision: 0,
                 level: map.current_level().map(|level| level.index),
                 grid: false,
                 scale: view.scale(),
@@ -139,6 +150,7 @@ impl Session {
             view,
             density: None,
             images: None,
+            missing: Arc::default(),
             preparation: 0,
             prepared: None,
             attach: None,
@@ -268,6 +280,51 @@ impl Session {
         lock(&self.shared.state).view.cell(at)
     }
 
+    /// Missing textures of the whole map with the places where they are used (REQ-003).
+    pub fn missing(&self) -> Arc<Vec<MissingGroup>> {
+        lock(&self.shared.state).missing.clone()
+    }
+
+    /// Shows a place on a level. Without a position only the level changes.
+    pub fn reveal(&self, level: u32, position: Option<Vec2>) {
+        self.select_level(level);
+        if let Some(position) = position {
+            self.shared.change(|state| {
+                let scale = state.view.scale().max(REVEAL_SCALE * state.density.unwrap_or(1.0));
+                state.view.show(position, scale);
+            });
+        }
+    }
+
+    /// Elements that will be missing in an export of a level.
+    pub fn not_drawn(&self, level: u32) -> BTreeMap<String, usize> {
+        let state = lock(&self.shared.state);
+        // The scene knows more than the file alone.
+        if state.status.level == Some(level) && state.status.phase == Phase::Ready {
+            return state.status.not_drawn.clone();
+        }
+        let level = self.shared.map.world.levels.iter().find(|l| l.index == level);
+        let counts = level.map(not_drawn).unwrap_or_default();
+        counts.into_iter().map(|(kind, count)| (kind.to_owned(), count)).collect()
+    }
+
+    /// Size in pixels of an exported image, or why it is not possible.
+    pub fn export_size(&self, options: &ExportOptions) -> Result<(u32, u32), ExportError> {
+        options.size(self.shared.map.world.width, self.shared.map.world.height)
+    }
+
+    /// Starts an export. Nothing while the packs are still being searched.
+    pub fn export(
+        &self,
+        request: ExportRequest,
+        observer: impl Fn() + Send + Sync + 'static,
+    ) -> Option<ExportJob> {
+        let (library, images) = lock(&self.shared.state).images.clone()?;
+        let (workspace, map) = (self.shared.workspace.clone(), self.shared.map.clone());
+        let material = Material { workspace, map, library, images };
+        Some(ExportJob::start(material, request, observer))
+    }
+
     pub fn set_grid(&self, grid: bool) {
         self.shared.change(|state| state.status.grid = grid);
     }
@@ -358,6 +415,10 @@ impl Shared {
         (self.observer)();
         let shared = self.clone();
         std::thread::spawn(move || {
+            // Only new packs change the list, but it is cheap compared to the scene.
+            let missing = catch_unwind(AssertUnwindSafe(|| {
+                report::describe(&shared.map, Some(&library)).missing.unwrap_or_default()
+            }));
             let levels = &shared.map.world.levels;
             let scene = catch_unwind(AssertUnwindSafe(|| {
                 let level = levels.iter().find(|l| Some(l.index) == level)?;
@@ -370,6 +431,8 @@ impl Shared {
                 if state.preparation != preparation || state.is_finished {
                     return;
                 }
+                state.status.revision += 1;
+                state.missing = Arc::new(missing.unwrap_or_default());
                 match scene {
                     Ok(Some(scene)) => {
                         let status = &mut state.status;

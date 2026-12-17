@@ -4,10 +4,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use macdraft_app::{Output, Phase, Session, Workspace};
+use macdraft_app::{ExportRequest, ExportState, Output, Phase, Session, Workspace};
 use macdraft_core::map::MapFile;
 use macdraft_core::variant::Vec2;
-use macdraft_render::{Frame, Presented};
+use macdraft_render::{Area, ExportOptions, Format, Frame, Presented};
 
 struct Counter(Arc<Mutex<usize>>);
 
@@ -24,7 +24,7 @@ fn every_map_can_be_explored() {
     let root = std::env::var_os("MACDRAFT_CORPUS").expect("MACDRAFT_CORPUS is not set");
     let root = PathBuf::from(root);
     let workspace = Workspace::new(2 << 30, || ());
-    workspace.set_pack_folders(vec![root.join("packs")]);
+    workspace.set_packs(vec![root.join("packs")], Vec::new());
     let settle = |session: &Session, name: &str, pictures: &Mutex<usize>| {
         let start = Instant::now();
         // The status is only valid after the change has been drawn.
@@ -76,4 +76,35 @@ fn every_map_can_be_explored() {
     }
     assert!(count > 0, "no maps found");
     eprintln!("{count} maps explored");
+}
+
+#[test]
+#[ignore = "needs real files, run make test-corpus"]
+fn exports_match_the_command_line() {
+    let root = std::env::var_os("MACDRAFT_CORPUS").expect("MACDRAFT_CORPUS is not set");
+    let root = PathBuf::from(root);
+    let workspace = Workspace::new(2 << 30, || ());
+    workspace.set_packs(vec![root.join("packs")], Vec::new());
+    while workspace.pack_status().is_scanning {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let target = tempfile::tempdir().unwrap();
+    let files = std::fs::read_dir(root.join("maps")).unwrap().map(|file| file.unwrap().path());
+    let maps = files.filter(|file| file.extension().is_some_and(|e| e == "dungeondraft_map"));
+    for file in maps.take(4) {
+        let map = Arc::new(MapFile::open(&file).unwrap());
+        let level = map.current_level().unwrap().index;
+        let area = Area { x: 0, y: 0, width: map.world.width, height: map.world.height };
+        let options = ExportOptions { format: Format::Png, ppi: 50, area, overwrite: true };
+        let session = Session::new(&workspace, map, || ());
+        let (ours, theirs) = (target.path().join("a.png"), target.path().join("b.png"));
+        let request = ExportRequest { level, grid: false, options, file: ours.clone() };
+        let job = session.export(request, || ()).unwrap();
+        job.wait();
+        assert_eq!(job.state(), ExportState::Finished);
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_macdraft"));
+        command.args(["map", "export", "--ppi", "50", "--force", "--packs"]);
+        command.arg(root.join("packs")).arg(&file).arg("-o").arg(&theirs).output().unwrap();
+        assert!(std::fs::read(ours).unwrap() == std::fs::read(theirs).unwrap());
+    }
 }

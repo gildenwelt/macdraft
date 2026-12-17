@@ -36,6 +36,7 @@ Reasons: [DEC-001](../decisions/001-rust-core-with-swiftui.md), [DEC-002](../dec
 | render | `export` | Tiles, PNG and WebP files |
 | app | `workspace` | What all windows share: device, packs, memory |
 | app | `session` | One open map in one window, drawing thread |
+| app | `export_job` | One export in the background: progress, cancellation |
 | app | `view` | Visible part of the map: zoom, pan, limits |
 | ffi | `surface` | Window of the system as a drawing surface |
 
@@ -58,8 +59,7 @@ For windows it always contains the grid, which the renderer can hide.
 
 ## Interface to Swift
 
-- Coarse-grained: open, describe, connect a window, change the view, choose a level.
-  The export follows.
+- Coarse-grained: open, describe, connect a window, change the view, choose a level, list packs and missing textures, export.
   No single elements cross the boundary while drawing.
 - Swift owns the `CAMetalLayer` and passes its pointer and size.
   Rust draws into it.
@@ -80,7 +80,8 @@ For windows it always contains the grid, which the renderer can hide.
   Until a texture is ready, the window shows the coarser one that is already loaded.
   Without one, terrain is a neutral area and other elements are left out.
 - Packs are searched and scenes are built in the background.
-- An export uses its own render target and waits until all required textures are complete.
+- An export has its own thread, renderer and render target, and waits until all required textures are complete.
+  It does not depend on the window.
 
 ## Memory
 
@@ -93,7 +94,7 @@ For windows it always contains the grid, which the renderer can hide.
 - An export uses at most 2 GiB for textures.
   If the textures of a tile need more, it is drawn in several passes.
   Sizes larger than the output are not loaded.
-- Planned: the pack index is cached in the app's cache folder, keyed by path, size and modification date.
+- The pack index is kept in memory only, see [DEC-020](../decisions/020-no-stored-pack-index.md).
 
 ## File access
 

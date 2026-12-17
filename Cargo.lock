@@ -923,6 +923,7 @@ dependencies = [
  "macdraft-core",
  "macdraft-fixtures",
  "macdraft-render",
+ "tempfile",
  "thiserror",
  "uniffi",
  "wgpu",
