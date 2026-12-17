@@ -96,7 +96,14 @@ struct MapWindow: View {
             }
         }
         .inspector(isPresented: $model.showsMissing) {
-            MissingList(model: model)
+            Group {
+                if let path = model.replacing {
+                    TexturePicker(model: model, path: path).id(path)
+                } else {
+                    MissingList(model: model)
+                }
+            }
+            .inspectorColumnWidth(min: 260, ideal: 340, max: 720)
         }
         .sheet(isPresented: $model.showsExport) {
             ExportSheet(model: model, name: name)
@@ -161,6 +168,15 @@ struct StatusBar: View {
                     Label(
                         "\(model.missingCount) textures missing",
                         systemImage: "photo.badge.exclamationmark")
+                }
+                .buttonStyle(.borderless)
+            }
+            if !model.replaced.isEmpty {
+                let count = model.replaced.count
+                Button {
+                    model.showsMissing.toggle()
+                } label: {
+                    Label("\(count) textures replaced", systemImage: "photo.on.rectangle")
                 }
                 .buttonStyle(.borderless)
             }

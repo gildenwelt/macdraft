@@ -123,6 +123,21 @@
 "Images that already exist: %lld" = "Images that already exist: %lld";
 "They are replaced if you continue." = "They are replaced if you continue.";
 "Replace" = "Replace";
+"Replacement for %@" = "Replacement for %@";
+"Search by name, folder or pack" = "Search by name, folder or pack";
+"Pack" = "Pack";
+"All packs" = "All packs";
+"Use Texture" = "Use Texture";
+"No fitting textures" = "No fitting textures";
+"%lld textures" = "%lld textures";
+"%lld textures replaced" = "%lld textures replaced";
+"Replaced textures" = "Replaced textures";
+"Only macDraft shows them. The map file stays as it is." = "Only macDraft shows them. The map file stays as it is.";
+"Replace…" = "Replace…";
+"Choose another texture from your packs" = "Choose another texture from your packs";
+"Change…" = "Change…";
+"Reset" = "Reset";
+"Show the placeholder again" = "Show the placeholder again";
 
 /* Kinds of elements that are incomplete. */
 "kind.caves" = "caves";

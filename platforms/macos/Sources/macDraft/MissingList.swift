@@ -1,7 +1,7 @@
 import MacDraftCore
 import SwiftUI
 
-/// Missing textures by pack, and missing fonts. A click shows a place on the map, another click the next one (REQ-003).
+/// Missing textures by pack, replaced ones, and missing fonts. A click shows a place on the map, another click the next one (REQ-003).
 @MainActor
 struct MissingList: View {
     @ObservedObject var model: MapModel
@@ -15,6 +15,16 @@ struct MissingList: View {
                     ForEach(group.textures, id: \.path) { row($0) }
                 } header: {
                     header(group.origin)
+                }
+            }
+            if !model.replaced.isEmpty {
+                Section {
+                    ForEach(model.replaced, id: \.path) { replacedRow($0) }
+                } header: {
+                    VStack(alignment: .leading) {
+                        Text("Replaced textures")
+                        Text("Only macDraft shows them. The map file stays as it is.").font(.caption)
+                    }
                 }
             }
             if !model.status.missingFonts.isEmpty {
@@ -36,28 +46,64 @@ struct MissingList: View {
                 }
             }
         }
-        .inspectorColumnWidth(min: 220, ideal: 300, max: 480)
     }
 
     private func row(_ texture: MissingTexture) -> some View {
-        Button {
-            let at = next[texture.path, default: 0] % max(texture.places.count, 1)
-            if texture.places.indices.contains(at) {
-                model.reveal(texture.places[at])
+        HStack {
+            Button {
+                reveal(texture.path, texture.places)
+            } label: {
+                HStack {
+                    Text(verbatim: texture.path.split(separator: "/").last.map(String.init) ?? "")
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    Text(verbatim: "\(texture.places.count) ×").foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
             }
-            next[texture.path] = at + 1
-        } label: {
-            HStack {
-                Text(verbatim: texture.path.split(separator: "/").last.map(String.init) ?? "")
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer()
-                Text(verbatim: "\(texture.places.count) ×").foregroundStyle(.secondary)
+            .buttonStyle(.plain)
+            .help(Text(verbatim: texture.path))
+            if texture.isReplaceable {
+                Button("Replace…") { model.startReplacing(texture.path) }
+                    .controlSize(.small)
+                    .help("Choose another texture from your packs")
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .help(Text(verbatim: texture.path))
+    }
+
+    private func replacedRow(_ texture: ReplacedTexture) -> some View {
+        HStack {
+            Button {
+                reveal(texture.path, texture.places)
+            } label: {
+                VStack(alignment: .leading) {
+                    Text(verbatim: fileName(texture.path)).lineLimit(1).truncationMode(.middle)
+                    Text(verbatim: "→ \(fileName(texture.chosen))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(Text(verbatim: "\(texture.path)\n→ \(texture.chosen)"))
+            Button("Change…") { model.startReplacing(texture.path) }
+                .controlSize(.small)
+            Button("Reset") { model.resetReplacement(texture.path) }
+                .controlSize(.small)
+                .help("Show the placeholder again")
+        }
+    }
+
+    /// Shows the next place of a texture.
+    private func reveal(_ path: String, _ places: [MissingPlace]) {
+        guard !places.isEmpty else { return }
+        let at = next[path, default: 0] % places.count
+        model.reveal(places[at])
+        next[path] = at + 1
     }
 
     @ViewBuilder private func header(_ origin: MissingOrigin) -> some View {

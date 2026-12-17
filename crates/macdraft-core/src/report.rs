@@ -16,6 +16,8 @@ pub struct TextureUse {
     pub texture: TextureRef,
     pub level: u32,
     pub element: &'static str,
+    /// The map names it itself, it does not only belong to another texture.
+    pub is_main: bool,
     /// Nothing for elements that cover an area, such as terrain.
     pub position: Option<Vec2>,
 }
@@ -71,6 +73,8 @@ pub enum Origin {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MissingTexture {
     pub path: TextureRef,
+    /// The user can choose another texture for it (REQ-017).
+    pub is_replaceable: bool,
     pub uses: usize,
     pub places: Vec<Place>,
 }
@@ -90,55 +94,60 @@ pub fn texture_uses(map: &MapFile) -> Vec<TextureUse> {
 
 fn level_uses(level: &Level) -> Vec<TextureUse> {
     let mut uses = Vec::new();
-    let mut add = |element, texture: Option<TextureRef>, position| {
+    let mut push = |element, texture: Option<TextureRef>, position, is_main| {
         // Without a texture a portal is only an opening and a pattern has a plain colour. Walls
         // fall back to a built-in texture.
         if let Some(texture) = texture.filter(|t| !t.is_null() || element == "wall") {
-            uses.push(TextureUse { texture, level: level.index, element, position });
+            uses.push(TextureUse { texture, level: level.index, element, is_main, position });
         }
     };
     if let Some(terrain) = level.terrain.as_ref().filter(|t| t.enabled) {
         for slot in terrain.slots.iter().filter(|slot| slot.used) {
-            add("terrain", slot.texture.clone(), None);
+            push("terrain", slot.texture.clone(), None, true);
         }
     }
     if let Some(cave) = level.cave.as_ref().filter(|c| !c.bitmap.is_empty()) {
-        add("cave", cave.texture.clone(), None);
-        add("cave", cave.texture.as_ref().and_then(TextureRef::cave_wall), None);
+        push("cave", cave.texture.clone(), None, true);
+        push("cave", cave.texture.as_ref().and_then(TextureRef::cave_wall), None, false);
     }
     for (number, texture) in &level.tiles.lookup {
         if level.tiles.cells.contains(number) {
-            add("floor", Some(texture.clone()), None);
+            push("floor", Some(texture.clone()), None, true);
         }
     }
     for pattern in &level.patterns {
-        add("pattern", pattern.texture.clone(), Some(pattern.position));
+        push("pattern", pattern.texture.clone(), Some(pattern.position), true);
     }
     for material in level.materials.iter().filter(|m| !m.bitmap.is_empty()) {
-        add("material", material.texture.clone(), None);
-        add("material", material.texture.as_ref().and_then(TextureRef::material_border), None);
+        push("material", material.texture.clone(), None, true);
+        push(
+            "material",
+            material.texture.as_ref().and_then(TextureRef::material_border),
+            None,
+            false,
+        );
     }
     for path in &level.paths {
-        add("path", path.texture.clone(), Some(path.placement.position));
+        push("path", path.texture.clone(), Some(path.placement.position), true);
     }
     for object in &level.objects {
-        add("object", object.texture.clone(), Some(object.placement.position));
+        push("object", object.texture.clone(), Some(object.placement.position), true);
     }
     for wall in &level.walls {
-        add("wall", wall.texture.clone(), wall.points.first().copied());
+        push("wall", wall.texture.clone(), wall.points.first().copied(), true);
     }
     for portal in level.walls.iter().flat_map(|w| &w.portals).chain(&level.portals) {
-        add("portal", portal.texture.clone(), Some(portal.placement.position));
+        push("portal", portal.texture.clone(), Some(portal.placement.position), true);
     }
     for roof in &level.roofs.roofs {
         let position = Some(roof.placement.position);
-        add("roof", roof.texture.clone(), position);
+        push("roof", roof.texture.clone(), position, true);
         for part in ["edge", "ridge", "hip"] {
-            add("roof", roof.texture.as_ref().and_then(|t| t.roof_part(part)), position);
+            push("roof", roof.texture.as_ref().and_then(|t| t.roof_part(part)), position, false);
         }
     }
     for light in &level.lights {
-        add("light", light.texture.clone(), Some(light.position));
+        push("light", light.texture.clone(), Some(light.position), true);
     }
     uses
 }
@@ -217,8 +226,16 @@ fn used_packs(map: &MapFile, library: Option<&Library>, uses: &[TextureUse]) -> 
     packs.into_values().collect()
 }
 
+/// Whether a placeholder is drawn instead of a texture.
+pub fn is_missing(map: &MapFile, library: &Library, texture: &TextureRef) -> bool {
+    match texture.source() {
+        Source::Embedded(name) => !map.world.embedded.contains_key(name),
+        _ => resolve(map, library, texture).is_err(),
+    }
+}
+
 fn missing(map: &MapFile, library: &Library, uses: &[TextureUse]) -> Vec<MissingGroup> {
-    let mut groups: BTreeMap<Origin, BTreeMap<&TextureRef, Vec<Place>>> = BTreeMap::new();
+    let mut groups: BTreeMap<Origin, BTreeMap<&TextureRef, (bool, Vec<Place>)>> = BTreeMap::new();
     for usage in uses {
         let source = usage.texture.source();
         if matches!(source, Source::Embedded(name) if map.world.embedded.contains_key(name)) {
@@ -238,12 +255,13 @@ fn missing(map: &MapFile, library: &Library, uses: &[TextureUse]) -> Vec<Missing
             _ => Origin::Unknown,
         };
         let place = Place { level: usage.level, element: usage.element, position: usage.position };
-        groups.entry(origin).or_default().entry(&usage.texture).or_default().push(place);
+        let textures = groups.entry(origin).or_default();
+        let (is_main, places) = textures.entry(&usage.texture).or_default();
+        *is_main |= usage.is_main;
+        places.push(place);
     }
-    let texture = |(path, places): (&TextureRef, Vec<Place>)| MissingTexture {
-        path: path.clone(),
-        uses: places.len(),
-        places,
+    let texture = |(path, (is_replaceable, places)): (&TextureRef, (bool, Vec<Place>))| {
+        MissingTexture { path: path.clone(), is_replaceable, uses: places.len(), places }
     };
     let group = |(origin, textures): (Origin, BTreeMap<_, _>)| MissingGroup {
         origin,

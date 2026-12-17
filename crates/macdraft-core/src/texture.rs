@@ -1,10 +1,10 @@
 //! References to textures, as they appear in maps and packs.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 const PACKS: &str = "res://packs/";
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct TextureRef(String);
 
@@ -40,6 +40,15 @@ impl TextureRef {
             Source::BuiltIn
         } else {
             Source::Unknown
+        }
+    }
+
+    /// The path within its pack, or within the original program.
+    pub fn inner(&self) -> Option<&str> {
+        match self.source() {
+            Source::Pack(id) => self.0[PACKS.len() + id.len()..].strip_prefix('/'),
+            Source::BuiltIn => self.0.strip_prefix("res://"),
+            Source::Embedded(_) | Source::Unknown => None,
         }
     }
 

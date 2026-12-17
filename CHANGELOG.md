@@ -12,6 +12,7 @@ Before 1.0.0 everything may change.
 - Camera filters, light and grid can be switched.
 - Export as PNG and WebP, also a part of the map that is chosen with the pointer, and several levels at once.
 - Manage asset packs, list missing textures and fonts with their places on the map.
+- Choose other textures from the packs for missing ones, with the result visible on the map at once.
 - Settings and the view of each map are kept in `~/.config/macdraft`.
 - Measure the performance, in the app and on the command line.
 - Command line tool to inspect maps and packs and to export maps.

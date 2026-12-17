@@ -123,6 +123,21 @@
 "Images that already exist: %lld" = "Bereits vorhandene Bilder: %lld";
 "They are replaced if you continue." = "Sie werden ersetzt, wenn du fortfährst.";
 "Replace" = "Ersetzen";
+"Replacement for %@" = "Ersatz für %@";
+"Search by name, folder or pack" = "Name, Ordner oder Pack suchen";
+"Pack" = "Pack";
+"All packs" = "Alle Packs";
+"Use Texture" = "Übernehmen";
+"No fitting textures" = "Keine passenden Texturen";
+"%lld textures" = "%lld Texturen";
+"%lld textures replaced" = "%lld Texturen ersetzt";
+"Replaced textures" = "Ersetzte Texturen";
+"Only macDraft shows them. The map file stays as it is." = "Nur macDraft zeigt sie. Die Kartendatei bleibt unverändert.";
+"Replace…" = "Ersetzen…";
+"Choose another texture from your packs" = "Eine andere Textur aus deinen Packs wählen";
+"Change…" = "Ändern…";
+"Reset" = "Zurücksetzen";
+"Show the placeholder again" = "Wieder den Platzhalter zeigen";
 
 /* Kinds of elements that are incomplete. */
 "kind.caves" = "Höhlen";

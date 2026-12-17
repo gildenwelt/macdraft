@@ -2,7 +2,7 @@
 
 ## Acceptance criteria
 
-- A map appears as it was left: level, visible part, grid, light, level below, brightness, blur, opacity and filter.
+- A map appears as it was left: level, visible part, grid, light, level below, brightness, blur, opacity, filter and replaced textures.
 - A map opened for the first time uses what is stored in its file.
 - The map file is not changed, see [DEC-011](../decisions/011-version-1-is-read-only.md).
 - On another screen and in a window of another size, the same place is in the middle at the same size.

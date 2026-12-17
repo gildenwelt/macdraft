@@ -37,7 +37,7 @@ It is built in two steps:
 ### M4 Complete display
 
 Edges of smart floors, caves, materials, water, lights, texts, several levels: REQ-006, rest of REQ-007, REQ-010.
-Also: remembered settings (REQ-014), export of several levels (REQ-015), measuring (REQ-016), app icon, list of licences.
+Also: remembered settings (REQ-014), export of several levels (REQ-015), measuring (REQ-016), replacing missing textures in the view (REQ-017), app icon, list of licences.
 With it all functions planned for version 1 exist.
 The version number stays at 0.1.0 until the maintainer is satisfied with them.
 
@@ -49,7 +49,7 @@ The version number stays at 0.1.0 until the maintainer is satisfied with them.
 
 ### M5 Edit and save
 
-Selection, objects, paths, walls, portals, terrain, undo, backups, replacing missing assets.
+Selection, objects, paths, walls, portals, terrain, undo, backups, writing replaced textures into the map.
 
 - A map saved by macDraft opens in the original program and looks the same.
 - An unchanged map is identical in content after saving.

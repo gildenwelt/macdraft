@@ -10,7 +10,9 @@ use clap::{Args, ValueEnum};
 use macdraft_app::file_names;
 use macdraft_core::library::Library;
 use macdraft_core::map::{Level, MapFile};
+use macdraft_core::replace::{self, Replacements};
 use macdraft_core::scene::{Scene, SceneOptions};
+use macdraft_core::texture::TextureRef;
 use macdraft_render::{Area, Composition, ExportOptions, Filter, Format, Gpu, Images, Renderer};
 use serde::Serialize;
 
@@ -76,6 +78,9 @@ pub struct Arguments {
     /// Replace an existing file
     #[arg(long)]
     force: bool,
+    /// Draw another texture instead of a missing one, both as res:// paths. Can be repeated
+    #[arg(long, value_name = "MISSING=TEXTURE", value_parser = parse_replacement)]
+    replace: Vec<(TextureRef, TextureRef)>,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -99,6 +104,13 @@ fn parse_area(text: &str) -> Result<Area, String> {
         Ok([x, y, width, height]) => Ok(Area { x: *x, y: *y, width: *width, height: *height }),
         _ => Err("expected four whole numbers, separated by commas".into()),
     }
+}
+
+fn parse_replacement(text: &str) -> Result<(TextureRef, TextureRef), String> {
+    // Paths may contain the character as well.
+    let (missing, chosen) =
+        text.split_once("=res://").ok_or("expected two paths with = between")?;
+    Ok((TextureRef::new(missing), TextureRef::new(format!("res://{chosen}"))))
 }
 
 #[derive(Serialize)]
@@ -181,9 +193,19 @@ pub fn run(arguments: &Arguments, json: bool) -> Outcome {
     for line in &library.unreadable {
         eprintln!("warning: {line}");
     }
+    let replacements: Replacements = arguments.replace.iter().cloned().collect();
+    let replaced = replace::replaced(&map, &library, &replacements);
+    if let Some(missing) = replacements.keys().find(|m| !replaced.iter().any(|r| r.missing == **m))
+    {
+        let chosen = replacements[missing].path();
+        let missing = missing.path();
+        return Err(format!("{missing} is not missing in the map, or no pack contains {chosen}"));
+    }
+    let shown = replace::apply(&map, &replaced);
     let images = Arc::new(Images::new(map.clone(), library.clone()));
     let build = |level: &Level, grid| {
-        Arc::new(Scene::build(&map, level, &library, &*images, SceneOptions { grid }))
+        let level = shown.world.levels.iter().find(|l| l.index == level.index).unwrap_or(level);
+        Arc::new(Scene::build(&shown, level, &library, &*images, SceneOptions { grid }))
     };
     let below = below.map(|level| build(level, false));
     let gpu = Arc::new(Gpu::new().map_err(|e| e.to_string())?);

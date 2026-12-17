@@ -11,7 +11,20 @@ final class MapModel: ObservableObject {
     @Published var pointer: CellPosition?
     /// Missing textures of the whole map.
     @Published private(set) var missing: [MissingGroup] = []
-    @Published var showsMissing = false
+    /// Missing textures that are replaced by others.
+    @Published private(set) var replaced: [ReplacedTexture] = []
+    /// The missing texture for which another one is being chosen.
+    @Published private(set) var replacing: String?
+    /// What the map shows instead of it.
+    @Published private(set) var chosen: String?
+    /// The list next to the map, or the choice of a texture in its place.
+    @Published var showsMissing = false {
+        didSet {
+            if !showsMissing {
+                cancelReplacing()
+            }
+        }
+    }
     @Published var showsExport = false
     /// The entries of the export dialog.
     @Published var draft: ExportDraft
@@ -48,7 +61,38 @@ final class MapModel: ObservableObject {
         status = session.status()
         if status.revision != before {
             missing = session.missing()
+            replaced = session.replaced()
         }
+    }
+
+    /// Starts to choose a texture for a missing one.
+    func startReplacing(_ path: String) {
+        chosen = replaced.first { $0.path == path }?.chosen
+        replacing = path
+    }
+
+    /// Shows a texture on the map. It is not kept yet.
+    func choose(_ texture: String) {
+        guard let replacing else { return }
+        chosen = texture
+        session.tryReplacement(missing: replacing, chosen: texture)
+    }
+
+    func finishReplacing() {
+        session.keepReplacement()
+        replacing = nil
+    }
+
+    func cancelReplacing() {
+        guard replacing != nil else { return }
+        session.discardReplacement()
+        replacing = nil
+    }
+
+    /// Shows the placeholder again.
+    func resetReplacement(_ path: String) {
+        session.tryReplacement(missing: path, chosen: nil)
+        session.keepReplacement()
     }
 
     /// Opens the export dialog with what the window shows.

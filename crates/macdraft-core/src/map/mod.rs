@@ -4,6 +4,7 @@ mod elements;
 mod read;
 
 use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -36,7 +37,8 @@ pub enum MapError {
 
 #[derive(Debug, Clone)]
 pub struct MapFile {
-    document: Value,
+    /// Never changes. Copies with replaced textures share it (DEC-027).
+    document: Arc<Value>,
     pub header: Header,
     pub world: World,
     /// Everything in the file that could not be understood.
@@ -142,7 +144,7 @@ impl MapFile {
         };
         let mut issues = issues.into_inner();
         check_ids(&world, &mut issues);
-        Ok(Self { document, header, world, issues })
+        Ok(Self { document: Arc::new(document), header, world, issues })
     }
 
     /// The map as it would be written to disk.

@@ -26,6 +26,7 @@ Reasons: [DEC-001](../decisions/001-rust-core-with-swiftui.md), [DEC-002](../dec
 | core | `pack` | Read archives and descriptions |
 | core | `library` | Index of all packs, resolve texture paths, companion files |
 | core | `report` | Contents of a map, used packs, missing textures |
+| core | `replace` | Other textures in place of missing ones, and the choice of fitting ones, see [DEC-027](../decisions/027-replace-textures-in-memory.md) |
 | core | `geometry` | Smoothing, strips, wall openings, floors, roofs, outlines of caves and materials, shore distances, visible area of lights, triangles; no GPU types |
 | core | `scene` | Ordered drawing list of a level, missing textures and fonts, elements that cannot be drawn completely |
 | render | `images` | Decode, size limits, smaller sizes, preparation for recolouring, placeholder |

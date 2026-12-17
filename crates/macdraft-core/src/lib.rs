@@ -5,6 +5,7 @@ pub mod json;
 pub mod library;
 pub mod map;
 pub mod pack;
+pub mod replace;
 pub mod report;
 pub mod scene;
 pub mod texture;

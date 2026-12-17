@@ -10,6 +10,7 @@ use macdraft_app::{
     Workspace,
 };
 use macdraft_core::map::MapFile;
+use macdraft_core::texture::TextureRef;
 use macdraft_core::variant::Vec2;
 use macdraft_fixtures as fixtures;
 use macdraft_render::{Area, Composition, ExportOptions, Filter, Format, Frame, Presented};
@@ -571,4 +572,110 @@ fn a_window_measures_itself() {
     wait(&session, "a measured picture", |_| session.performance().pictures > 0);
     let found = session.performance();
     assert!(found.opening.unwrap() > 0.0 && found.mean > 0.0 && found.longest >= found.mean);
+}
+
+/// A file with a single colour.
+fn image(color: [u8; 3]) -> Vec<u8> {
+    let mut file = std::io::Cursor::new(Vec::new());
+    let image = image::RgbImage::from_pixel(64, 64, image::Rgb(color));
+    image.write_to(&mut file, image::ImageFormat::Png).unwrap();
+    file.into_inner()
+}
+
+#[test]
+fn missing_textures_can_be_replaced() {
+    let folder = tempfile::tempdir().unwrap();
+    let (red, blue) = (image([250, 0, 0]), image([0, 0, 250]));
+    let files = [
+        ("textures/terrain/red.png", red.as_slice()),
+        ("textures/terrain/blue.png", &blue),
+        ("textures/terrain/damaged.png", b"damaged"),
+    ];
+    let packs = folder.path().join("packs");
+    fs::create_dir(&packs).unwrap();
+    fs::write(packs.join("a.dungeondraft_pack"), fixtures::pack("Other", "1", &files)).unwrap();
+    let missing = TextureRef::new("res://textures/terrain/terrain_red.png");
+    let chosen = |name: &str| {
+        Some(TextureRef::new(format!("res://packs/Other/textures/terrain/{name}.png")))
+    };
+    let mut map = fixtures::empty_map();
+    let level = &mut map["world"]["levels"]["0"];
+    level["terrain"]["enabled"] = true.into();
+    level["terrain"]["texture_1"] = missing.path().into();
+    let file = folder.path().join("map.dungeondraft_map");
+    fs::write(&file, map.to_string()).unwrap();
+
+    let open = || {
+        let settings = Settings::open(Some(folder.path().join("settings")));
+        let workspace = Workspace::new(1 << 30, settings, || ());
+        workspace.set_packs(vec![packs.clone()], Vec::new());
+        let map = Arc::new(MapFile::open(&file).unwrap());
+        let session = Session::new(&workspace, map, Some("/a map".into()), || ());
+        let picture = attach(&session);
+        session.resize(96.0, 64.0, 1.0);
+        session.fit();
+        (workspace, session, picture)
+    };
+    let (workspace, session, picture) = open();
+    let shows = |session: &Session, picture: &Arc<Mutex<Picture>>, channel: usize| {
+        wait(session, "the colour", |status| {
+            let pixels = &picture.lock().unwrap().pixels;
+            let middle = pixels.get(pixels.len() / 2 + 48 * 4..).unwrap_or_default();
+            let is_color = middle.len() > 4
+                && (0..3).all(|i| if i == channel { middle[i] > 200 } else { middle[i] < 50 });
+            is_settled(status) && is_color
+        })
+    };
+    wait(&session, "a placeholder", |s| is_settled(s) && s.missing == [missing.path()]);
+
+    let choices = session.choices(&missing, "", None);
+    assert_eq!(choices.textures.len(), 3);
+    assert_eq!(Some(&choices.textures[0].texture), chosen("red").as_ref());
+    let preview = |name| workspace.texture_preview(&chosen(name).unwrap());
+    assert_eq!(preview("red"), preview("red"));
+    assert!(preview("red").unwrap().starts_with(b"\x89PNG") && preview("damaged").is_none());
+
+    // Trying shows the texture at once, but keeps nothing.
+    session.try_replacement(missing.clone(), chosen("damaged"));
+    wait(&session, "a damaged image", |s| is_settled(s) && s.failed.len() == 1);
+    session.try_replacement(missing.clone(), chosen("red"));
+    let status = shows(&session, &picture, 0);
+    assert!(status.missing.is_empty() && status.failed.is_empty(), "{status:?}");
+    assert!(session.missing().is_empty());
+    session.discard_replacement();
+    wait(&session, "a placeholder", |s| is_settled(s) && s.missing == [missing.path()]);
+    assert!(session.replaced().is_empty() && session.missing().len() == 1);
+    session.try_replacement(missing.clone(), chosen("blue"));
+    shows(&session, &picture, 2);
+    session.keep_replacement();
+    session.discard_replacement();
+    assert_eq!(Some(&session.replaced()[0].chosen), chosen("blue").as_ref());
+
+    // The export shows the same as the command line.
+    let (a, b) = (folder.path().join("a.png"), folder.path().join("b.png"));
+    let job = export(&session, a.clone(), 16);
+    job.wait();
+    assert_eq!(job.state(), ExportState::Finished);
+    let run = |replacement: String, output: &PathBuf| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_macdraft"));
+        command.args(["map", "export", "--ppi", "16", "--replace", &replacement]);
+        command.arg("--packs").arg(&packs).arg(&file).arg("-o").arg(output);
+        command.output().unwrap().status.code()
+    };
+    let blue = chosen("blue").unwrap();
+    assert_eq!(run(format!("{}={}", missing.path(), blue.path()), &b), Some(0));
+    assert!(fs::read(&a).unwrap() == fs::read(&b).unwrap());
+    for wrong in ["nonsense".into(), format!("res://unused.png={}", blue.path())] {
+        assert_eq!(run(wrong, &folder.path().join("c.png")), Some(2));
+    }
+
+    // The choice is still there the next time, and can be taken back.
+    drop(session);
+    workspace.settings().save();
+    let (_workspace, session, picture) = open();
+    shows(&session, &picture, 2);
+    session.try_replacement(missing.clone(), None);
+    session.keep_replacement();
+    wait(&session, "a placeholder", |s| is_settled(s) && s.missing == [missing.path()]);
+    assert_eq!(fs::read(&file).unwrap(), map.to_string().as_bytes());
 }

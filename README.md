@@ -6,6 +6,7 @@ Editing follows later.
 
 **Status:** version 0.1.0, milestone M4: display and export work, editing does not exist yet.
 The app displays maps, exports them as PNG and WebP, manages packs and lists missing textures.
+For missing textures others can be chosen from the packs.
 A second level can be shown below the current one, darkened and blurred, and camera filters change the colours.
 The command line tool inspects maps and packs and exports maps as well.
 Light can be switched on and off.

@@ -21,6 +21,9 @@ macdraft map export <map> --packs <folder> --all-levels [--format png|webp] -o <
 - `--no-light` draws the level without lighting, `--no-light-below` does the same for the level below and needs `--below`.
 - `--all-levels` writes one image per level into an existing folder, see [REQ-015](015-export-several-levels.md).
   With `--json` it prints a list.
+- `--replace <missing>=<texture>` draws another texture instead of a missing one, see [REQ-017](017-replace-missing-textures.md).
+  Both are complete `res://` paths, and the option can be repeated.
+  It is an error if the first is not missing or the second does not exist.
 - An existing file is replaced only with `--force`.
 - The file appears only when it is complete.
   A failed export leaves nothing behind.

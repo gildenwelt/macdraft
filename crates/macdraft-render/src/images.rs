@@ -48,13 +48,16 @@ pub struct Pixels {
 }
 
 /// Decodes a picture that only describes something, at most `side` pixels wide and high. Returns a
-/// PNG file.
-pub fn thumbnail(bytes: &[u8], side: u32) -> Result<Vec<u8>, ImageError> {
+/// PNG file. Opaque pictures ignore the transparency, which means height in terrain.
+pub fn thumbnail(bytes: &[u8], side: u32, is_opaque: bool) -> Result<Vec<u8>, ImageError> {
     let shrink = || {
         check(reader(bytes)?.into_dimensions()?)?;
         let image = reader(bytes)?.decode()?.into_rgba8();
         let (width, height) = image.dimensions();
         let mut pixels = Pixels { width, height, data: image.into_raw() };
+        if is_opaque {
+            pixels.data.chunks_exact_mut(4).for_each(|pixel| pixel[3] = 255);
+        }
         while pixels.width.max(pixels.height) > side.max(1) {
             pixels = pixels.halved();
         }
@@ -372,12 +375,12 @@ mod tests {
             file.into_inner()
         };
         let size = |bytes: &[u8]| reader(bytes).unwrap().into_dimensions().unwrap();
-        assert_eq!(size(&thumbnail(&file(100, 40), 100).unwrap()), (100, 40));
-        assert_eq!(size(&thumbnail(&file(100, 40), 99).unwrap()), (50, 20));
-        assert!(thumbnail(&file(MAX_SIDE + 1, 1), 99).is_err());
-        assert!(thumbnail(b"no image", 99).is_err());
+        assert_eq!(size(&thumbnail(&file(100, 40), 100, false).unwrap()), (100, 40));
+        assert_eq!(size(&thumbnail(&file(100, 40), 99, true).unwrap()), (50, 20));
+        assert!(thumbnail(&file(MAX_SIDE + 1, 1), 99, false).is_err());
+        assert!(thumbnail(b"no image", 99, false).is_err());
         let damaged = file(100, 40);
-        assert!(thumbnail(&damaged[..damaged.len() / 2], 99).is_err());
+        assert!(thumbnail(&damaged[..damaged.len() / 2], 99, false).is_err());
     }
 
     #[test]

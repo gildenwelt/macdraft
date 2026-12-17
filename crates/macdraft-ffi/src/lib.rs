@@ -10,7 +10,9 @@ use macdraft_app::{
     ExportJob, ExportRequest, ExportState, LevelExport, Phase, Session, Settings, Workspace,
 };
 use macdraft_core::map::{MapError, MapFile, FORMAT};
-use macdraft_core::report::Origin;
+use macdraft_core::replace::Choices;
+use macdraft_core::report::{Origin, Place};
+use macdraft_core::texture::TextureRef;
 use macdraft_core::variant::Vec2;
 use macdraft_render::{Area, ExportError, ExportOptions, Filter, Format, Window};
 
@@ -79,7 +81,67 @@ pub struct MissingPlace {
 #[derive(uniffi::Record)]
 pub struct MissingTexture {
     pub path: String,
+    /// Another texture can be chosen. Not for those that only belong to another one.
+    pub is_replaceable: bool,
     pub places: Vec<MissingPlace>,
+}
+
+/// A missing texture and the one that is drawn instead.
+#[derive(uniffi::Record)]
+pub struct ReplacedTexture {
+    pub path: String,
+    pub chosen: String,
+    pub places: Vec<MissingPlace>,
+}
+
+#[derive(uniffi::Record)]
+pub struct TextureChoice {
+    pub path: String,
+    /// Name of the pack.
+    pub pack: String,
+}
+
+#[derive(uniffi::Record)]
+pub struct ChoicePack {
+    pub id: String,
+    pub name: String,
+}
+
+/// Textures that fit a missing one, the most similar first. There may be very many, so they are
+/// handed out in parts.
+#[derive(uniffi::Object)]
+pub struct TextureChoices(Choices);
+
+#[uniffi::export]
+impl TextureChoices {
+    pub fn count(&self) -> u64 {
+        self.0.textures.len() as u64
+    }
+
+    /// At most `count` textures from a position on.
+    pub fn part(&self, start: u64, count: u64) -> Vec<TextureChoice> {
+        let number = |value: u64| usize::try_from(value).unwrap_or(usize::MAX);
+        let part = self.0.textures.iter().skip(number(start)).take(number(count));
+        let choice = |choice: &macdraft_core::replace::Choice| TextureChoice {
+            path: choice.texture.path().to_owned(),
+            pack: choice.pack.to_string(),
+        };
+        part.map(choice).collect()
+    }
+
+    /// All packs with fitting textures, whatever the search is.
+    pub fn packs(&self) -> Vec<ChoicePack> {
+        let pack =
+            |(id, name): &(String, String)| ChoicePack { id: id.clone(), name: name.clone() };
+        self.0.packs.iter().map(pack).collect()
+    }
+}
+
+fn missing_place(place: &Place) -> MissingPlace {
+    MissingPlace {
+        level: place.level,
+        position: place.position.map(|p| MapPosition { x: p.x, y: p.y }),
+    }
 }
 
 #[derive(uniffi::Record)]
@@ -408,6 +470,12 @@ impl Core {
         self.workspace.preview(Path::new(&file))
     }
 
+    /// A small picture of a texture as a PNG file. Reads from disk.
+    pub fn texture_preview(&self, path: String) -> Option<Vec<u8>> {
+        let file = self.workspace.texture_preview(&TextureRef::new(path))?;
+        Some(file.to_vec())
+    }
+
     pub fn pack_status(&self) -> PackStatus {
         let status = self.workspace.pack_status();
         PackStatus {
@@ -556,13 +624,10 @@ impl MapSession {
     /// Missing textures of the whole map.
     pub fn missing(&self) -> Vec<MissingGroup> {
         let groups = self.session.missing();
-        let place = |place: &macdraft_core::report::Place| MissingPlace {
-            level: place.level,
-            position: place.position.map(|p| MapPosition { x: p.x, y: p.y }),
-        };
         let texture = |texture: &macdraft_core::report::MissingTexture| MissingTexture {
             path: texture.path.path().to_owned(),
-            places: texture.places.iter().map(place).collect(),
+            is_replaceable: texture.is_replaceable,
+            places: texture.places.iter().map(missing_place).collect(),
         };
         let group = |group: &macdraft_core::report::MissingGroup| MissingGroup {
             origin: match group.origin.clone() {
@@ -578,6 +643,41 @@ impl MapSession {
             textures: group.textures.iter().map(texture).collect(),
         };
         groups.iter().map(group).collect()
+    }
+
+    /// Missing textures that are replaced by others at the moment.
+    pub fn replaced(&self) -> Vec<ReplacedTexture> {
+        let replaced = |replaced: &macdraft_core::replace::Replaced| ReplacedTexture {
+            path: replaced.missing.path().to_owned(),
+            chosen: replaced.chosen.path().to_owned(),
+            places: replaced.places.iter().map(missing_place).collect(),
+        };
+        self.session.replaced().iter().map(replaced).collect()
+    }
+
+    /// Textures that can be drawn instead of a missing one. Takes a moment with many packs.
+    pub fn choices(
+        &self,
+        missing: String,
+        search: String,
+        pack: Option<String>,
+    ) -> Arc<TextureChoices> {
+        let missing = TextureRef::new(missing);
+        Arc::new(TextureChoices(self.session.choices(&missing, &search, pack.as_deref())))
+    }
+
+    /// Draws another texture instead of a missing one, or the placeholder again. Lasts until the
+    /// choice is kept or discarded.
+    pub fn try_replacement(&self, missing: String, chosen: Option<String>) {
+        self.session.try_replacement(TextureRef::new(missing), chosen.map(TextureRef::new));
+    }
+
+    pub fn keep_replacement(&self) {
+        self.session.keep_replacement();
+    }
+
+    pub fn discard_replacement(&self) {
+        self.session.discard_replacement();
     }
 
     /// Shows a place on the map.

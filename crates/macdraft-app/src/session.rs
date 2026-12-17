@@ -9,8 +9,10 @@ use std::time::{Duration, Instant};
 
 use macdraft_core::library::Library;
 use macdraft_core::map::{MapFile, FORMAT};
+use macdraft_core::replace::{self, Choices, Replaced, Replacements};
 use macdraft_core::report::{self, MissingGroup};
 use macdraft_core::scene::{Scene, SceneOptions, CELL};
+use macdraft_core::texture::TextureRef;
 use macdraft_core::variant::Vec2;
 use macdraft_render::{
     Area, Composition, ExportError, ExportOptions, Frame, Images, Presented, Renderer, Selection,
@@ -138,6 +140,14 @@ struct State {
     /// When pictures were finished and how long they took.
     pictures: VecDeque<(Instant, Duration)>,
     images: Option<(Arc<Library>, Arc<Images>)>,
+    /// Textures chosen for missing ones.
+    replacements: Replacements,
+    /// A choice that is not kept yet: the missing texture and what to draw instead, if anything.
+    trial: Option<(TextureRef, Option<TextureRef>)>,
+    /// Everything that was tried, to forget the faults of images that are no longer used.
+    tried: BTreeSet<TextureRef>,
+    /// The replacements that have an effect, for the images above.
+    replaced: Arc<Vec<Replaced>>,
     /// Missing textures of the whole map, for the images above.
     missing: Arc<Vec<MissingGroup>>,
     /// The choice of the level below for each level.
@@ -200,6 +210,7 @@ impl Session {
             .map(|(a, b)| (*a, *b))
             .filter(|(level, below)| level != below && exists(level) && exists(below))
             .collect();
+        let replacements = start.as_ref().map(|s| s.replacements.clone()).unwrap_or_default();
         let state = State {
             status: Status {
                 phase: Phase::WaitingForPacks,
@@ -224,6 +235,10 @@ impl Session {
             is_measuring: false,
             pictures: VecDeque::new(),
             images: None,
+            replacements,
+            trial: None,
+            tried: BTreeSet::new(),
+            replaced: Arc::default(),
             missing: Arc::default(),
             below,
             scenes: Vec::new(),
@@ -422,6 +437,40 @@ impl Session {
         lock(&self.shared.state).missing.clone()
     }
 
+    /// Missing textures that are replaced by others at the moment (REQ-017).
+    pub fn replaced(&self) -> Arc<Vec<Replaced>> {
+        lock(&self.shared.state).replaced.clone()
+    }
+
+    /// Textures that can be drawn instead of a missing one. Takes a moment with many packs. Nothing
+    /// while the packs are still being searched.
+    pub fn choices(&self, missing: &TextureRef, search: &str, pack: Option<&str>) -> Choices {
+        let Some(library) = self.shared.workspace.library() else { return Choices::default() };
+        let kinds = replace::fitting(&self.shared.map, missing);
+        replace::choices(&library, &kinds, missing, search, pack)
+    }
+
+    /// Draws another texture instead of a missing one, or the placeholder again, until
+    /// `keep_replacement` or `discard_replacement`.
+    pub fn try_replacement(&self, missing: TextureRef, chosen: Option<TextureRef>) {
+        self.shared.replace(|state| {
+            state.tried.extend(chosen.clone());
+            state.trial = Some((missing, chosen));
+        });
+    }
+
+    pub fn keep_replacement(&self) {
+        self.shared.replace(|state| {
+            state.replacements = state.replacements_shown();
+            state.trial = None;
+        });
+        self.shared.remember();
+    }
+
+    pub fn discard_replacement(&self) {
+        self.shared.replace(|state| state.trial = None);
+    }
+
     /// Shows a place on a level. Without a position only the level changes.
     pub fn reveal(&self, level: u32, position: Option<Vec2>) {
         self.select_level(level);
@@ -437,28 +486,31 @@ impl Session {
     /// replaced fonts. For a level that was not visible yet, this is found out in the background;
     /// the observer is called afterwards.
     pub fn not_drawn(&self, level: u32) -> BTreeMap<String, usize> {
-        let (library, images) = {
+        let (library, images, replacements) = {
             let mut state = lock(&self.shared.state);
             if let Some(known) = state.gaps.get(&level) {
                 return known.clone().unwrap_or_default();
             }
-            let Some(images) = state.images.clone() else { return BTreeMap::new() };
+            let Some((library, images)) = state.images.clone() else { return BTreeMap::new() };
             state.gaps.insert(level, None);
-            images
+            (library, images, state.replacements_shown())
         };
         let shared = self.shared.clone();
         std::thread::spawn(move || {
             let build = || {
-                let level = shared.map.world.levels.iter().find(|l| l.index == level)?;
+                let replaced = replace::replaced(&shared.map, &library, &replacements);
+                let map = replace::apply(&shared.map, &replaced);
+                let level = map.world.levels.iter().find(|l| l.index == level)?;
                 let options = SceneOptions { grid: false };
-                Some(gaps(&Scene::build(&shared.map, level, &library, &*images, options)))
+                Some(gaps(&Scene::build(&map, level, &library, &*images, options)))
             };
             let found = catch_unwind(AssertUnwindSafe(build)).ok().flatten();
             {
                 let mut state = lock(&shared.state);
-                // New packs may have arrived meanwhile.
+                // New packs or another replacement may have arrived meanwhile.
                 let is_current =
-                    state.images.as_ref().is_some_and(|(known, _)| Arc::ptr_eq(known, &library));
+                    state.images.as_ref().is_some_and(|(known, _)| Arc::ptr_eq(known, &library))
+                        && state.replacements_shown() == replacements;
                 if !is_current {
                     return;
                 }
@@ -480,8 +532,14 @@ impl Session {
         request: ExportRequest,
         observer: impl Fn() + Send + Sync + 'static,
     ) -> Option<ExportJob> {
-        let (library, images) = lock(&self.shared.state).images.clone()?;
-        let (workspace, map) = (self.shared.workspace.clone(), self.shared.map.clone());
+        let ((library, images), replacements) = {
+            let state = lock(&self.shared.state);
+            (state.images.clone()?, state.replacements_shown())
+        };
+        let workspace = self.shared.workspace.clone();
+        // The image shows the same as the window.
+        let replaced = replace::replaced(&self.shared.map, &library, &replacements);
+        let map = replace::apply(&self.shared.map, &replaced);
         let material = Material { workspace, map, library, images };
         Some(ExportJob::start(material, request, observer))
     }
@@ -598,9 +656,26 @@ impl Shared {
                 grid: state.status.grid,
                 below: state.below.iter().map(|(level, below)| (*level, *below)).collect(),
                 composition: state.status.composition.into(),
+                replacements: state.replacements.clone(),
             }
         };
         self.workspace.settings().set_map(file, map);
+    }
+
+    /// Changes the replacements. If that makes a difference, the levels are prepared again. The
+    /// images stay, so only new textures are loaded.
+    fn replace(self: &Arc<Self>, change: impl FnOnce(&mut State)) {
+        {
+            let mut state = lock(&self.state);
+            let before = state.replacements_shown();
+            change(&mut state);
+            if state.replacements_shown() == before {
+                return;
+            }
+            state.scenes.clear();
+            state.gaps.clear();
+        }
+        self.prepare();
     }
 
     /// Takes over the packs of the workspace, if there are new ones.
@@ -624,7 +699,7 @@ impl Shared {
 
     /// Builds the scene of the chosen level in the background.
     fn prepare(self: &Arc<Self>) {
-        let (preparation, wanted, known, library, images) = {
+        let (preparation, wanted, known, library, images, replacements) = {
             let mut state = lock(&self.state);
             let Some((library, images)) = state.images.clone() else { return };
             if matches!(state.status.phase, Phase::Failed(_)) {
@@ -633,16 +708,23 @@ impl Shared {
             state.preparation += 1;
             state.status.phase = Phase::Preparing;
             let wanted = (state.status.level, state.status.below);
-            (state.preparation, wanted, state.scenes.clone(), library, images)
+            let replacements = state.replacements_shown();
+            (state.preparation, wanted, state.scenes.clone(), library, images, replacements)
         };
         (self.observer)();
         let shared = self.clone();
         std::thread::spawn(move || {
-            // Only new packs change the list, but it is cheap compared to the scene.
-            let missing = catch_unwind(AssertUnwindSafe(|| {
-                report::describe(&shared.map, Some(&library)).missing.unwrap_or_default()
+            // Only new packs and replacements change the lists, but they are cheap compared to the
+            // scene.
+            let lists = catch_unwind(AssertUnwindSafe(|| {
+                let replaced = replace::replaced(&shared.map, &library, &replacements);
+                let map = replace::apply(&shared.map, &replaced);
+                let missing = report::describe(&map, Some(&library)).missing.unwrap_or_default();
+                (map, missing, replaced)
             }));
-            let levels = &shared.map.world.levels;
+            let (map, missing, replaced) =
+                lists.unwrap_or_else(|_| (shared.map.clone(), Vec::new(), Vec::new()));
+            let levels = &map.world.levels;
             let build = |index: u32| {
                 if let Some((_, scene)) = known.iter().find(|(known, _)| *known == index) {
                     return Some((index, scene.clone()));
@@ -650,7 +732,7 @@ impl Shared {
                 let level = levels.iter().find(|level| level.index == index)?;
                 // The renderer can hide the grid without a new scene.
                 let options = SceneOptions { grid: true };
-                let scene = Scene::build(&shared.map, level, &library, &*images, options);
+                let scene = Scene::build(&map, level, &library, &*images, options);
                 Some((index, Arc::new(scene)))
             };
             let scenes = catch_unwind(AssertUnwindSafe(|| {
@@ -662,7 +744,8 @@ impl Shared {
                     return;
                 }
                 state.status.revision += 1;
-                state.missing = Arc::new(missing.unwrap_or_default());
+                state.missing = Arc::new(missing);
+                state.replaced = Arc::new(replaced);
                 match scenes {
                     Ok(Some((above, below))) => {
                         let status = &mut state.status;
@@ -817,16 +900,22 @@ impl Shared {
     fn report(&self, renderer: &Renderer, is_complete: bool) {
         let is_changed = {
             let mut state = lock(&self.state);
+            let failed: BTreeMap<String, String> = renderer
+                .failed()
+                .iter()
+                .filter(|(texture, _)| !state.is_discarded(texture))
+                .map(|(texture, error)| (texture.path().to_owned(), error.clone()))
+                .collect();
             let status = &mut state.status;
-            let before = (status.is_loading, status.failed.len());
+            let before = status.is_loading;
             // While a level is being prepared, the picture still shows the one before.
             status.is_loading = !is_complete || status.phase == Phase::Preparing;
-            if status.failed.len() != renderer.failed().len() {
-                let failed = renderer.failed().iter();
-                status.failed = failed.map(|(t, e)| (t.path().to_owned(), e.clone())).collect();
+            let is_changed = status.is_loading != before || status.failed != failed;
+            if status.failed != failed {
+                status.failed = failed;
                 state.list_missing();
             }
-            before != (state.status.is_loading, state.status.failed.len())
+            is_changed
         };
         if is_changed {
             (self.observer)();
@@ -852,6 +941,22 @@ fn gaps(scene: &Scene) -> BTreeMap<String, usize> {
 }
 
 impl State {
+    /// With the choice that is not kept yet.
+    fn replacements_shown(&self) -> Replacements {
+        let mut shown = self.replacements.clone();
+        match self.trial.clone() {
+            Some((missing, Some(chosen))) => _ = shown.insert(missing, chosen),
+            Some((missing, None)) => _ = shown.remove(&missing),
+            None => {}
+        }
+        shown
+    }
+
+    /// Whether a texture was only tried.
+    fn is_discarded(&self, texture: &TextureRef) -> bool {
+        self.tried.contains(texture) && !self.replaced.iter().any(|r| r.chosen == *texture)
+    }
+
     /// Unreadable images have a list of their own.
     fn list_missing(&mut self) {
         let failed = &self.status.failed;

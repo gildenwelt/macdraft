@@ -1,13 +1,14 @@
 //! What all windows share: the graphics device, the packs and the memory for textures.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use macdraft_core::library::Library;
-use macdraft_core::pack::Pack;
+use macdraft_core::pack::{Category, Pack};
+use macdraft_core::texture::TextureRef;
 use macdraft_render::{thumbnail, Gpu};
 
 use crate::session::Shared;
@@ -31,6 +32,10 @@ pub struct PackStatus {
 
 /// Largest side of a preview in pixels.
 const PREVIEW_SIDE: u32 = 640;
+/// The same for a texture in a list.
+const TEXTURE_SIDE: u32 = 192;
+/// Memory for previews of textures in bytes.
+const MAX_PREVIEWS: usize = 64 << 20;
 
 /// A pack as the list shows it (REQ-002).
 #[derive(Debug, Clone, PartialEq)]
@@ -61,7 +66,15 @@ struct Packs {
     search: u64,
 }
 
+/// Previews of textures, forgotten all at once when they become too many.
+#[derive(Default)]
+struct Previews {
+    files: HashMap<TextureRef, Option<Arc<Vec<u8>>>>,
+    size: usize,
+}
+
 pub(crate) struct Inner {
+    previews: Mutex<Previews>,
     gpu: OnceLock<Result<Arc<Gpu>, String>>,
     memory: u64,
     settings: Settings,
@@ -85,6 +98,7 @@ impl Workspace {
         observer: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         let inner = Arc::new(Inner {
+            previews: Mutex::default(),
             gpu: OnceLock::new(),
             memory: (physical_memory / 4).min(4 << 30),
             settings,
@@ -159,6 +173,7 @@ impl Workspace {
             let is_same = packs.library.as_ref().is_some_and(|known| known.is_same(&library));
             if !is_same {
                 packs.library = Some(Arc::new(library));
+                *lock(&self.inner.previews) = Previews::default();
             }
             !is_same
         };
@@ -185,7 +200,32 @@ impl Workspace {
     pub fn preview(&self, file: &Path) -> Option<Vec<u8>> {
         let library = self.library()?;
         let pack = library.packs().iter().find(|pack| pack.file == file)?;
-        thumbnail(&pack.read_preview().ok()?, PREVIEW_SIDE).ok()
+        thumbnail(&pack.read_preview().ok()?, PREVIEW_SIDE, false).ok()
+    }
+
+    /// A small picture of a texture as a PNG file. Reads from disk.
+    pub fn texture_preview(&self, texture: &TextureRef) -> Option<Arc<Vec<u8>>> {
+        if let Some(known) = lock(&self.inner.previews).files.get(texture) {
+            return known.clone();
+        }
+        let library = self.library()?;
+        let read = || {
+            let bytes = library.resolve(texture, None).ok()?.read(texture.path()).ok()?;
+            let is_terrain = texture.inner().and_then(Category::of) == Some(Category::Terrain);
+            thumbnail(&bytes, TEXTURE_SIDE, is_terrain).ok().map(Arc::new)
+        };
+        let file = read();
+        let is_current = self.library().is_some_and(|now| Arc::ptr_eq(&now, &library));
+        if is_current {
+            let mut previews = lock(&self.inner.previews);
+            let size = file.as_ref().map_or(0, |file| file.len()) + texture.path().len();
+            if previews.size + size > MAX_PREVIEWS {
+                *previews = Previews::default();
+            }
+            previews.size += size;
+            previews.files.insert(texture.clone(), file.clone());
+        }
+        file
     }
 
     pub(crate) fn library(&self) -> Option<Arc<Library>> {

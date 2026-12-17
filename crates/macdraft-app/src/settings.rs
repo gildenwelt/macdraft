@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use macdraft_core::replace::Replacements;
 use macdraft_render::{Composition, Filter};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -71,6 +72,8 @@ pub struct MapState {
     /// The level below, for each level.
     pub below: BTreeMap<u32, u32>,
     pub composition: StoredComposition,
+    /// Missing textures and those that are drawn instead (REQ-017).
+    pub replacements: Replacements,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -383,6 +386,7 @@ fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use macdraft_core::texture::TextureRef;
 
     fn folder() -> (tempfile::TempDir, PathBuf) {
         let folder = tempfile::tempdir().unwrap();
@@ -394,7 +398,10 @@ mod tests {
         let place = Some(Place { x: 1.5, y: -2.0, scale: 0.25 });
         let composition = Composition { blur: 0.5, filter: Filter::Sepia, ..Default::default() };
         let below = [(level, 7)].into();
-        MapState { level: Some(level), place, grid: true, below, composition: composition.into() }
+        let path = |name: &str| TextureRef::new(format!("res://{name}"));
+        let replacements = [(path("old.png"), path("new.png"))].into();
+        let (level, composition) = (Some(level), composition.into());
+        MapState { level, place, grid: true, below, composition, replacements }
     }
 
     #[test]

@@ -118,7 +118,7 @@ pub enum Category {
 
 impl Category {
     /// The category of a main texture. Companion files and other files have none.
-    fn of(inner: &str) -> Option<Self> {
+    pub fn of(inner: &str) -> Option<Self> {
         let rest = inner.strip_prefix("textures/")?;
         let (stem, extension) = rest.rsplit_once('/')?.1.rsplit_once('.')?;
         let stem = stem.to_lowercase();
