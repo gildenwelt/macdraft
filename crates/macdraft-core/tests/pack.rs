@@ -89,8 +89,8 @@ fn paths_outside_the_pack_folder_are_ignored() {
 fn a_library_finds_packs_conflicts_and_damage() {
     let folder = TempDir::new().unwrap();
     let store = |name: &str, bytes: &[u8]| store(folder.path(), name, bytes);
-    store("a.dungeondraft_pack", &fixtures::pack("One", "1", &[]));
-    let newer = store("deep/er/b.DUNGEONDRAFT_PACK", &fixtures::pack("One", "2", &[]));
+    let older = store("a.dungeondraft_pack", &fixtures::pack("One", "1", &[("old.png", b"")]));
+    store("deep/er/b.DUNGEONDRAFT_PACK", &fixtures::pack("One", "2", &[]));
     store("c.dungeondraft_pack", &fixtures::pack("Two", "1", &[]));
     store("._c.dungeondraft_pack", b"attributes");
     store("d.dungeondraft_pack", b"damaged");
@@ -102,16 +102,36 @@ fn a_library_finds_packs_conflicts_and_damage() {
     assert_eq!(library.packs().len(), 3);
     assert_eq!((library.damaged.len(), library.unreadable.len()), (1, 1));
     assert_eq!(library.conflicts().count(), 1);
-    assert_eq!(library.pack("One").unwrap().description.version, "1");
-    assert!(library.prefer(&newer));
     assert_eq!(library.pack("One").unwrap().description.version, "2");
+    let version = |library: &Library, path: &str, noted| {
+        library.resolve(&TextureRef::new(path), noted).unwrap().description.version.clone()
+    };
+    let common = "res://packs/One/pack.json";
+    assert_eq!(version(&library, common, None), "2");
+    assert_eq!(version(&library, common, Some("1,0")), "1");
+    assert_eq!(version(&library, common, Some("7")), "2");
+    assert_eq!(version(&library, "res://packs/One/old.png", Some("2")), "1");
+    assert!(library.prefer(&older));
+    assert_eq!(version(&library, common, Some("2")), "1");
     assert!(!library.prefer(Path::new("other")));
 
-    let resolve = |path: &str| library.resolve(&TextureRef::new(path)).map(Pack::id);
+    let resolve = |path: &str| library.resolve(&TextureRef::new(path), None).map(Pack::id);
     assert_eq!(resolve("res://packs/One/pack.json"), Ok("One"));
     assert_eq!(resolve("res://packs/One/x.png"), Err(Missing::File));
     assert_eq!(resolve("res://packs/Three/x.png"), Err(Missing::Pack));
     assert_eq!(resolve("res://textures/x.png"), Err(Missing::BuiltIn));
+}
+
+#[test]
+fn of_equal_versions_the_shortest_file_name_wins() {
+    let folder = TempDir::new().unwrap();
+    for name in ["Pack Bright v1", "Pack v1"] {
+        let pack = fixtures::pack("One", "1", &[]);
+        store(folder.path(), &format!("{name}.dungeondraft_pack"), &pack);
+    }
+    let library = Library::scan(&[folder.path()]);
+    let found = library.resolve(&TextureRef::new("res://packs/One/pack.json"), Some("1"));
+    assert!(found.unwrap().file.ends_with("Pack v1.dungeondraft_pack"));
 }
 
 #[test]
@@ -125,7 +145,7 @@ fn missing_textures_are_grouped() {
     let complete = report::describe(&map, Some(&library));
     assert_eq!(complete.missing, Some(vec![]), "unused textures are not missing");
     assert_eq!(complete.packs.len(), 1);
-    assert_eq!(complete.packs[0].available_version.as_deref(), Some("2"));
+    assert_eq!(complete.packs[0].available_versions.first().unwrap(), "2");
     assert_eq!(complete.levels[0].elements["portals"], 2);
     assert_eq!(report::describe(&map, None).missing, None);
 

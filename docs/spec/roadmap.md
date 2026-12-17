@@ -15,11 +15,11 @@ Read maps and packs; command line tool for inspection: REQ-012.
 
 ### M2 Renderer
 
-Terrain, objects, paths, walls, portals, roofs, grid, shadows, recolouring.
+Terrain, objects, paths, walls, portals, patterns, roofs, grid, shadows, recolouring; export on the command line: REQ-013.
 
 - Reference images show no relevant difference side by side.
   Measured differences and their causes are documented.
-- Tile borders are invisible: tiled and untiled rendering are identical.
+- Tile borders are invisible: tiled and untiled rendering differ only by rounding.
 
 ### M3 macOS app
 
@@ -31,7 +31,7 @@ First usable version.
 
 ### M4 Complete display
 
-Floors, patterns, caves, materials, water, lights, texts, several levels: REQ-006, rest of REQ-007, REQ-010.
+Floors, caves, materials, water, lights, texts, several levels: REQ-006, rest of REQ-007, REQ-010.
 Version 1 is finished.
 
 - The test map of each element type matches its reference image as in M2.

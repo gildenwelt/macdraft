@@ -1,5 +1,6 @@
 //! All packs the user has made available (REQ-002).
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -11,8 +12,11 @@ use crate::texture::{Source, TextureRef};
 #[derive(Debug, Default)]
 pub struct Library {
     packs: Vec<Pack>,
-    /// Pack id to the positions of all packs with it. The first one is used.
+    /// Pack id to the positions of all packs with it, newest version first, then the shortest file
+    /// name (DEC-015).
     by_id: BTreeMap<String, Vec<usize>>,
+    /// Pack id to the pack chosen by the user.
+    preferred: BTreeMap<String, usize>,
     pub damaged: Vec<(PathBuf, PackError)>,
     /// Folders that could not be searched.
     pub unreadable: Vec<String>,
@@ -58,6 +62,14 @@ impl Library {
                 }
             }
         }
+        for group in library.by_id.values_mut() {
+            group.sort_by_key(|i| {
+                let pack = &library.packs[*i];
+                // Variants of a pack often differ only by an addition to the file name.
+                let name_length = pack.file.file_name().map_or(0, |name| name.len());
+                (Reverse(version_key(&pack.description.version)), name_length)
+            });
+        }
         library
     }
 
@@ -70,36 +82,70 @@ impl Library {
         &self.packs
     }
 
+    /// The pack chosen by the user, else the newest one.
     pub fn pack(&self, id: &str) -> Option<&Pack> {
-        Some(&self.packs[*self.by_id.get(id)?.first()?])
+        let chosen = self.preferred.get(id).or_else(|| self.by_id.get(id)?.first())?;
+        Some(&self.packs[*chosen])
     }
 
-    /// Groups of packs that share an id. The first of each group is used.
+    /// Groups of packs that share an id, newest version first.
     pub fn conflicts(&self) -> impl Iterator<Item = Vec<&Pack>> {
         let groups = self.by_id.values().filter(|group| group.len() > 1);
         groups.map(|group| group.iter().map(|i| &self.packs[*i]).collect())
     }
 
-    /// Uses this file for its pack id. Returns `false` if it is not part of the library.
+    /// Uses this file first for its pack id. Returns `false` if it is not part of the library.
     pub fn prefer(&mut self, file: &Path) -> bool {
-        for group in self.by_id.values_mut() {
-            if let Some(at) = group.iter().position(|i| self.packs[*i].file == file) {
-                group.swap(0, at);
-                return true;
-            }
-        }
-        false
+        let Some(at) = self.packs.iter().position(|pack| pack.file == file) else { return false };
+        self.preferred.insert(self.packs[at].id().to_owned(), at);
+        true
     }
 
-    /// Finds the pack that holds a texture. Embedded images are no concern of the library.
-    pub fn resolve(&self, texture: &TextureRef) -> Result<&Pack, Missing> {
+    /// Finds the pack that holds a texture. Of several packs with the same id, the first one that
+    /// contains the file is used: the one chosen by the user, then the version noted in the map,
+    /// then the others from new to old (DEC-015).
+    ///
+    /// Embedded images are no concern of the library.
+    pub fn resolve(&self, texture: &TextureRef, noted: Option<&str>) -> Result<&Pack, Missing> {
         match texture.source() {
             Source::Pack(id) => {
-                let pack = self.pack(id).ok_or(Missing::Pack)?;
-                pack.contains(texture.path()).then_some(pack).ok_or(Missing::File)
+                let group = self.by_id.get(id).ok_or(Missing::Pack)?;
+                let noted = noted.map(version_key);
+                let is_noted =
+                    |i: &&usize| Some(version_key(&self.packs[**i].description.version)) == noted;
+                let order = self
+                    .preferred
+                    .get(id)
+                    .into_iter()
+                    .chain(group.iter().filter(is_noted))
+                    .chain(group);
+                let mut packs = order.map(|i| &self.packs[*i]);
+                packs.find(|pack| pack.contains(texture.path())).ok_or(Missing::File)
             }
             Source::BuiltIn => Err(Missing::BuiltIn),
             Source::Embedded(_) | Source::Unknown => Err(Missing::Unknown),
         }
+    }
+}
+
+/// The numbers of a version, for comparison. Authors write both `1.5` and `1,5`.
+fn version_key(version: &str) -> Vec<u64> {
+    let parts = version.split(|c: char| !c.is_ascii_digit()).filter(|part| !part.is_empty());
+    let mut key: Vec<u64> = parts.map(|part| part.parse().unwrap_or(u64::MAX)).collect();
+    while key.last() == Some(&0) {
+        key.pop();
+    }
+    key
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_are_compared_by_number() {
+        assert!(version_key("3.10") > version_key("3.9"));
+        assert_eq!(version_key("1,0"), version_key("1"));
+        assert!(version_key("0,8") < version_key("1"));
     }
 }

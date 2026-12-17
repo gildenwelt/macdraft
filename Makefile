@@ -22,7 +22,7 @@ format: ## Format the source code
 
 test-corpus: ## Test against real files in $MACDRAFT_CORPUS (folders maps and packs)
 	@test -n "$(MACDRAFT_CORPUS)" || { echo "Set MACDRAFT_CORPUS to a folder with maps/ and packs/."; exit 1; }
-	MACDRAFT_CORPUS="$(abspath $(MACDRAFT_CORPUS))" $(CARGO) test -p macdraft-core --release --test corpus -- --ignored --nocapture
+	MACDRAFT_CORPUS="$(abspath $(MACDRAFT_CORPUS))" $(CARGO) test -p macdraft-core -p macdraft-render --release --test corpus -- --ignored --nocapture
 
 clean: ## Remove build results
 	$(CARGO) clean

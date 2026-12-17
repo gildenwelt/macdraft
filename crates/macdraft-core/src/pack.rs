@@ -85,6 +85,11 @@ pub struct ColorOverrides {
     pub red_tolerance: f64,
 }
 
+impl ColorOverrides {
+    /// Used by packs without their own values.
+    pub const DEFAULT: Self = Self { min_redness: 0.1, min_saturation: 0.0, red_tolerance: 0.04 };
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tileset {
     pub name: String,
@@ -291,9 +296,12 @@ impl Description {
                 let number =
                     |key: &str, default| o.get(key).and_then(Value::as_f64).unwrap_or(default);
                 ColorOverrides {
-                    min_redness: number("min_redness", 0.1),
-                    min_saturation: number("min_saturation", 0.0),
-                    red_tolerance: number("red_tolerance", 0.04),
+                    min_redness: number("min_redness", ColorOverrides::DEFAULT.min_redness),
+                    min_saturation: number(
+                        "min_saturation",
+                        ColorOverrides::DEFAULT.min_saturation,
+                    ),
+                    red_tolerance: number("red_tolerance", ColorOverrides::DEFAULT.red_tolerance),
                 }
             });
         Self {
@@ -380,6 +388,7 @@ fn read_table(
         _ => PackError::Io(error),
     };
     let mut entries = BTreeMap::new();
+    let (mut repeated, mut example) = (0, String::new());
     for _ in 0..count {
         let mut length = [0; 4];
         reader.read_exact(&mut length).map_err(cut_off)?;
@@ -410,9 +419,16 @@ fn read_table(
         });
         if !is_safe {
             problems.push(format!("ignored file outside the pack folder: {path:?}"));
-        } else if entries.insert(path.clone(), entry).is_some() {
-            problems.push(format!("more than one file with the path {path}"));
+        } else if entries.insert(path.clone(), entry).is_some() && !path.contains("/thumbnails/") {
+            // Preview images are often stored twice. That is harmless.
+            repeated += 1;
+            example = path;
         }
+    }
+    if repeated > 0 {
+        problems.push(format!(
+            "{repeated} files are stored more than once, the last one is used, for example {example}"
+        ));
     }
     Ok(entries)
 }

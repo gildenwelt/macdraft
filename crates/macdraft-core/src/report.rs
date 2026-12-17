@@ -1,11 +1,12 @@
 //! What a map contains, needs and lacks (REQ-003, REQ-011).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
 use crate::library::{Library, Missing};
 use crate::map::{Issue, Level, MapFile};
+use crate::pack::Pack;
 use crate::texture::{Source, TextureRef};
 use crate::variant::Vec2;
 
@@ -46,8 +47,8 @@ pub struct UsedPack {
     pub name: String,
     /// Version the map was made with.
     pub version: String,
-    /// Version in the library.
-    pub available_version: Option<String>,
+    /// Versions in the library that textures are taken from.
+    pub available_versions: BTreeSet<String>,
     pub uses: usize,
 }
 
@@ -90,8 +91,9 @@ pub fn texture_uses(map: &MapFile) -> Vec<TextureUse> {
 fn level_uses(level: &Level) -> Vec<TextureUse> {
     let mut uses = Vec::new();
     let mut add = |element, texture: Option<TextureRef>, position| {
-        // An empty path means "no texture", for example a portal that is only an opening.
-        if let Some(texture) = texture.filter(|t| !t.path().is_empty()) {
+        // Without a texture a portal is only an opening and a pattern has a plain colour. Walls
+        // fall back to a built-in texture.
+        if let Some(texture) = texture.filter(|t| !t.is_null() || element == "wall") {
             uses.push(TextureUse { texture, level: level.index, element, position });
         }
     };
@@ -180,6 +182,19 @@ fn describe_level(level: &Level) -> LevelReport {
     }
 }
 
+/// Finds the pack for a texture, with regard to the version noted in the map.
+pub fn resolve<'a>(
+    map: &MapFile,
+    library: &'a Library,
+    texture: &TextureRef,
+) -> Result<&'a Pack, Missing> {
+    let noted = match texture.source() {
+        Source::Pack(id) => map.header.packs.iter().find(|pack| pack.id == id),
+        _ => None,
+    };
+    library.resolve(texture, noted.map(|pack| pack.version.as_str()))
+}
+
 /// Name and version as noted in the map.
 fn noted(map: &MapFile, id: &str) -> (String, String) {
     let entry = map.header.packs.iter().find(|pack| pack.id == id);
@@ -187,19 +202,19 @@ fn noted(map: &MapFile, id: &str) -> (String, String) {
 }
 
 fn used_packs(map: &MapFile, library: Option<&Library>, uses: &[TextureUse]) -> Vec<UsedPack> {
-    let mut counts = BTreeMap::new();
+    let mut packs: BTreeMap<&str, UsedPack> = BTreeMap::new();
     for usage in uses {
-        if let Source::Pack(id) = usage.texture.source() {
-            *counts.entry(id).or_insert(0) += 1;
-        }
+        let Source::Pack(id) = usage.texture.source() else { continue };
+        let pack = packs.entry(id).or_insert_with(|| {
+            let (name, version) = noted(map, id);
+            let available_versions = BTreeSet::new();
+            UsedPack { id: id.to_owned(), name, version, available_versions, uses: 0 }
+        });
+        pack.uses += 1;
+        let found = library.and_then(|l| resolve(map, l, &usage.texture).ok());
+        pack.available_versions.extend(found.map(|p| p.description.version.clone()));
     }
-    let describe = |(id, uses): (&str, usize)| {
-        let (name, version) = noted(map, id);
-        let available_version =
-            library.and_then(|l| l.pack(id)).map(|pack| pack.description.version.clone());
-        UsedPack { id: id.to_owned(), name, version, available_version, uses }
-    };
-    counts.into_iter().map(describe).collect()
+    packs.into_values().collect()
 }
 
 fn missing(map: &MapFile, library: &Library, uses: &[TextureUse]) -> Vec<MissingGroup> {
@@ -209,7 +224,7 @@ fn missing(map: &MapFile, library: &Library, uses: &[TextureUse]) -> Vec<Missing
         if matches!(source, Source::Embedded(name) if map.world.embedded.contains_key(name)) {
             continue;
         }
-        let Err(reason) = library.resolve(&usage.texture) else { continue };
+        let Err(reason) = resolve(map, library, &usage.texture) else { continue };
         let origin = match (reason, source) {
             (Missing::Pack | Missing::File, Source::Pack(id)) => {
                 let ((name, version), id) = (noted(map, id), id.to_owned());

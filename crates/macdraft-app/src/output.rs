@@ -43,11 +43,12 @@ pub fn map_info(report: &MapReport) -> String {
     }
     line!(out, "\nUsed packs: {}", report.packs.len());
     for pack in &report.packs {
-        let state = match &pack.available_version {
-            Some(version) if *version == pack.version => String::new(),
-            Some(version) => format!(", library has version {version}"),
-            None if report.missing.is_some() => ", not found".into(),
-            None => String::new(),
+        let versions: Vec<&str> = pack.available_versions.iter().map(String::as_str).collect();
+        let state = match versions[..] {
+            [] if report.missing.is_some() => ", not found".into(),
+            [] => String::new(),
+            [version] if version == pack.version => String::new(),
+            _ => format!(", taken from version {}", versions.join(" and ")),
         };
         line!(
             out,
@@ -234,7 +235,7 @@ impl PackList {
 pub fn library_problems(library: &Library) -> Vec<String> {
     let conflicts = library.conflicts().map(|group| {
         let files: Vec<_> = group.iter().map(|pack| pack.file.display().to_string()).collect();
-        format!("same id {}: {} (the first is used)", group[0].id(), files.join(", "))
+        format!("same id {}, newest first: {}", group[0].id(), files.join(", "))
     });
     let damaged = library.damaged.iter().map(|(file, e)| format!("{}: {e}", file.display()));
     let parts = library.packs().iter().flat_map(|pack| {

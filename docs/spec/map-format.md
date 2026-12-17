@@ -57,7 +57,7 @@ Angles are radians unless stated otherwise.
 Each `asset_manifest` entry has `name`, `id`, `version`, `author`, `keywords`, `allow_3rd_party_mapping_software_to_read` and `custom_color_overrides` (`enabled`, `min_redness`, `min_saturation`, `red_tolerance`).
 `keywords` and the third-party flag are missing in older files.
 Packs are matched by `id`.
-A different `version` is a warning only.
+A different `version` is a warning only, see [DEC-015](../decisions/015-choose-pack-version.md).
 The manifest lists enabled packs, not used packs: it can be much longer than what the map needs.
 
 `editor_state` contains `current_level`, `camera_position`, `camera_zoom`, `guide_position`, `trace_image`, `color_palettes`, `object_tags_memory`, `scatter_tags_memory`, `object_library_memory`, `scatter_library_memory`, `path_library_memory`, `sharpen_fonts`.
@@ -116,6 +116,7 @@ macDraft opens older files with a warning and refuses files with a higher `forma
 | `lights` | C (empty) | 5.11 |
 | `roofs` | C | 5.12, optional |
 | `texts` | C (empty) | 5.13, optional |
+| `texts_vis` | D | Whether texts are visible, optional, default `true`; only in newer maps |
 
 `ambient_light` is authoritative on load.
 `baked_lighting` records whether lights were visible and is not evaluated on load.
@@ -239,7 +240,7 @@ Paths with fewer than two points are ignored.
 
 ### 5.10 `objects`
 
-`position` (centre), `rotation`, `scale`, `mirror` (flip x), `texture`, `layer`, `shadow` (default `true`), `block_light` (default `false`), `custom_color` (optional).
+`position` (centre), `rotation`, `scale`, `mirror` (flip x, decides alone), `texture`, `layer`, `shadow` (default `true`), `block_light` (default `false`), `custom_color` (optional).
 
 ### 5.11 `lights` (D)
 
@@ -266,6 +267,7 @@ The table must be reproduced exactly, otherwise cave outlines differ from the or
 |---|---|---|
 | `res://packs/<id>/` | Asset pack | Look up in the pack library |
 | `res://textures/` | Built-in asset | Not available, see [DEC-004](../decisions/004-only-user-supplied-assets.md) |
+| `res://textures/ui/null.png`, `null_min.png` | No texture | Nothing is drawn; a portal is only an opening. On a wall it counts as a missing built-in texture, because the original draws its default wall there |
 | `embedded://` | `world.embedded` | Decode from the map |
 
 Derived files (wall end, cave wall, roof parts, material border) are never stored in the map.

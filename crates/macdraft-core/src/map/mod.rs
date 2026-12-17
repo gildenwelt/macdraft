@@ -115,6 +115,7 @@ pub struct Level {
     pub lights: Vec<Light>,
     pub roofs: Roofs,
     pub texts: Vec<Text>,
+    pub texts_visible: bool,
 }
 
 impl MapFile {
@@ -147,6 +148,11 @@ impl MapFile {
     /// The map as it would be written to disk.
     pub fn to_text(&self) -> String {
         json::write(&self.document)
+    }
+
+    /// Encoded pixels of an image stored in the map, as Base64.
+    pub fn embedded_data(&self, name: &str) -> Option<&str> {
+        self.document.get("world")?.get("embedded")?.get(name)?.get("data")?.as_str()
     }
 
     pub fn document(&self) -> &Value {
@@ -320,6 +326,7 @@ impl Level {
             lights: r.list("lights", Light::read),
             roofs: r.child("roofs", Roofs::read).unwrap_or_default(),
             texts: r.list("texts", Text::read),
+            texts_visible: r.or("texts_vis", true),
         }
     }
 

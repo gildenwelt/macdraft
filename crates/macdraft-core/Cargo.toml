@@ -10,6 +10,7 @@ workspace = true
 
 # No UI and no GPU dependency (DEC-001).
 [dependencies]
+earcut = "0.4.12"
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

@@ -4,9 +4,10 @@ macDraft is a native macOS application for battle maps.
 It opens maps and asset packs in the formats of Dungeondraft, displays them and exports them as images.
 Editing follows later.
 
-**Status:** milestone M1.
-Maps and packs can be read and inspected on the command line.
-There is no display and no app yet, see the [roadmap](docs/spec/roadmap.md).
+**Status:** milestone M2.
+Maps and packs can be inspected and maps exported as PNG and WebP on the command line.
+Building floors, caves, materials, water, lights and texts are not drawn yet; the export lists what is missing.
+There is no app yet, see the [roadmap](docs/spec/roadmap.md).
 
 ## Goals
 
@@ -16,13 +17,15 @@ There is no display and no app yet, see the [roadmap](docs/spec/roadmap.md).
 
 ## Build
 
-Rust 1.87 or later is required.
+Rust 1.87 or later and a C compiler are required.
+On Linux, export and renderer tests need a Vulkan driver; the software driver of Mesa is enough.
 
 ```
 make build         # build everything
 make test          # tests with synthetic data
 make test-corpus MACDRAFT_CORPUS=<folder>   # tests with your own files in maps/ and packs/
 target/release/macdraft map info <map> --packs <folder>
+target/release/macdraft map export <map> --packs <folder> -o <image.png>
 ```
 
 `make help` lists all targets.
@@ -31,7 +34,8 @@ target/release/macdraft map info <map> --packs <folder>
 
 | Path | Content |
 |---|---|
-| `crates/macdraft-core/` | Map format, packs, reports |
+| `crates/macdraft-core/` | Map format, packs, reports, geometry, scene |
+| `crates/macdraft-render/` | Renderer and image export |
 | `crates/macdraft-app/` | Command line tool, later the interface to the app |
 | `crates/macdraft-fixtures/` | Synthetic test data |
 | `docs/spec/` | [Overview](docs/spec/overview.md), [architecture](docs/spec/architecture.md), [map format](docs/spec/map-format.md), [pack format](docs/spec/pack-format.md), [rendering](docs/spec/rendering.md), [roadmap](docs/spec/roadmap.md), [open questions](docs/spec/open-questions.md) |

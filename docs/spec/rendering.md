@@ -3,6 +3,7 @@
 This document describes what a map looks like, independent of any implementation.
 Evidence levels as in [map-format.md](map-format.md).
 Everything marked D is verified against reference images before the milestone that implements it is accepted.
+Section 7 lists what has been compared so far.
 
 ## 1. Drawing order
 
@@ -44,7 +45,10 @@ macDraft uses the export behaviour in both places, so the screen matches the exp
 - Seamless textures repeat: terrain, paths, walls, caves, roofs, materials, patterns.
   Others clamp.
 - The original filters bilinearly, and recoloured objects not at all.
-  macDraft adds mipmaps when shrinking to avoid flicker, and records this as an intended difference.
+  It shrinks without mipmaps and does not smooth edges.
+  macDraft adds mipmaps and smooth edges (four samples per pixel) to avoid flicker.
+  This is an intended difference: small exports look softer than those of the original.
+- Recolouring is decided per pixel of the original image, before it is filtered or shrunk.
 
 ## 3. Elements
 
@@ -64,6 +68,7 @@ Terrain alpha is height, never transparency.
 ### Objects
 
 The image is centred on `position`, then mirrored, scaled and rotated.
+`mirror` alone decides about mirroring; a negative horizontal scale says the same and is not applied again.
 The shadow is the same silhouette in black at 18 % opacity, directly below its object.
 It is larger than the image by 32 image pixels per axis in total, before the scale of the object is applied.
 
@@ -83,16 +88,26 @@ Defaults: tolerance 0.04, saturation 0, redness 0.1, unless the pack overrides t
    End points of open paths stay fixed.
 3. Draw a textured strip of the given width.
    The texture repeats along the length and keeps its aspect ratio relative to the width.
+   Its position is measured along the centre line.
+   Points beside the line count from their foot on it, so the texture is not distorted at bends, and parts of it are covered on the inner side.
 
 Fades run over the first and last tenth of the length.
+They are calculated at the points of the strip and interpolated between them.
 `grow` and `shrink` taper the width to zero over one third of the points, at most 50 points, with an ease-in-out curve.
 
 ### Walls
 
-A strip as wide as the texture is high, tinted with `color` and multiplied by the wear texture.
+A strip as wide as the texture is high, tinted with `color` and multiplied by the wear texture of the map.
+Without a wear texture nothing is multiplied.
+The texture repeats at its native length from the first point.
+This is verified for `normalize_uv` = `true`.
+No map with `false` is known; macDraft draws both the same way.
+Corners are sharp, bevelled or round according to `joint`.
+A sharp corner that would be too long is bevelled.
 Portals cut openings; wall points inside an opening are skipped.
 Open ends and both sides of an opening get the end texture, mirrored at the start.
-The shadow is a soft strip of twice the width, drawn only if `shadow` is set.
+The shadow is a strip of twice the width, drawn only if `shadow` is set.
+It is black with an opacity of 22 % in the middle 45 % of its width and 15 % outside.
 Cave walls have neither shadow nor end texture.
 
 ### Portals
@@ -126,7 +141,7 @@ If several tiles fit, the original picks one at random and does not store it, se
 
 The texture is tiled at native size in the local space of the shape and turned by `rotation`.
 Colour tints the whole pattern, or only reddish pixels for colourable textures.
-Simple tilesets used as patterns are also multiplied by the wear texture.
+Wear does not apply to patterns, not even to simple tilesets used as patterns.
 `outline` adds a thin border line.
 
 ### Caves and materials
@@ -156,13 +171,16 @@ Along the ridge line each segment has two sloping sides of `width`, joined at be
 Hip roofs shorten the ridge by `width` at both ends and close it with triangles.
 Dormers are open at one end.
 Order: sides, hip faces, ridge, eave edge, hip lines.
-With `shade`, a side facing the sun is bright and the opposite side is darkened by `shade_contrast`.
+With `shade`, the brightness of a side is `1 - contrast * (1 - s) / 2`.
+Here `s` is the cosine of the angle between the sun direction and the downhill direction.
+A side facing the sun stays as it is and the opposite side is darkened by the full `shade_contrast`.
 The eave edge is always darkened by the full contrast, even without `shade`.
 
 ### Grid
 
 Lines of 8 units on every cell border, including the outer ones, tinted with `grid.color`.
 The pattern is chosen by the name of the grid texture: `dashes`, `dotted_line`, `narrow_line`, `thick_line`.
+Narrow lines fill a quarter of the 8 units and thick lines half of them.
 
 ### Texts
 
@@ -180,7 +198,9 @@ Lights with `shadows` are blocked by walls (centre line), closed portals, and ob
 
 Wear, wall shadow, water border, ripple, outline and grid patterns are built-in assets of the original.
 macDraft generates its own replacements: see [DEC-004](../decisions/004-only-user-supplied-assets.md).
-The wear replacement is neutral, so floors and walls can look slightly brighter than in the original.
+The wear replacement is a uniform tone, the average of the default wear texture: 0.85 red, 0.83 green, 0.81 blue.
+It applies if the map names a wear texture, whichever it is.
+The brightness of walls therefore matches, but the fine stains are missing.
 
 ## 6. Export
 
@@ -188,9 +208,32 @@ The wear replacement is neutral, so floors and walls can look slightly brighter 
 - Presets: 256 best quality, 128 half, 300 commercial print, 70 Roll20, 54 TV 40", 80 TV 55".
 - The image is rendered in tiles and written row by row.
   Tile borders must not be visible.
+  Tiles are not identical bit by bit to an image drawn in one piece: rounding changes colours by one step, and rarely one of the four samples at an edge.
 - PNG stores the physical resolution.
   Areas without content stay transparent.
 - WebP allows at most **16383 pixels** per side.
   The largest possible PPI is `floor(16383 / cells of the longer side)`, for example 204 for 80 cells and 195 for 84 cells.
 - Export composition, in this order: source level with its lighting, brightness and blur, overlay level with opacity and its own lighting, grid, texts, camera filter.
 - Camera filters: none; printer-friendly (brightened greyscale); sepia (tinted greyscale with darkened edges).
+
+## 7. Comparison with the original
+
+Exports of the original were compared with those of macDraft.
+Both images were blurred slightly first, because the original shrinks without filtering.
+A pixel counts as different if a channel differs by more than 16 of 255.
+
+| Compared | Result |
+|---|---|
+| Maps with only elements of M2 and all textures available | Usually below 3 % different pixels, in the best cases below 0.1 % |
+| Position and shape of terrain, objects, paths, walls, portals, patterns and roofs | No difference found |
+| Brightness of patterns | Equal |
+| Roof shading | Equal if the export was made with the settings stored in the map |
+| Grid | Not compared, no reference image available |
+
+Known causes of larger differences:
+
+- Building floors are not drawn before M4.
+- Built-in textures of the original are placeholders.
+- The map was changed after its export.
+- Another variant of a pack was used, see [DEC-015](../decisions/015-choose-pack-version.md).
+- Fine details are softer, and wear has no stains, as described above.

@@ -84,3 +84,34 @@ fn unreadable_files_have_their_own_exit_code() {
         assert_eq!(run(folder.path(), &arguments).0, 2, "{arguments:?}");
     }
 }
+
+#[test]
+fn map_export() {
+    let folder = folder();
+    let export = |output: &str, more: &[&str]| {
+        let map = "original.dungeondraft_map";
+        let start = ["map", "export", map, "--packs", "packs", "--ppi", "16", "-o", output];
+        run(folder.path(), &[&start, more].concat())
+    };
+    // The sample has elements that are not drawn yet, and its images are not readable.
+    let (code, text) = export("a.png", &["--json"]);
+    let report: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!((code, &report["width"], &report["height"]), (1, &48.into(), &32.into()));
+    assert_eq!(report["not_drawn"]["texts"], 1);
+    assert!(!report["failed"].as_object().unwrap().is_empty());
+    assert!(fs::read(folder.path().join("a.png")).unwrap().starts_with(b"\x89PNG"));
+
+    assert_eq!(export("a.png", &[]).0, 2, "the file exists");
+    assert_eq!(export("a.png", &["--force", "--crop", "1,0,2,1", "--grid"]).0, 1);
+    assert_eq!(export("a.webp", &["--lossless"]).0, 1);
+    for (output, more) in [
+        ("b.jpg", [].as_slice()),
+        ("b.png", &["--level", "7"]),
+        ("b.png", &["--crop", "2,0,2,1"]),
+        ("b.png", &["--crop", "1,2"]),
+        ("b.png", &["--lossless"]),
+    ] {
+        assert_eq!(export(output, more).0, 2, "{output} {more:?}");
+        assert!(!folder.path().join(output).exists());
+    }
+}

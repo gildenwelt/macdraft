@@ -43,6 +43,11 @@ impl TextureRef {
         }
     }
 
+    /// `true` if the path stands for "no texture".
+    pub fn is_null(&self) -> bool {
+        ["", "res://textures/ui/null.png", "res://textures/ui/null_min.png"].contains(&self.path())
+    }
+
     /// The file with the same folder and extension but another stem.
     fn with_stem(&self, change: impl Fn(&str) -> String) -> Option<Self> {
         let (folder, file) = self.0.rsplit_once('/')?;

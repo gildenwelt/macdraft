@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/macdraft-core", "crates/macdraft-app", "crates/macdraft-fixtures"]
+members = ["crates/macdraft-core", "crates/macdraft-render", "crates/macdraft-app", "crates/macdraft-fixtures"]
 resolver = "2"
 
 [workspace.package]
@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 macdraft-core = { path = "crates/macdraft-core" }
 macdraft-fixtures = { path = "crates/macdraft-fixtures" }
+macdraft-render = { path = "crates/macdraft-render" }
 serde = { version = "1", features = ["derive"] }
 # Field order and number notation must survive (DEC-003).
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }

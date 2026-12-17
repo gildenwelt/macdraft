@@ -24,16 +24,17 @@ Reasons: [DEC-001](../decisions/001-rust-core-with-swiftui.md), [DEC-002](../dec
 | core | `pack` | Read archives and descriptions |
 | core | `library` | Index of all packs, resolve texture paths, companion files |
 | core | `report` | Contents of a map, used packs, missing textures |
-| core | `geometry` | Smoothing, strips, outlines, roofs, clipping; no GPU types |
-| core | `scene` | Ordered drawing list of a level, plus problems found |
-| render | `textures` | Decode, mipmaps, memory limit |
-| render | `passes` | Terrain, sprites, strips, areas, water, lighting, filters |
-| render | `export` | Tiled rendering, PNG and WebP writers |
+| core | `geometry` | Smoothing, strips, wall openings, roofs, triangles; no GPU types |
+| core | `scene` | Ordered drawing list of a level, missing textures, elements that cannot be drawn |
+| render | `images` | Decode, size limits, smaller sizes, preparation for recolouring, placeholder |
+| render | `gpu` | Device, pipelines, shaders |
+| render | `renderer` | Draw a piece of a scene, textures within the memory limit |
+| render | `export` | Tiles, PNG and WebP files |
 | app | `session` | One open map |
 | app | `jobs` | Background work with progress and cancellation |
 
 A command line tool in `macdraft-app` inspects maps and packs, see [REQ-012](../requirements/012-inspect-from-command-line.md).
-From M2 on it also exports images.
+It also exports images, see [REQ-013](../requirements/013-export-from-command-line.md).
 The crate `macdraft-fixtures` builds synthetic maps and packs and is used by tests only.
 
 ## Data flow
@@ -73,6 +74,9 @@ A change of level, pack or option creates a new one.
   Contents are read by position, see [DEC-014](../decisions/014-read-packs-by-position.md).
 - Textures have a fixed budget, by default one quarter of the physical memory and at most 4 GB.
   The least recently used are dropped first.
+- An export uses at most 2 GiB for textures.
+  If the textures of a tile need more, it is drawn in several passes.
+  Sizes larger than the output are not loaded.
 - The pack index is cached in the app's cache folder, keyed by path, size and modification date.
 
 ## File access
@@ -84,3 +88,4 @@ The app stores security-scoped bookmarks so that access also works if the app is
 
 Cargo workspace, Swift package and a Makefile as the single entry point: core tests run on Linux and macOS, the app builds on macOS only.
 Renderer tests run without a screen, on Linux with a software Vulkan driver.
+With musl, threads have a stack too small for that driver; `.cargo/config.toml` enlarges it.
