@@ -1,7 +1,7 @@
 # Architecture
 
 ```
-platforms/macos/          SwiftUI app: windows, menus, dialogs, input
+platforms/macos/          AppKit and SwiftUI app: windows, menus, dialogs, input
         │  UniFFI
 crates/macdraft-ffi/      interface to Swift, only translates
         │
@@ -25,6 +25,8 @@ Reasons: [DEC-001](../decisions/001-rust-core-with-swiftui.md), [DEC-002](../dec
 | core | `map` | Lossless document and typed view of it |
 | core | `pack` | Read archives and descriptions |
 | core | `library` | Index of all packs, resolve texture paths, companion files |
+| core | `edit` | Changes of objects and their opposites, see [DEC-030](../decisions/030-edits-with-opposites.md) |
+| core | `pick` | Objects at a point or in a rectangle |
 | core | `report` | Contents of a map, used packs, missing textures |
 | core | `replace` | Other textures in place of missing ones, and the choice of fitting ones, see [DEC-027](../decisions/027-replace-textures-in-memory.md) |
 | core | `geometry` | Smoothing, strips, wall openings, floors, roofs, outlines of caves and materials, shore distances, visible area of lights, triangles; no GPU types |
@@ -36,10 +38,13 @@ Reasons: [DEC-001](../decisions/001-rust-core-with-swiftui.md), [DEC-002](../dec
 | render | `compose` | Light levels, put two of them, the grid, texts and a filter together |
 | render | `renderer` | Draw a piece of a scene for an export, or the visible part for a window |
 | render | `selection` | Frame around a part of the map that is being chosen |
+| render | `marks` | Frames and handles of selected objects |
 | render | `window` | Copy a finished picture into a window |
 | render | `export` | Tiles, PNG and WebP files |
 | app | `workspace` | What all windows share: device, packs, memory |
 | app | `session` | One open map in one window, drawing thread |
+| app | `editing` | Selection, pointer, undo |
+| app | `save` | Copy of the previous version |
 | app | `settings` | Settings and the last view of each map, see [DEC-025](../decisions/025-settings-as-json-files.md) |
 | app | `export_job` | One export of one or more levels in the background: progress, cancellation |
 | app | `file_names` | Names of the images of several levels |
@@ -63,13 +68,17 @@ The crate `macdraft-fixtures` builds synthetic maps and packs and is used by tes
    For a blur, tiles are drawn with a margin.
 
 The scene is immutable.
-A change of level or packs creates a new one.
+A change of level, packs or map creates a new one.
+While something is being moved, states in between are skipped if building takes longer than the next one arrives.
+Decoded images stay.
 For windows it always contains the grid, which the renderer can hide.
 
 ## Interface to Swift
 
 - Coarse-grained: open, describe, connect a window, change the view, choose a level and the one below it, list packs and missing textures, export.
   No single elements cross the boundary while drawing.
+- For editing, Swift passes on the pointer and commands, and asks for a summary of the selection.
+  Every command tells whether the map has changed, so that the document can register a step to take back.
 - Swift owns the `CAMetalLayer` and passes its pointer and size.
   Rust draws into it.
   Swift keeps the layer until the window is disconnected.

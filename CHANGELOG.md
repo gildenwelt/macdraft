@@ -13,6 +13,9 @@ Before 1.0.0 everything may change.
 - Export as PNG and WebP, also a part of the map that is chosen with the pointer, and several levels at once.
 - Manage asset packs, list missing textures and fonts with their places on the map.
 - Choose other textures from the packs for missing ones, with the result visible on the map at once.
+- Select objects and move, turn, scale, mirror, duplicate, delete and reorder them, with undo.
+- Save maps, with a copy of the previous version next to them.
+- Write replaced textures into the map.
 - Settings and the view of each map are kept in `~/.config/macdraft`.
 - Measure the performance, in the app and on the command line.
 - macDraft is under the Anti-Capitalist Software License 1.4.
@@ -20,6 +23,6 @@ Before 1.0.0 everything may change.
 
 ### Known limits
 
-- Maps cannot be edited yet.
+- Only objects can be edited, and new maps cannot be created yet.
 - Built-in textures of the original appear as placeholders.
 - Caves, water, materials, lights and texts have not been compared with the original.

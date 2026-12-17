@@ -3,15 +3,13 @@ import SwiftUI
 
 @MainActor
 struct MapWindow: View {
-    private let name: String
-    @StateObject private var model: MapModel
+    @ObservedObject var model: MapModel
     @ObservedObject private var library = PackLibrary.shared
     @State private var isChoosing = false
     @State private var showsComposition = false
 
-    init(content: MapContent, name: String, file: String?) {
-        self.name = name
-        _model = StateObject(wrappedValue: MapModel(content: content, file: file))
+    init(model: MapModel) {
+        self.model = model
     }
 
     var body: some View {
@@ -32,7 +30,7 @@ struct MapWindow: View {
                         "The chosen folders contain no asset packs.",
                         systemImage: "exclamationmark.triangle")
                     Spacer()
-                    SettingsLink { Text("Open Settings…") }
+                    Button("Open Settings…") { AppWindows.showSettings() }
                 }
                 .padding(8)
                 Divider()
@@ -94,10 +92,16 @@ struct MapWindow: View {
                 Toggle("Light", systemImage: "lightbulb", isOn: $model.light)
                     .help("Show the level with or without its light")
             }
+            ToolbarItem {
+                Toggle("Selection", systemImage: "slider.horizontal.3", isOn: $model.showsSelection)
+                    .help("Show and change the selected objects")
+            }
         }
-        .inspector(isPresented: $model.showsMissing) {
+        .inspector(isPresented: $model.showsInspector) {
             Group {
-                if let path = model.replacing {
+                if model.showsSelection {
+                    SelectionInspector(model: model)
+                } else if let path = model.replacing {
                     TexturePicker(model: model, path: path).id(path)
                 } else {
                     MissingList(model: model)
@@ -106,9 +110,8 @@ struct MapWindow: View {
             .inspectorColumnWidth(min: 260, ideal: 340, max: 720)
         }
         .sheet(isPresented: $model.showsExport) {
-            ExportSheet(model: model, name: name)
+            ExportSheet(model: model, name: model.name)
         }
-        .focusedSceneObject(model)
         .packFolderChooser(isPresented: $isChoosing)
     }
 

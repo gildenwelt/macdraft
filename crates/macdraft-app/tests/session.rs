@@ -6,9 +6,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use macdraft_app::{
-    ExportJob, ExportRequest, ExportState, LevelExport, Output, Phase, Session, Settings, Status,
-    Workspace,
+    back_up, backup_file, ExportJob, ExportRequest, ExportState, Grip, LevelExport, Output, Phase,
+    Session, Settings, Status, Workspace,
 };
+use macdraft_core::edit::Order;
 use macdraft_core::map::MapFile;
 use macdraft_core::texture::TextureRef;
 use macdraft_core::variant::Vec2;
@@ -678,4 +679,212 @@ fn missing_textures_can_be_replaced() {
     session.keep_replacement();
     wait(&session, "a placeholder", |s| is_settled(s) && s.missing == [missing.path()]);
     assert_eq!(fs::read(&file).unwrap(), map.to_string().as_bytes());
+}
+
+/// A map of 3 x 2 cells with two red squares of a quarter cell, in the middle of cells, and a
+/// level above. A window shows it with 64 pixels per cell.
+fn editable() -> (TempDir, Workspace, Session, Arc<Mutex<Picture>>) {
+    let folder = tempfile::tempdir().unwrap();
+    let red = image([250, 0, 0]);
+    let files = [("textures/objects/red.png", red.as_slice())];
+    fs::write(folder.path().join("a.dungeondraft_pack"), fixtures::pack("Other", "1", &files))
+        .unwrap();
+    let object = |x: i32, id: &str| {
+        serde_json::json!({
+            "position": format!("Vector2( {x}, 128 )"), "rotation": 0, "scale": "Vector2( 1, 1 )",
+            "mirror": false, "texture": "res://packs/Other/textures/objects/red.png",
+            "layer": 100, "shadow": false, "block_light": false, "node_id": id
+        })
+    };
+    let mut map = two_levels();
+    map["world"]["levels"]["0"] = fixtures::empty_map()["world"]["levels"]["0"].clone();
+    map["world"]["levels"]["0"]["objects"] = vec![object(128, "20"), object(384, "21")].into();
+    map["world"]["next_node_id"] = "22".into();
+    let workspace = workspace();
+    workspace.set_packs(vec![folder.path().to_owned()], Vec::new());
+    let session = open(&workspace, &map);
+    let picture = attach(&session);
+    session.resize(192.0, 128.0, 1.0);
+    session.select_level(0);
+    session.zoom_by(0.25 / session.status().scale);
+    wait(&session, "a picture", is_settled);
+    (folder, workspace, session, picture)
+}
+
+fn red_at(session: &Session, picture: &Arc<Mutex<Picture>>, expected: &[(usize, usize)]) {
+    let cells = [(32, 32), (96, 32), (160, 32), (32, 96), (96, 96), (160, 96)];
+    wait(session, "the squares", |status| {
+        let pixels = &picture.lock().unwrap().pixels;
+        let is_red = |(x, y): (usize, usize)| {
+            let at = (y * 192 + x) * 4;
+            pixels.len() == 192 * 128 * 4 && pixels[at] > 200 && pixels[at + 1] < 50
+        };
+        is_settled(status) && cells.iter().all(|at| is_red(*at) == expected.contains(at))
+    });
+}
+
+fn at(x: f64, y: f64) -> Vec2 {
+    Vec2::new(x, y)
+}
+
+#[test]
+fn objects_are_moved_with_the_pointer() {
+    let (_folder, _workspace, session, picture) = editable();
+    let original = session.text().unwrap();
+    red_at(&session, &picture, &[(32, 32), (96, 32)]);
+    session.press(at(32.0, 32.0), false);
+    assert_eq!(session.chosen().count, 1);
+    session.drag(at(33.0, 32.0), false);
+    assert!(!session.release(), "the hand was not quite still");
+    assert_eq!(session.text().unwrap(), original);
+
+    session.press(at(32.0, 32.0), false);
+    session.drag(at(40.0, 50.0), false);
+    session.drag(at(32.0, 96.0), false);
+    red_at(&session, &picture, &[(32, 96), (96, 32)]);
+    assert_eq!(session.text().unwrap(), original, "only the picture changes");
+    assert_eq!(session.chosen().position, Some(at(0.5, 1.5)));
+    assert!(session.release());
+    assert!(session.text().unwrap().contains("Vector2( 128, 384 )"));
+    red_at(&session, &picture, &[(32, 96), (96, 32)]);
+
+    assert!(session.undo());
+    red_at(&session, &picture, &[(32, 32), (96, 32)]);
+    assert_eq!(session.text().unwrap(), original);
+    assert!(!session.undo());
+    assert!(session.redo() && !session.redo());
+    red_at(&session, &picture, &[(32, 96), (96, 32)]);
+
+    // Cancelled, and left for another level in the middle.
+    let moved = session.text().unwrap();
+    for leave in [false, true] {
+        session.press(at(32.0, 96.0), false);
+        session.drag(at(160.0, 96.0), false);
+        red_at(&session, &picture, &[(160, 96), (96, 32)]);
+        if leave {
+            session.select_level(1);
+            wait(&session, "the other level", is_settled);
+            assert_eq!(session.chosen().count, 0);
+            session.select_level(0);
+        } else {
+            session.cancel_editing();
+        }
+        assert!(!session.release());
+        red_at(&session, &picture, &[(32, 96), (96, 32)]);
+        assert_eq!(session.text().unwrap(), moved);
+    }
+}
+
+#[test]
+fn objects_are_chosen_with_the_pointer() {
+    let (_folder, _workspace, session, _picture) = editable();
+    let click = |x: f64, extend: bool| {
+        session.press(at(x, 32.0), extend);
+        assert!(!session.release());
+        session.chosen().count
+    };
+    assert_eq!((click(32.0, false), click(96.0, true)), (1, 2));
+    assert_eq!(click(96.0, true), 1);
+    assert_eq!(click(160.0, true), 1, "nothing there");
+    assert_eq!(click(160.0, false), 0);
+    let frame = |extend: bool, to: f64| {
+        session.press(at(2.0, 2.0), extend);
+        session.drag(at(to, 60.0), false);
+        let count = session.chosen().count;
+        assert!(!session.release());
+        assert_eq!(session.chosen().count, count);
+        count
+    };
+    assert_eq!((frame(false, 60.0), frame(false, 190.0), frame(false, 20.0)), (1, 2, 0));
+    session.choose_all();
+    assert_eq!(session.chosen().count, 2);
+    assert_eq!(click(32.0, false), 1, "a click on one of several");
+    session.cancel_editing();
+    assert_eq!(session.chosen().count, 0);
+    // While a part for the export is chosen, nothing can be edited.
+    session.start_choosing(None);
+    assert_eq!(click(32.0, false), 0);
+}
+
+#[test]
+fn handles_turn_and_scale() {
+    let (_folder, _workspace, session, _picture) = editable();
+    session.press(at(32.0, 32.0), false);
+    session.release();
+    // The square has 16 pixels.
+    assert_eq!(session.grip(at(40.0, 40.0)), Grip::Scale);
+    assert_eq!(session.grip(at(32.0, 0.0)), Grip::Turn);
+    assert_eq!(session.grip(at(32.0, 90.0)), Grip::Nothing);
+    session.press(at(40.0, 40.0), false);
+    session.drag(at(48.0, 48.0), false);
+    assert_eq!(session.chosen().scale, Some(2.0));
+    assert!(session.release());
+    session.press(at(32.0, -8.0), false);
+    for x in [60.0, 70.0] {
+        session.drag(at(x, 2.0), true);
+    }
+    assert!(session.release());
+    let rotation = session.chosen().rotation.unwrap();
+    assert!((rotation - 45.0).abs() < 1e-3 || (rotation - 60.0).abs() < 1e-3, "{rotation}");
+    assert_eq!(session.chosen().position, Some(at(0.5, 0.5)));
+}
+
+#[test]
+fn commands_change_the_chosen_objects() {
+    let (_folder, _workspace, session, picture) = editable();
+    let original = session.text().unwrap();
+    assert!(!session.delete_chosen() && !session.mirror_chosen(), "nothing is chosen");
+    session.press(at(96.0, 32.0), false);
+    session.release();
+    assert!(session.shift_chosen(at(1.0, 0.0)));
+    red_at(&session, &picture, &[(32, 32), (160, 32)]);
+    assert!(session.place_chosen(Some(at(1.5, 1.5)), Some(90.0), Some(0.5)));
+    let chosen = session.chosen();
+    assert_eq!((chosen.position, chosen.scale), (Some(at(1.5, 1.5)), Some(0.5)));
+    assert!(!session.place_chosen(Some(at(1.5, 1.5)), None, None), "it is there already");
+    assert!(session.set_layer(700) && !session.set_layer(700) && session.set_shadow(true));
+    assert!(session.mirror_chosen() && session.reorder_chosen(Order::Back));
+    assert!(session.layers().iter().any(|(layer, _)| *layer == 700));
+    assert!(session.duplicate_chosen());
+    assert_eq!(session.chosen().position, Some(at(2.0, 2.0)));
+    session.choose_all();
+    let chosen = session.chosen();
+    assert_eq!((chosen.count, chosen.layer, chosen.position), (3, None, None));
+    assert!(session.delete_chosen());
+    red_at(&session, &picture, &[]);
+    assert_eq!(session.chosen().count, 0);
+    // A change of another level is shown when it is taken back.
+    session.select_level(1);
+    let mut steps = 0;
+    while session.undo() {
+        steps += 1;
+    }
+    assert_eq!((steps, session.status().level), (8, Some(0)));
+    assert_eq!(session.text().unwrap(), original);
+    red_at(&session, &picture, &[(32, 32), (96, 32)]);
+}
+
+#[test]
+fn a_saved_map_shows_the_same() {
+    let (folder, workspace, session, picture) = editable();
+    let file = folder.path().join("a.dungeondraft_map");
+    let original = session.text().unwrap();
+    fs::write(&file, &original).unwrap();
+    session.choose_all();
+    assert!(session.shift_chosen(at(0.0, 1.0)));
+    back_up(&file).unwrap();
+    fs::write(&file, session.text().unwrap()).unwrap();
+    session.cancel_editing();
+    red_at(&session, &picture, &[(32, 96), (96, 96)]);
+    let expected = picture.lock().unwrap().pixels.clone();
+    assert_eq!(fs::read_to_string(backup_file(&file)).unwrap(), original);
+
+    let map = Arc::new(MapFile::open(&file).unwrap());
+    let again = Session::new(&workspace, map, None, || ());
+    let picture = attach(&again);
+    again.resize(192.0, 128.0, 1.0);
+    again.select_level(0);
+    again.zoom_by(0.25 / again.status().scale);
+    red_at(&again, &picture, &[(32, 96), (96, 96)]);
+    assert!(picture.lock().unwrap().pixels == expected);
 }

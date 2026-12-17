@@ -22,8 +22,15 @@ struct MissingList: View {
                     ForEach(model.replaced, id: \.path) { replacedRow($0) }
                 } header: {
                     VStack(alignment: .leading) {
-                        Text("Replaced textures")
-                        Text("Only macDraft shows them. The map file stays as it is.").font(.caption)
+                        HStack {
+                            Text("Replaced textures")
+                            Spacer()
+                            Button("Write into Map") { model.edit { $0.writeReplacements() } }
+                                .controlSize(.small)
+                                .help("Other programs show them as well once the map is saved")
+                        }
+                        Text("Only macDraft shows them until you write them into the map.")
+                            .font(.caption)
                     }
                 }
             }

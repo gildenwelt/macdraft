@@ -17,6 +17,8 @@ For every missing texture another one from the asset packs can be chosen.
   They no longer count as missing.
 - The choice applies to this map only and is kept with its settings, see [REQ-014](014-remember-settings.md).
   The map file is not changed, see [DEC-027](../decisions/027-replace-textures-in-memory.md).
+- "Write into Map" puts all replaced textures into the map and adds their packs to its list, as a change that can be taken back.
+  Other programs see it once the map is saved.
 - If the original texture becomes available, it is used again.
   If the chosen one disappears, the placeholder returns and the texture is reported as missing.
 - Exports show the same as the window.

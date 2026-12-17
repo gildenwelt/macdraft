@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use macdraft_ffi::{
-    ChangeObserver, ColorFilter, Composition, Core, ExportCheck, ExportDefaults, ExportProgress,
-    ExportSettings, ImageFormat, LevelFile, MapArea, MapContent, MapSession, MissingOrigin,
-    OpenError, PackFolder, SessionPhase,
+    back_up_map, ChangeObserver, ColorFilter, Composition, Core, ExportCheck, ExportDefaults,
+    ExportProgress, ExportSettings, ImageFormat, LevelFile, MapArea, MapContent, MapSession,
+    MissingOrigin, OpenError, PackFolder, SaveError, SessionPhase,
 };
 use macdraft_fixtures as fixtures;
 
@@ -124,4 +124,31 @@ fn settings_come_back() {
     assert!(!core.has_new_settings() && core.settings_problems().is_empty());
     assert_eq!((core.pack_folders(), core.export_defaults()), (folders, defaults));
     assert_eq!(core.preferred_packs()["a"], "/packs/a");
+}
+
+#[test]
+fn maps_are_edited_and_saved() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("a.dungeondraft_map");
+    let path = file.to_string_lossy().into_owned();
+    back_up_map(path.clone()).unwrap();
+    let core = Core::new(1 << 30, None, Arc::new(Silent));
+    let map = fixtures::sample_map().to_string();
+    let session = MapSession::new(core, content(&map).unwrap(), None, Arc::new(Silent));
+    let before = session.status().selection;
+    session.choose_all();
+    assert!(session.status().selection > before);
+    let chosen = session.chosen();
+    assert!(chosen.count > 0);
+    let original = session.text().unwrap();
+    std::fs::write(&file, &original).unwrap();
+    assert!(session.delete_chosen());
+    assert_eq!(session.chosen().count, 0);
+    assert_ne!(session.text().unwrap(), original);
+    assert!(session.undo());
+    assert_eq!(session.text().unwrap(), original);
+    back_up_map(path).unwrap();
+    assert_eq!(std::fs::read(folder.path().join("a.dungeondraft_map.bak")).unwrap(), original);
+    let lost = folder.path().join("a.dungeondraft_map/b").to_string_lossy().into_owned();
+    assert!(matches!(back_up_map(lost), Err(SaveError::Backup { .. })));
 }

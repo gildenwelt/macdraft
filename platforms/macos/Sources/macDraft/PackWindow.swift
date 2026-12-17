@@ -56,7 +56,7 @@ struct PackWindow: View {
                     .help("Show only packs of which there are several files")
             }
             ToolbarItem {
-                SettingsLink { Label("Folders", systemImage: "folder") }
+                Button("Folders", systemImage: "folder") { AppWindows.showSettings() }
                     .help("Choose the folders with packs")
             }
         }

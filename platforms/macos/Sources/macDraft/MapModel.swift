@@ -7,6 +7,8 @@ final class MapModel: ObservableObject {
     let session: MapSession
     let info: MapInfo
     @Published private(set) var status: SessionStatus
+    /// The chosen objects (REQ-018).
+    @Published private(set) var selection: ChosenObjects
     /// Cell below the pointer.
     @Published var pointer: CellPosition?
     /// Missing textures of the whole map.
@@ -20,8 +22,18 @@ final class MapModel: ObservableObject {
     /// The list next to the map, or the choice of a texture in its place.
     @Published var showsMissing = false {
         didSet {
-            if !showsMissing {
+            if showsMissing {
+                showsSelection = false
+            } else {
                 cancelReplacing()
+            }
+        }
+    }
+    /// The chosen objects next to the map.
+    @Published var showsSelection = false {
+        didSet {
+            if showsSelection {
+                showsMissing = false
             }
         }
     }
@@ -39,14 +51,17 @@ final class MapModel: ObservableObject {
     /// The last choice for each level, so that it can be switched off and on.
     private var lastBelow: [UInt32: UInt32] = [:]
     private let relay: Relay
+    private weak var document: MapDocument?
 
     /// With the path of its file a map appears as it was left.
-    init(content: MapContent, file: String?) {
+    init(content: MapContent, file: String?, document: MapDocument) {
         let relay = Relay()
         let session = MapSession(
             core: PackLibrary.shared.core, content: content, file: file, observer: relay)
         self.relay = relay
         self.session = session
+        self.document = document
+        selection = session.chosen()
         let (info, status) = (session.info(), session.status())
         self.info = info
         self.status = status
@@ -57,11 +72,42 @@ final class MapModel: ObservableObject {
     }
 
     private func refresh() {
-        let before = status.revision
+        let before = status
         status = session.status()
-        if status.revision != before {
+        if status.revision != before.revision {
             missing = session.missing()
             replaced = session.replaced()
+        }
+        if status.selection != before.selection {
+            selection = session.chosen()
+        }
+    }
+
+    /// Changes the map. If that makes a difference, it can be taken back.
+    func edit(_ change: (MapSession) -> Bool) {
+        if !isChoosing && change(session) {
+            document?.registerChange()
+        }
+        // Controls must not jump back until the observer is called.
+        refresh()
+    }
+
+    var canEdit: Bool { !isChoosing && selection.count > 0 }
+
+    var layers: [LayerName] { session.layers() }
+
+    /// For the names of exported images.
+    var name: String {
+        document?.fileURL?.deletingPathExtension().lastPathComponent ?? "map"
+    }
+
+    var showsInspector: Bool {
+        get { showsMissing || showsSelection }
+        set {
+            if !newValue {
+                showsMissing = false
+                showsSelection = false
+            }
         }
     }
 

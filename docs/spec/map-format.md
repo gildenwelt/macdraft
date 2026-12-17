@@ -274,7 +274,7 @@ The table must be reproduced exactly, otherwise cave outlines differ from the or
 
 Derived files (wall end, cave wall, roof parts, material border) are never stored in the map.
 
-## 8. Rules for writing (M5)
+## 8. Rules for writing
 
 1. Unknown fields, field order and number notation stay as read.
 2. Elements that were not edited are written unchanged.
@@ -282,3 +282,8 @@ Derived files (wall end, cave wall, roof parts, material border) are never store
    The original drops such objects when loading; macDraft must not.
 4. Write to a temporary file, then replace the target.
    Keep a backup of the previous version.
+5. New elements get the next free ids, and `next_node_id` and `next_prefab_id` move on.
+   Ids that are in use are never given out, even if these counters lag behind.
+6. Numbers of edited values have at most six significant digits.
+7. When an object is mirrored, `mirror` and the sign of the width are written so that they say the same.
+8. Packs of new textures are added to `asset_manifest`.

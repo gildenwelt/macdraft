@@ -2,8 +2,10 @@
 
 use std::path::PathBuf;
 
+use macdraft_core::edit::{Editor, Motion, Order};
 use macdraft_core::library::Library;
 use macdraft_core::map::MapFile;
+use macdraft_core::variant::Vec2;
 use macdraft_core::{report, variant};
 use walkdir::WalkDir;
 
@@ -82,4 +84,65 @@ fn packs() {
         let textures = pack.textures().count();
         eprintln!("{} files, {textures} textures, {:?}", pack.entries().len(), pack.problems);
     }
+}
+
+/// Changes every object in every way, and takes everything back. Nothing is written to disk.
+#[test]
+#[ignore = "needs real files, run make test-corpus"]
+fn every_object_can_be_edited() {
+    let (mut maps, mut objects) = (0, 0);
+    for file in WalkDir::new(corpus("maps")).follow_links(true).sort_by_file_name() {
+        let file = file.unwrap().into_path();
+        if file.extension().is_none_or(|e| e != "dungeondraft_map") {
+            continue;
+        }
+        let name = file.file_name().unwrap().to_string_lossy();
+        let mut map = MapFile::open(&file).unwrap();
+        let text = map.to_text();
+        let motion = Motion {
+            center: Vec2::new(1000.0, 900.0),
+            shift: Vec2::new(12.5, -7.25),
+            angle: 0.3,
+            factor: 1.2,
+        };
+        let mut history = Vec::new();
+        let levels = map.world.levels.clone();
+        for level in &levels {
+            let places: Vec<usize> = level.objects.iter().map(|object| object.at).collect();
+            objects += places.len();
+            for step in 0..8 {
+                let editor = Editor::new(&map, level.index).unwrap();
+                let half = &places[..places.len() / 2];
+                let edit = match step {
+                    0 => editor.transform(&places, &motion),
+                    1 => editor.mirror(&places, 500.0),
+                    2 => editor.duplicate(half, Vec2::new(128.0, 128.0)).0,
+                    3 => editor.set_layer(&places, 700),
+                    4 => editor.set_shadow(half, false),
+                    5 => editor.reorder(half, Order::Front).0,
+                    6 => editor.reorder(half, Order::Back).0,
+                    _ => editor.delete(half),
+                };
+                assert!(map.apply(&edit), "{name}");
+                history.push(edit);
+            }
+        }
+        map.to_checked_text().unwrap_or_else(|error| panic!("{name}: {error}"));
+        for edit in history.iter().rev() {
+            assert!(map.apply(&edit.opposite()), "{name}");
+        }
+        assert!(map.to_text() == text, "{name}: not the same after everything was taken back");
+        // A single object changes only its own lines.
+        if let Some(level) = levels.iter().find(|level| !level.objects.is_empty()) {
+            let editor = Editor::new(&map, level.index).unwrap();
+            let edit = editor.transform(&[level.objects[0].at], &motion);
+            assert!(map.apply(&edit));
+            let after = map.to_text();
+            let changed = text.lines().zip(after.lines()).filter(|(a, b)| a != b).count();
+            assert_eq!((changed, after.lines().count()), (3, text.lines().count()), "{name}");
+        }
+        maps += 1;
+    }
+    assert!(objects > 0, "no objects found");
+    eprintln!("{objects} objects on {maps} maps edited");
 }

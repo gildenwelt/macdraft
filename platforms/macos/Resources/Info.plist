@@ -41,7 +41,9 @@
 			<key>CFBundleTypeIconFile</key>
 			<string>MapIcon</string>
 			<key>CFBundleTypeRole</key>
-			<string>Viewer</string>
+			<string>Editor</string>
+			<key>NSDocumentClass</key>
+			<string>MapDocument</string>
 			<key>LSHandlerRank</key>
 			<string>Default</string>
 			<key>LSItemContentTypes</key>

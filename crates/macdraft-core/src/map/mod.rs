@@ -11,6 +11,7 @@ use serde_json::Value;
 pub use elements::*;
 pub use read::{Issue, IssueKind};
 
+use crate::edit::Edit;
 use crate::json;
 use crate::texture::TextureRef;
 use crate::variant::{Color, Vec2};
@@ -33,11 +34,13 @@ pub enum MapError {
     NewerFormat { found: i32 },
     #[error("the map has an invalid size")]
     InvalidSize,
+    #[error("the text of the map does not say the same as the map")]
+    Unfaithful,
 }
 
 #[derive(Debug, Clone)]
 pub struct MapFile {
-    /// Never changes. Copies with replaced textures share it (DEC-027).
+    /// Copies with replaced textures share it (DEC-027).
     document: Arc<Value>,
     pub header: Header,
     pub world: World,
@@ -45,7 +48,7 @@ pub struct MapFile {
     pub issues: Vec<Issue>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Header {
     pub creation_build: Option<String>,
     pub uses_default_assets: bool,
@@ -57,7 +60,7 @@ pub struct Header {
 }
 
 /// A pack that was enabled for the map. It is not necessarily used.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PackEntry {
     pub id: String,
     pub name: String,
@@ -65,7 +68,7 @@ pub struct PackEntry {
     pub author: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct World {
     pub format: i32,
     pub width: u32,
@@ -95,7 +98,7 @@ pub struct EmbeddedImage {
     pub is_png: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Level {
     /// Key in the file.
     pub index: u32,
@@ -126,7 +129,10 @@ impl MapFile {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MapError> {
-        let document: Value = serde_json::from_slice(bytes)?;
+        Self::from_document(Arc::new(serde_json::from_slice(bytes)?))
+    }
+
+    fn from_document(document: Arc<Value>) -> Result<Self, MapError> {
         let issues = Issues::default();
         let (header, world) = {
             let world = document.get("world").filter(|w| w.is_object()).ok_or(MapError::NotAMap)?;
@@ -144,7 +150,7 @@ impl MapFile {
         };
         let mut issues = issues.into_inner();
         check_ids(&world, &mut issues);
-        Ok(Self { document: Arc::new(document), header, world, issues })
+        Ok(Self { document, header, world, issues })
     }
 
     /// The map as it would be written to disk.
@@ -167,6 +173,46 @@ impl MapFile {
     pub fn document(&self) -> &Value {
         &self.document
     }
+
+    /// Changes the document and reads the affected elements again, so that they always say the
+    /// same (DEC-030). Returns `false`, and leaves the map as it was, if the edit does not fit.
+    #[must_use]
+    pub fn apply(&mut self, edit: &Edit) -> bool {
+        let mut document = self.document.clone();
+        if !edit.apply_to(Arc::make_mut(&mut document)) {
+            return false;
+        }
+        if edit.is_for_objects() {
+            self.document = document;
+            for index in edit.levels() {
+                let objects = read_objects(&self.document, index);
+                if let Some(level) = self.world.levels.iter_mut().find(|l| l.index == index) {
+                    level.objects = objects;
+                }
+            }
+            return true;
+        }
+        let Ok(changed) = Self::from_document(document) else { return false };
+        *self = changed;
+        true
+    }
+
+    /// The map as it is written to disk, after it was read again and compared.
+    pub fn to_checked_text(&self) -> Result<String, MapError> {
+        let text = self.to_text();
+        let read = Self::from_bytes(text.as_bytes())?;
+        let is_same = read.document == self.document
+            && read.header == self.header
+            && read.world == self.world;
+        is_same.then_some(text).ok_or(MapError::Unfaithful)
+    }
+}
+
+fn read_objects(document: &Value, level: u32) -> Vec<Object> {
+    let value = document.get("world").and_then(|w| w.get("levels")?.get(level.to_string()));
+    let issues = Issues::default();
+    let reader = value.and_then(|value| Reader::new(value, String::new(), &issues));
+    reader.map(|r| r.list("objects", Object::read)).unwrap_or_default()
 }
 
 /// Version and size decide whether the map can be read at all.

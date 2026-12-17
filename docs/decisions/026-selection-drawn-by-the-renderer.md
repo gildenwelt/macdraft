@@ -6,4 +6,4 @@ While a part of the map is being chosen, the renderer darkens the rest and draws
 A frame drawn by SwiftUI would lag behind while the map moves.
 
 **Consequences:** exports use another path and can never contain the frame.
-Editing (M5) can build on it.
+Frames and handles of selected objects (REQ-018) are drawn in the same way.

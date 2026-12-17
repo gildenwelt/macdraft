@@ -127,9 +127,37 @@ private struct ExportRow: View {
     }
 }
 
-/// Asks before running exports are lost.
+/// Opens windows that belong to no map, and asks before running exports are lost.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// New maps do not exist yet, so the app starts with the choice of a map.
+    func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
+        NSDocumentController.shared.openDocument(nil)
+        return true
+    }
+
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+
+    @objc func showPacks(_ sender: Any?) { AppWindows.showPacks() }
+    @objc func showSettings(_ sender: Any?) { AppWindows.showSettings() }
+
+    /// The usual window, with the licence of macDraft and those of everything that is built in.
+    @objc func showAbout(_ sender: Any?) {
+        let files = [
+            Bundle.main.url(forResource: "macdraft-license", withExtension: "txt"),
+            Bundle.main.url(forResource: "licenses", withExtension: "txt"),
+        ]
+        let texts = files.compactMap { $0 }.compactMap { try? String(contentsOf: $0, encoding: .utf8) }
+        let text = texts.joined(separator: "\n\n")
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+            .foregroundColor: NSColor.labelColor,
+        ]
+        let credits = NSAttributedString(string: text, attributes: attributes)
+        NSApplication.shared.orderFrontStandardAboutPanel(options: [.credits: credits])
+        NSApplication.shared.activate()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         PackLibrary.shared.core.saveSettings()
     }

@@ -96,6 +96,8 @@ from_json!(Id, "a hexadecimal id", |v| variant::parse_id(v.as_str()?).map(Id));
 pub(super) struct Reader<'a> {
     object: &'a Map<String, Value>,
     path: String,
+    /// Position in the list that contains the object.
+    pub index: usize,
     seen: RefCell<HashSet<&'a str>>,
     issues: &'a Issues,
 }
@@ -103,7 +105,7 @@ pub(super) struct Reader<'a> {
 impl<'a> Reader<'a> {
     pub fn new(value: &'a Value, path: String, issues: &'a Issues) -> Option<Self> {
         match value.as_object() {
-            Some(object) => Some(Self { object, path, seen: RefCell::default(), issues }),
+            Some(object) => Some(Self { object, path, index: 0, seen: RefCell::default(), issues }),
             None => {
                 issues
                     .borrow_mut()
@@ -182,7 +184,8 @@ impl<'a> Reader<'a> {
             .iter()
             .enumerate()
             .filter_map(|(i, item)| {
-                let child = Reader::new(item, format!("{base}/{i}"), self.issues)?;
+                let mut child = Reader::new(item, format!("{base}/{i}"), self.issues)?;
+                child.index = i;
                 child.finish(read(&child))
             })
             .collect()

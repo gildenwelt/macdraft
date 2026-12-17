@@ -115,3 +115,79 @@ fn exports_match_the_command_line() {
         assert!(std::fs::read(ours).unwrap() == std::fs::read(theirs).unwrap());
     }
 }
+
+/// Remembers when the last picture was finished.
+struct Clock(Arc<Mutex<Instant>>);
+
+impl Output for Clock {
+    fn present(&mut self, _: &Frame) -> Presented {
+        *self.0.lock().unwrap() = Instant::now();
+        Presented::Shown
+    }
+}
+
+/// How long it takes until the picture follows the pointer.
+#[test]
+#[ignore = "needs real files, run make test-corpus"]
+fn objects_follow_the_pointer() {
+    let root = std::env::var_os("MACDRAFT_CORPUS").expect("MACDRAFT_CORPUS is not set");
+    let root = PathBuf::from(root);
+    let workspace = Workspace::new(2 << 30, Settings::open(None), || ());
+    workspace.set_packs(vec![root.join("packs")], Vec::new());
+    let (mut count, mut sum, mut slowest) = (0_u32, Duration::ZERO, Duration::ZERO);
+    for file in std::fs::read_dir(root.join("maps")).unwrap() {
+        let file = file.unwrap().path();
+        if file.extension().is_none_or(|e| e != "dungeondraft_map") {
+            continue;
+        }
+        let map = Arc::new(MapFile::open(&file).unwrap());
+        let Some(level) = map.world.levels.iter().find(|l| !l.objects.is_empty()).cloned() else {
+            continue;
+        };
+        let last = Arc::new(Mutex::new(Instant::now()));
+        let session = Session::new(&workspace, map, None, || ());
+        session.attach(Box::new(Clock(Arc::clone(&last))));
+        session.resize(1200.0, 800.0, 2.0);
+        session.select_level(level.index);
+        session.fit();
+        let settle = || {
+            let start = Instant::now();
+            loop {
+                let status = session.status();
+                let is_quiet = last.lock().unwrap().elapsed() > Duration::from_millis(400);
+                if status.phase == Phase::Ready && !status.is_loading && is_quiet {
+                    break;
+                }
+                assert!(
+                    start.elapsed() < Duration::from_secs(120),
+                    "{}: {status:?}",
+                    file.display()
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        settle();
+        // A placeholder or a faint object may lie above the first one, any is fine.
+        let object = &level.objects[0];
+        let place = (session.status().scale, object.placement.position);
+        let window = Vec2::new(600.0, 400.0);
+        let size = Vec2::new(session.info().width.into(), session.info().height.into()) * 256.0;
+        let at = window + (place.1 - size * 0.5) * place.0;
+        session.press(at, false);
+        if session.chosen().count == 0 {
+            continue;
+        }
+        session.drag(at + Vec2::new(20.0, 20.0), false);
+        settle();
+        let start = Instant::now();
+        session.drag(at + Vec2::new(40.0, 30.0), false);
+        std::thread::sleep(Duration::from_millis(400));
+        // The last picture shows the object in its new place.
+        let time = last.lock().unwrap().saturating_duration_since(start);
+        assert!(time > Duration::ZERO, "{}", file.display());
+        assert!(session.release(), "{}", file.display());
+        (count, sum, slowest) = (count + 1, sum + time, slowest.max(time));
+    }
+    assert!(count > 0, "no objects found");
+    eprintln!("{count} maps: {:?} on average, at most {slowest:?}", sum / count);
+}

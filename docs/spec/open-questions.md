@@ -8,7 +8,6 @@
 | 6 | Text size and position | Test map with texts of several sizes and boxes, reference image | – |
 | 7 | Reproduction of the distortion table, checked with a real cave | Test map with a cave, reference image | – |
 | 8 | Differences of map formats below version 3 | An old map, if one exists | – |
-| 9 | Licence of macDraft and form of distribution | Decision of the maintainer | M3 |
 | 10 | Width and pattern of grid lines in an export | Reference image with grid | M3 |
 
 Questions 3 to 7 no longer block a milestone.

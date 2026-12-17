@@ -51,6 +51,13 @@ The version number stays at 0.1.0 until the maintainer is satisfied with them.
 
 Selection, objects, paths, walls, portals, terrain, undo, backups, writing replaced textures into the map.
 
+It is built in steps:
+
+- **M5a Objects:** select, change, undo, save with a backup, write replaced textures into the map: REQ-018, REQ-019, rest of REQ-017.
+- Further steps: new objects from the packs, paths, walls, portals, terrain, snapping, new maps.
+
+Criteria for all steps:
+
 - A map saved by macDraft opens in the original program and looks the same.
 - An unchanged map is identical in content after saving.
 

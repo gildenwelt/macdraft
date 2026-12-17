@@ -9,6 +9,6 @@ The user opens a `.dungeondraft_map` file through the open dialog, the list of r
 - Files with an unknown newer format version are refused with a clear message.
   Older versions open with a warning.
 - A damaged file gives a message with the reason and does not affect other windows.
-- The file is not changed, see [DEC-011](../decisions/011-version-1-is-read-only.md).
+- Opening does not change the file, see [DEC-029](../decisions/029-save-only-on-command.md).
 
 Milestone: M3

@@ -1,14 +1,18 @@
 //! What the app does behind its windows: open maps, shared packs and the view of each window.
 
+mod editing;
 mod export_job;
 mod file_names;
+mod save;
 mod session;
 mod settings;
 mod view;
 mod workspace;
 
+pub use editing::{Chosen, Grip};
 pub use export_job::{ExportJob, ExportRequest, ExportState, LevelExport};
 pub use file_names::file_names;
+pub use save::{back_up, backup_file};
 pub use session::{LevelName, MapInfo, Output, Performance, Phase, Session, Status};
 pub use settings::{ExportDefaults, MapState, PackFolder, Place, Settings};
 pub use view::View;

@@ -22,7 +22,7 @@ use crate::variant::{Color, Vec2};
 /// Map units per cell.
 pub const CELL: f64 = 256.0;
 /// Size assumed for images that are missing.
-const MISSING_IMAGE: Vec2 = Vec2 { x: 256.0, y: 256.0 };
+pub(crate) const MISSING_IMAGE: Vec2 = Vec2 { x: 256.0, y: 256.0 };
 const MISSING_STRIP: Vec2 = Vec2 { x: 256.0, y: 32.0 };
 const OBJECT_SHADOW: [f32; 4] = [0.0, 0.0, 0.0, 0.18];
 const GRID_WIDTH: f64 = 8.0;
@@ -378,6 +378,13 @@ fn vertex(position: Vec2, uv: Vec2, color: [f32; 4]) -> Vertex {
     }
 }
 
+pub(crate) fn object_transform(object: &crate::map::Object) -> Transform {
+    let mut transform = transform(&object.placement);
+    // The sign of the stored width says the same as `mirror`.
+    transform.scale.x = transform.scale.x.abs() * if object.mirror { -1.0 } else { 1.0 };
+    transform
+}
+
 fn transform(placement: &Placement) -> Transform {
     let Placement { position, rotation, scale } = *placement;
     Transform { position, rotation, scale }
@@ -494,9 +501,7 @@ impl Builder<'_> {
     fn object(&mut self, object: &crate::map::Object) {
         let Some(texture) = object.texture.as_ref().filter(|t| !t.is_null()) else { return };
         let size = self.size(texture);
-        let mut transform = transform(&object.placement);
-        // The sign of the stored width says the same as `mirror`.
-        transform.scale.x = transform.scale.x.abs() * if object.mirror { -1.0 } else { 1.0 };
+        let transform = object_transform(object);
         let image = size.unwrap_or(MISSING_IMAGE);
         if object.shadow && size.is_some() {
             let larger = image + Vec2::new(32.0, 32.0);

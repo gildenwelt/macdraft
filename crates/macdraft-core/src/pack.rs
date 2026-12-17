@@ -190,6 +190,29 @@ impl Pack {
         self.read(&format!("{}preview.png", self.root()))
     }
 
+    /// The description as maps list it.
+    pub fn manifest_entry(&self) -> Option<serde_json::Value> {
+        let file = format!("{}pack.json", self.root());
+        let file =
+            if self.contains(&file) { file } else { format!("res://packs/{}.json", self.id()) };
+        let mut entry: serde_json::Value = serde_json::from_slice(&self.read(&file).ok()?).ok()?;
+        entry.as_object_mut()?.retain(|key, _| {
+            [
+                "name",
+                "id",
+                "version",
+                "author",
+                "keywords",
+                "allow_3rd_party_mapping_software_to_read",
+                "custom_color_overrides",
+            ]
+            .contains(&key.as_str())
+        });
+        // The identity decides, whatever the file says.
+        entry["id"] = self.id().into();
+        Some(entry)
+    }
+
     pub fn contains(&self, path: &str) -> bool {
         self.entries.contains_key(path)
     }

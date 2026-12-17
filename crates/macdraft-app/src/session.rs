@@ -19,6 +19,7 @@ use macdraft_render::{
     Viewport, Window,
 };
 
+use crate::editing::Editing;
 use crate::export_job::{ExportJob, ExportRequest, Material};
 use crate::settings::{MapState, Place};
 use crate::view::View;
@@ -80,6 +81,8 @@ pub struct Status {
     pub phase: Phase,
     /// Grows when `Session::missing` may have changed.
     pub revision: u64,
+    /// Grows when `Session::chosen` may have changed.
+    pub selection: u64,
     pub level: Option<u32>,
     /// The level that is visible below it.
     pub below: Option<u32>,
@@ -112,7 +115,7 @@ pub struct Performance {
 }
 
 /// The user is choosing a part of the map.
-struct Choice {
+pub(crate) struct Choice {
     /// Where the pointer was pressed, in map units.
     start: Option<Vec2>,
     area: Option<Area>,
@@ -124,14 +127,15 @@ struct Prepared {
     images: Arc<Images>,
 }
 
-struct State {
-    status: Status,
-    view: View,
+pub(crate) struct State {
+    pub status: Status,
+    pub view: View,
     /// What the window starts with once it is known.
     start: Option<MapState>,
     /// Screen pixels per point, nothing before the window is known.
-    density: Option<f64>,
-    choice: Option<Choice>,
+    pub density: Option<f64>,
+    pub choice: Option<Choice>,
+    pub editing: Editing,
     /// Beginning of the work for the first picture.
     began: Instant,
     opening: Option<Duration>,
@@ -139,7 +143,7 @@ struct State {
     is_measuring: bool,
     /// When pictures were finished and how long they took.
     pictures: VecDeque<(Instant, Duration)>,
-    images: Option<(Arc<Library>, Arc<Images>)>,
+    pub images: Option<(Arc<Library>, Arc<Images>)>,
     /// Textures chosen for missing ones.
     replacements: Replacements,
     /// A choice that is not kept yet: the missing texture and what to draw instead, if anything.
@@ -147,20 +151,23 @@ struct State {
     /// Everything that was tried, to forget the faults of images that are no longer used.
     tried: BTreeSet<TextureRef>,
     /// The replacements that have an effect, for the images above.
-    replaced: Arc<Vec<Replaced>>,
+    pub replaced: Arc<Vec<Replaced>>,
     /// Missing textures of the whole map, for the images above.
     missing: Arc<Vec<MissingGroup>>,
     /// The choice of the level below for each level.
     below: HashMap<u32, u32>,
     /// The levels prepared last, for the images above. At most two.
-    scenes: Vec<(u32, Arc<Scene>)>,
+    pub scenes: Vec<(u32, Arc<Scene>)>,
     /// Textures of the visible levels that no pack contains.
     placeholders: BTreeSet<String>,
     /// What an export of a level would show differently, by kind. Nothing while it is being found
     /// out.
-    gaps: HashMap<u32, Option<BTreeMap<String, usize>>>,
+    pub gaps: HashMap<u32, Option<BTreeMap<String, usize>>>,
     /// Counts the preparations, so that only the last one has an effect.
     preparation: u64,
+    /// An edited level is being prepared, and whether it has changed again since.
+    is_updating: bool,
+    is_outdated: bool,
     prepared: Option<Prepared>,
     attach: Option<Box<dyn Output>>,
     detach: bool,
@@ -173,10 +180,11 @@ struct State {
 
 pub(crate) struct Shared {
     workspace: Workspace,
-    map: Arc<MapFile>,
+    /// Is replaced as a whole when the map is edited. Size and levels stay the same.
+    map: Mutex<Arc<MapFile>>,
     /// The map is remembered by the name of its file.
-    file: Option<String>,
-    state: Mutex<State>,
+    file: Mutex<Option<String>>,
+    pub state: Mutex<State>,
     /// For the drawing thread.
     work: Condvar,
     /// For those who wait for the drawing thread.
@@ -185,7 +193,7 @@ pub(crate) struct Shared {
 }
 
 pub struct Session {
-    shared: Arc<Shared>,
+    pub(crate) shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -215,6 +223,7 @@ impl Session {
             status: Status {
                 phase: Phase::WaitingForPacks,
                 revision: 0,
+                selection: 0,
                 level,
                 below: level.and_then(|level| below.get(&level).copied()),
                 composition: start.clone().map(|s| s.composition.into()).unwrap_or_default(),
@@ -230,6 +239,7 @@ impl Session {
             start,
             density: None,
             choice: None,
+            editing: Editing::default(),
             began: Instant::now(),
             opening: None,
             is_measuring: false,
@@ -245,6 +255,8 @@ impl Session {
             placeholders: BTreeSet::new(),
             gaps: HashMap::new(),
             preparation: 0,
+            is_updating: false,
+            is_outdated: false,
             prepared: None,
             attach: None,
             detach: false,
@@ -255,8 +267,8 @@ impl Session {
         };
         let shared = Arc::new(Shared {
             workspace: workspace.clone(),
-            map,
-            file,
+            map: Mutex::new(map),
+            file: Mutex::new(file),
             state: Mutex::new(state),
             work: Condvar::new(),
             done: Condvar::new(),
@@ -280,7 +292,7 @@ impl Session {
     }
 
     pub fn info(&self) -> MapInfo {
-        let map = &self.shared.map;
+        let map = self.shared.map();
         let name = |level: &macdraft_core::map::Level| LevelName {
             index: level.index,
             label: level.label.clone(),
@@ -326,7 +338,8 @@ impl Session {
     /// Size of the window in pixels, and the number of pixels per point.
     pub fn resize(&self, width: f64, height: f64, density: f64) {
         let density = if density.is_finite() && density > 0.0 { density } else { 1.0 };
-        let header = &self.shared.map.header;
+        let map = self.shared.map();
+        let header = &map.header;
         self.shared.change(|state| {
             let before = state.density.replace(density);
             state.view.resize(width, height);
@@ -400,7 +413,8 @@ impl Session {
 
     /// The pointer was moved. Returns all cells touched since `begin_area`, if there are any.
     pub fn extend_area(&self, at: Vec2) -> Option<Area> {
-        let world = &self.shared.map.world;
+        let map = self.shared.map();
+        let world = &map.world;
         let mut area = None;
         self.shared.change(|state| {
             let at = state.view.map_position(at);
@@ -446,7 +460,7 @@ impl Session {
     /// while the packs are still being searched.
     pub fn choices(&self, missing: &TextureRef, search: &str, pack: Option<&str>) -> Choices {
         let Some(library) = self.shared.workspace.library() else { return Choices::default() };
-        let kinds = replace::fitting(&self.shared.map, missing);
+        let kinds = replace::fitting(&self.shared.map(), missing);
         replace::choices(&library, &kinds, missing, search, pack)
     }
 
@@ -496,10 +510,11 @@ impl Session {
             (library, images, state.replacements_shown())
         };
         let shared = self.shared.clone();
+        let edited = shared.map();
         std::thread::spawn(move || {
             let build = || {
-                let replaced = replace::replaced(&shared.map, &library, &replacements);
-                let map = replace::apply(&shared.map, &replaced);
+                let replaced = replace::replaced(&edited, &library, &replacements);
+                let map = replace::apply(&edited, &replaced);
                 let level = map.world.levels.iter().find(|l| l.index == level)?;
                 let options = SceneOptions { grid: false };
                 Some(gaps(&Scene::build(&map, level, &library, &*images, options)))
@@ -510,7 +525,8 @@ impl Session {
                 // New packs or another replacement may have arrived meanwhile.
                 let is_current =
                     state.images.as_ref().is_some_and(|(known, _)| Arc::ptr_eq(known, &library))
-                        && state.replacements_shown() == replacements;
+                        && state.replacements_shown() == replacements
+                        && Arc::ptr_eq(&shared.map(), &edited);
                 if !is_current {
                     return;
                 }
@@ -523,7 +539,8 @@ impl Session {
 
     /// Size in pixels of an exported image, or why it is not possible.
     pub fn export_size(&self, options: &ExportOptions) -> Result<(u32, u32), ExportError> {
-        options.size(self.shared.map.world.width, self.shared.map.world.height)
+        let map = self.shared.map();
+        options.size(map.world.width, map.world.height)
     }
 
     /// Starts an export. Nothing while the packs are still being searched.
@@ -538,8 +555,9 @@ impl Session {
         };
         let workspace = self.shared.workspace.clone();
         // The image shows the same as the window.
-        let replaced = replace::replaced(&self.shared.map, &library, &replacements);
-        let map = replace::apply(&self.shared.map, &replaced);
+        let map = self.shared.map();
+        let replaced = replace::replaced(&map, &library, &replacements);
+        let map = replace::apply(&map, &replaced);
         let material = Material { workspace, map, library, images };
         Some(ExportJob::start(material, request, observer))
     }
@@ -555,7 +573,8 @@ impl Session {
 
     /// Shows another level below the current one, or none. The choice belongs to the current level.
     pub fn set_below(&self, below: Option<u32>) {
-        let levels = &self.shared.map.world.levels;
+        let map = self.shared.map();
+        let levels = &map.world.levels;
         {
             let mut state = lock(&self.shared.state);
             let Some(current) = state.status.level else { return };
@@ -584,13 +603,23 @@ impl Session {
     }
 
     pub fn select_level(&self, index: u32) {
-        if !self.shared.map.world.levels.iter().any(|level| level.index == index) {
+        if !self.shared.map().world.levels.iter().any(|level| level.index == index) {
             return;
         }
         let is_new = {
             let mut state = lock(&self.shared.state);
             state.status.below = state.below.get(&index).copied();
-            state.status.level.replace(index) != Some(index)
+            let before = state.status.level.replace(index);
+            let is_new = before != Some(index);
+            if is_new {
+                // What is being moved is put back.
+                if state.editing.is_moving() {
+                    state.scenes.retain(|(known, _)| Some(*known) != before);
+                }
+                state.editing.clear();
+                state.status.selection += 1;
+            }
+            is_new
         };
         if is_new {
             self.shared.remember();
@@ -600,7 +629,8 @@ impl Session {
 
     /// Moves down or, with a negative number, up in the list of levels.
     pub fn step_level(&self, by: i32) {
-        let levels = &self.shared.map.world.levels;
+        let map = self.shared.map();
+        let levels = &map.world.levels;
         let current = lock(&self.shared.state).status.level;
         let Some(at) = levels.iter().position(|level| Some(level.index) == current) else { return };
         let wanted = i64::try_from(at).unwrap_or(0) + i64::from(by);
@@ -622,7 +652,20 @@ impl Drop for Session {
 }
 
 impl Shared {
-    fn change(&self, change: impl FnOnce(&mut State)) {
+    pub fn map(&self) -> Arc<MapFile> {
+        lock(&self.map).clone()
+    }
+
+    pub fn set_map(&self, map: Arc<MapFile>) {
+        *lock(&self.map) = map;
+    }
+
+    pub fn set_file(&self, file: Option<String>) {
+        *lock(&self.file) = file;
+        self.remember();
+    }
+
+    pub fn change(&self, change: impl FnOnce(&mut State)) {
         let is_changed = {
             let mut state = lock(&self.state);
             let before = state.status.clone();
@@ -640,7 +683,7 @@ impl Shared {
 
     /// Keeps what the window shows for the next time.
     fn remember(&self) {
-        let Some(file) = &self.file else { return };
+        let Some(file) = lock(&self.file).clone() else { return };
         let map = {
             let state = lock(&self.state);
             // Without a window there is nothing to remember yet.
@@ -659,7 +702,7 @@ impl Shared {
                 replacements: state.replacements.clone(),
             }
         };
-        self.workspace.settings().set_map(file, map);
+        self.workspace.settings().set_map(&file, map);
     }
 
     /// Changes the replacements. If that makes a difference, the levels are prepared again. The
@@ -689,7 +732,7 @@ impl Shared {
             if state.images.is_none() {
                 state.began = Instant::now();
             }
-            let images = Arc::new(Images::new(self.map.clone(), library.clone()));
+            let images = Arc::new(Images::new(self.map(), library.clone()));
             state.images = Some((library, images));
             state.scenes.clear();
             state.gaps.clear();
@@ -697,33 +740,72 @@ impl Shared {
         self.prepare();
     }
 
+    /// Builds the scene of the chosen level again after an edit. While that is going on, further
+    /// edits wait and are then handled together, so that pictures keep coming.
+    pub fn prepare_again(self: &Arc<Self>) {
+        {
+            let mut state = lock(&self.state);
+            let Some(level) = state.status.level.filter(|_| state.images.is_some()) else { return };
+            state.scenes.retain(|(known, _)| *known != level);
+            if state.is_updating {
+                state.is_outdated = true;
+                return;
+            }
+            state.is_updating = true;
+            state.is_outdated = false;
+        }
+        self.prepare_for(true);
+    }
+
     /// Builds the scene of the chosen level in the background.
     fn prepare(self: &Arc<Self>) {
-        let (preparation, wanted, known, library, images, replacements) = {
+        self.prepare_for(false);
+    }
+
+    fn finish_update(self: &Arc<Self>) {
+        let is_outdated = {
+            let mut state = lock(&self.state);
+            state.is_updating = false;
+            state.is_outdated
+        };
+        if is_outdated {
+            self.prepare_again();
+        }
+    }
+
+    fn prepare_for(self: &Arc<Self>, is_update: bool) {
+        let (preparation, wanted, known, library, images, replacements, edited) = {
             let mut state = lock(&self.state);
             let Some((library, images)) = state.images.clone() else { return };
             if matches!(state.status.phase, Phase::Failed(_)) {
+                state.is_updating = false;
                 return;
             }
             state.preparation += 1;
-            state.status.phase = Phase::Preparing;
+            if !is_update {
+                state.status.phase = Phase::Preparing;
+            }
+            let edited = state.editing.preview(self.map(), state.status.level);
             let wanted = (state.status.level, state.status.below);
             let replacements = state.replacements_shown();
-            (state.preparation, wanted, state.scenes.clone(), library, images, replacements)
+            let known = state.scenes.clone();
+            (state.preparation, wanted, known, library, images, replacements, edited)
         };
-        (self.observer)();
+        if !is_update {
+            (self.observer)();
+        }
         let shared = self.clone();
         std::thread::spawn(move || {
             // Only new packs and replacements change the lists, but they are cheap compared to the
             // scene.
             let lists = catch_unwind(AssertUnwindSafe(|| {
-                let replaced = replace::replaced(&shared.map, &library, &replacements);
-                let map = replace::apply(&shared.map, &replaced);
+                let replaced = replace::replaced(&edited, &library, &replacements);
+                let map = replace::apply(&edited, &replaced);
                 let missing = report::describe(&map, Some(&library)).missing.unwrap_or_default();
                 (map, missing, replaced)
             }));
             let (map, missing, replaced) =
-                lists.unwrap_or_else(|_| (shared.map.clone(), Vec::new(), Vec::new()));
+                lists.unwrap_or_else(|_| (edited.clone(), Vec::new(), Vec::new()));
             let levels = &map.world.levels;
             let build = |index: u32| {
                 if let Some((_, scene)) = known.iter().find(|(known, _)| *known == index) {
@@ -741,9 +823,15 @@ impl Shared {
             {
                 let mut state = lock(&shared.state);
                 if state.preparation != preparation || state.is_finished {
+                    drop(state);
+                    if is_update {
+                        shared.finish_update();
+                    }
                     return;
                 }
-                state.status.revision += 1;
+                if !is_update || *state.missing != missing || *state.replaced != replaced {
+                    state.status.revision += 1;
+                }
                 state.missing = Arc::new(missing);
                 state.replaced = Arc::new(replaced);
                 match scenes {
@@ -765,13 +853,17 @@ impl Shared {
                             fonts.extend(scene.missing_fonts.iter().cloned());
                         }
                         status.missing_fonts = fonts.into_iter().collect();
-                        status.is_loading = true;
+                        status.is_loading |= !is_update;
                         for (index, scene) in &visible {
                             state.gaps.insert(*index, Some(gaps(scene)));
                         }
                         state.placeholders = missing;
                         state.list_missing();
                         state.scenes = visible;
+                        if state.is_outdated {
+                            let level = state.status.level;
+                            state.scenes.retain(|(known, _)| Some(*known) != level);
+                        }
                         let (scene, below) = (above.1, below.map(|(_, scene)| scene));
                         state.prepared = Some(Prepared { scene, below, images });
                         state.redraw = true;
@@ -783,8 +875,12 @@ impl Shared {
                     }
                 }
             }
+            shared.update_frames();
             shared.work.notify_all();
             (shared.observer)();
+            if is_update {
+                shared.finish_update();
+            }
         });
     }
 
@@ -817,7 +913,7 @@ impl Shared {
         let mut renderer: Option<(Arc<Images>, Renderer)> = None;
         let mut retry = false;
         loop {
-            let (prepared, viewport, composition, is_measuring) = {
+            let (prepared, viewport, composition, is_measuring, marks) = {
                 let mut state = lock(&self.state);
                 while !(state.close || state.detach || state.attach.is_some() || state.redraw) {
                     if retry {
@@ -847,7 +943,9 @@ impl Shared {
                 }
                 state.redraw = false;
                 let composition = state.status.composition;
-                (state.prepared.take(), state.viewport(), composition, state.is_measuring)
+                let marks = state.editing.marks(state.view.scale(), state.density.unwrap_or(1.0));
+                let (prepared, viewport) = (state.prepared.take(), state.viewport());
+                (prepared, viewport, composition, state.is_measuring, marks)
             };
             if let Some(Prepared { scene, below, images }) = prepared {
                 match &mut renderer {
@@ -871,6 +969,7 @@ impl Shared {
             }
             if let Some((_, renderer)) = &mut renderer {
                 renderer.set_composition(composition);
+                renderer.set_marks(marks);
             }
             let (Some(output), Some((_, renderer)), Some(viewport)) =
                 (&mut output, &mut renderer, viewport)

@@ -1,25 +1,16 @@
-import SwiftUI
+import AppKit
 
+/// Windows and menus belong to AppKit, what is in the windows to SwiftUI (DEC-031).
 @main
-struct MacDraftApp: App {
-    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
+@MainActor
+enum MacDraftApp {
+    /// The application does not keep it alive.
+    private static let delegate = AppDelegate()
 
-    var body: some Scene {
-        DocumentGroup(viewing: MapDocument.self) { file in
-            MapWindow(
-                content: file.document.content,
-                name: file.fileURL?.deletingPathExtension().lastPathComponent ?? "map",
-                file: file.fileURL?.path)
-        }
-        .commands {
-            MapCommands()
-        }
-        Window("Asset Packs", id: "packs") {
-            PackWindow()
-        }
-        .keyboardShortcut("p", modifiers: [.command, .shift])
-        Settings {
-            PackSettings()
-        }
+    static func main() {
+        let app = NSApplication.shared
+        app.delegate = delegate
+        MainMenu.install(in: app)
+        app.run()
     }
 }

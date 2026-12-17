@@ -21,18 +21,22 @@ struct MapCanvas: NSViewRepresentable {
 /// Passes size and input on. Everything is converted to screen pixels from the upper left corner.
 final class CanvasView: NSView {
     private let model: MapModel
+    private let session: MapSession
     private let metalLayer = CAMetalLayer()
     private var isConnected = false
     private var isSpaceDown = false
     /// Where the pointer was pressed to choose a part of the map.
     private var dragStart: CGPoint?
+    /// The pointer chooses or changes objects.
+    private var isEditing = false
+    private var isOverGrip = false
     private var observers: [NSObjectProtocol] = []
 
-    private var session: MapSession { model.session }
     private var density: CGFloat { window?.backingScaleFactor ?? 1 }
 
     init(model: MapModel) {
         self.model = model
+        session = model.session
         super.init(frame: .zero)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
@@ -41,6 +45,11 @@ final class CanvasView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("not used")
+    }
+
+    /// The layer must not be used any more when it goes away.
+    deinit {
+        session.detach()
     }
 
     override func makeBackingLayer() -> CALayer { metalLayer }
@@ -145,9 +154,19 @@ final class CanvasView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         updatePointer(event)
-        if model.isChoosing && !isSpaceDown {
+        guard !isSpaceDown else { return }
+        if model.isChoosing {
             NSCursor.crosshair.set()
+            return
         }
+        let at = pixel(event)
+        let isOver = session.grip(x: at.x, y: at.y) != .nothing
+        if isOver {
+            NSCursor.pointingHand.set()
+        } else if isOverGrip {
+            NSCursor.arrow.set()
+        }
+        isOverGrip = isOver
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -185,11 +204,19 @@ final class CanvasView: NSView {
             let at = pixel(event)
             dragStart = event.locationInWindow
             session.beginArea(x: at.x, y: at.y)
+        } else {
+            let at = pixel(event)
+            isEditing = true
+            session.press(x: at.x, y: at.y, extend: event.modifierFlags.contains(.shift))
         }
     }
 
     override func mouseDragged(with event: NSEvent) {
-        if isSpaceDown {
+        if isEditing {
+            let at = pixel(event)
+            session.drag(x: at.x, y: at.y, snap: event.modifierFlags.contains(.shift))
+            updatePointer(event)
+        } else if isSpaceDown {
             drag(event)
         } else if dragStart != nil {
             let at = pixel(event)
@@ -201,6 +228,11 @@ final class CanvasView: NSView {
     override func mouseUp(with event: NSEvent) {
         if isSpaceDown {
             NSCursor.openHand.set()
+        }
+        if isEditing {
+            isEditing = false
+            model.edit { $0.endDrag() }
+            return
         }
         guard let start = dragStart else { return }
         dragStart = nil
@@ -247,15 +279,41 @@ final class CanvasView: NSView {
     // MARK: Keyboard
 
     private static let space: UInt16 = 49
+    private static let escape: UInt16 = 53
+    private static let deleteKeys: Set<UInt16> = [51, 117]
+    /// Columns and rows for left, right, down and up.
+    private static let arrows: [UInt16: (Double, Double)] = [
+        123: (-1, 0), 124: (1, 0), 125: (0, 1), 126: (0, -1),
+    ]
 
     override func keyDown(with event: NSEvent) {
-        guard event.keyCode == Self.space else {
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option])
+        if event.keyCode == Self.space {
+            if !event.isARepeat {
+                isSpaceDown = true
+                NSCursor.openHand.set()
+            }
+        } else if model.isChoosing || !modifiers.isEmpty {
             super.keyDown(with: event)
-            return
+        } else if event.keyCode == Self.escape {
+            session.cancelEditing()
+        } else if Self.deleteKeys.contains(event.keyCode) {
+            delete(nil)
+        } else if let (columns, rows) = Self.arrows[event.keyCode] {
+            let step = event.modifierFlags.contains(.shift) ? 1 : 0.125
+            model.edit { $0.shiftChosen(columns: columns * step, rows: rows * step) }
+        } else {
+            super.keyDown(with: event)
         }
-        if !event.isARepeat {
-            isSpaceDown = true
-            NSCursor.openHand.set()
+    }
+
+    @objc func delete(_ sender: Any?) {
+        model.edit { $0.deleteChosen() }
+    }
+
+    override func selectAll(_ sender: Any?) {
+        if !model.isChoosing {
+            session.chooseAll()
         }
     }
 
@@ -272,5 +330,11 @@ final class CanvasView: NSView {
             isSpaceDown = false
             NSCursor.arrow.set()
         }
+    }
+}
+
+extension CanvasView: NSMenuItemValidation {
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item.action == #selector(delete(_:)) ? model.canEdit : !model.isChoosing
     }
 }

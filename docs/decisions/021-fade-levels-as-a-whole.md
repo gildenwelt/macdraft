@@ -14,4 +14,4 @@ With one setting the window is the preview of the export, and both use the same 
 **Consequences:** exports with less than 100 % opacity differ from those of the original where elements overlap.
 Without a second level and without a filter the picture is drawn directly, as before.
 Otherwise four more pictures of the size of the window or tile are needed on the graphics card.
-The choice is kept while the map is open and is not saved, because version 1 never writes maps (DEC-011).
+The choice is kept while the map is open and is not saved, because the format has no place for it.

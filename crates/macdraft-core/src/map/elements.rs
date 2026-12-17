@@ -488,6 +488,8 @@ impl Path {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Object {
+    /// Position in the list of the file. Ids may be missing or used twice.
+    pub at: usize,
     pub common: Common,
     pub placement: Placement,
     pub mirror: bool,
@@ -501,6 +503,7 @@ pub struct Object {
 impl Object {
     pub(super) fn read(r: &Reader) -> Option<Self> {
         Some(Self {
+            at: r.index,
             common: Common::read(r),
             placement: Placement::read(r)?,
             mirror: r.or("mirror", false),

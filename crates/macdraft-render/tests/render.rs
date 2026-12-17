@@ -14,7 +14,7 @@ use macdraft_core::variant::Vec2;
 use macdraft_fixtures::{self as fixtures, texture, PACK};
 use macdraft_render::{
     export, Area, Composition, ExportError, ExportOptions, Filter, Fonts, Format, Gpu, Images,
-    Renderer, RendererOptions, Selection, Viewport,
+    Marks, Renderer, RendererOptions, Selection, Viewport,
 };
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -1220,5 +1220,31 @@ fn a_chosen_part_is_framed() {
         // An export never shows it.
         assert_eq!(whole(renderer), expected);
         assert_eq!(settled(renderer, &WINDOW), expected);
+    });
+}
+
+#[test]
+fn selected_elements_are_marked() {
+    let fixture = Fixture::new();
+    fixture.with(&map("objects", json!([])), false, Default::default(), |renderer, _| {
+        let expected = whole(renderer);
+        let plain = settled(renderer, &WINDOW);
+        renderer.set_marks(Marks {
+            lines: vec![[Vec2::new(128.0, 256.0), Vec2::new(384.0, 256.0)]],
+            handles: vec![Vec2::new(512.0, 128.0)],
+            density: 2.0,
+        });
+        let image = settled(renderer, &WINDOW);
+        for at in [(40, 63), (40, 64), (90, 64), (128, 32), (122, 32)] {
+            assert_pixel(&image, at, WHITE);
+        }
+        for at in [(40, 61), (40, 66), (138, 32)] {
+            assert!(image.get_pixel(at.0, at.1)[1] < 80, "{at:?} is dark");
+        }
+        for at in [(40, 58), (20, 64), (100, 64), (128, 46), (138, 22)] {
+            assert_eq!(image.get_pixel(at.0, at.1), plain.get_pixel(at.0, at.1), "{at:?}");
+        }
+        // An export never shows them.
+        assert_eq!(whole(renderer), expected);
     });
 }

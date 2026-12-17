@@ -9,6 +9,7 @@ use std::sync::Arc;
 use macdraft_app::{
     ExportJob, ExportRequest, ExportState, LevelExport, Phase, Session, Settings, Workspace,
 };
+use macdraft_core::edit::Order;
 use macdraft_core::map::{MapError, MapFile, FORMAT};
 use macdraft_core::replace::Choices;
 use macdraft_core::report::{Origin, Place};
@@ -38,6 +39,53 @@ pub enum OpenError {
 pub enum WindowError {
     #[error("the graphics device cannot be used: {reason}")]
     Device { reason: String },
+}
+
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum SaveError {
+    /// The previous version cannot be kept.
+    #[error("the backup copy failed: {reason}")]
+    Backup { reason: String },
+    #[error("the map cannot be written: {reason}")]
+    Map { reason: String },
+}
+
+/// Copies a map before it is replaced (REQ-019). Nothing happens if there is no such file yet.
+#[uniffi::export]
+pub fn back_up_map(file: String) -> Result<(), SaveError> {
+    macdraft_app::back_up(Path::new(&file))
+        .map_err(|error| SaveError::Backup { reason: error.to_string() })
+}
+
+/// What the pointer can grab at a place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Grip {
+    Nothing,
+    Turn,
+    Scale,
+}
+
+/// The chosen objects. Values that differ between them are missing. Texture, position, rotation
+/// and scale are only known for a single one.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ChosenObjects {
+    pub count: u64,
+    pub texture: Option<String>,
+    /// In cells.
+    pub column: Option<f64>,
+    pub row: Option<f64>,
+    /// In degrees.
+    pub rotation: Option<f64>,
+    pub scale: Option<f64>,
+    pub layer: Option<i32>,
+    pub shadow: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct LayerName {
+    pub number: i32,
+    /// Empty if the map has no name for it.
+    pub name: String,
 }
 
 #[derive(uniffi::Record)]
@@ -288,6 +336,8 @@ pub struct SessionStatus {
     pub phase: SessionPhase,
     /// Grows when `missing` may have changed.
     pub revision: u64,
+    /// Grows when `chosen` may have changed.
+    pub selection: u64,
     pub level: Option<u32>,
     /// The level that is visible below it.
     pub below: Option<u32>,
@@ -486,7 +536,7 @@ impl Core {
     }
 }
 
-/// The contents of a map file. They never change.
+/// The contents of a map file as it was opened.
 #[derive(uniffi::Object)]
 pub struct MapContent {
     map: Arc<MapFile>,
@@ -554,6 +604,7 @@ impl MapSession {
                 Phase::Failed(reason) => SessionPhase::Failed { reason },
             },
             revision: status.revision,
+            selection: status.selection,
             level: status.level,
             below: status.below,
             composition: status.composition.into(),
@@ -785,6 +836,130 @@ impl MapSession {
     /// Moves down or, with a negative number, up in the list of levels.
     pub fn step_level(&self, by: i32) {
         self.session.step_level(by);
+    }
+
+    /// The pointer was pressed to choose or change objects (REQ-018). `extend` adds to the choice,
+    /// or takes away from it.
+    pub fn press(&self, x: f64, y: f64, extend: bool) {
+        self.session.press(Vec2::new(x, y), extend);
+    }
+
+    /// The pointer was moved while it is pressed. `snap` turns in steps.
+    pub fn drag(&self, x: f64, y: f64, snap: bool) {
+        self.session.drag(Vec2::new(x, y), snap);
+    }
+
+    /// The pointer was released. Like all the following methods that return `bool`, it tells
+    /// whether the map has changed. Each change can be taken back with `undo`.
+    pub fn end_drag(&self) -> bool {
+        self.session.release()
+    }
+
+    /// Stops what the pointer is doing, or else chooses nothing.
+    pub fn cancel_editing(&self) {
+        self.session.cancel_editing();
+    }
+
+    pub fn grip(&self, x: f64, y: f64) -> Grip {
+        match self.session.grip(Vec2::new(x, y)) {
+            macdraft_app::Grip::Nothing => Grip::Nothing,
+            macdraft_app::Grip::Turn => Grip::Turn,
+            macdraft_app::Grip::Scale => Grip::Scale,
+        }
+    }
+
+    /// Chooses all objects of the level.
+    pub fn choose_all(&self) {
+        self.session.choose_all();
+    }
+
+    pub fn chosen(&self) -> ChosenObjects {
+        let chosen = self.session.chosen();
+        ChosenObjects {
+            count: chosen.count as u64,
+            texture: chosen.texture.map(|texture| texture.path().to_owned()),
+            column: chosen.position.map(|position| position.x),
+            row: chosen.position.map(|position| position.y),
+            rotation: chosen.rotation,
+            scale: chosen.scale,
+            layer: chosen.layer,
+            shadow: chosen.shadow,
+        }
+    }
+
+    /// Layers for objects on the current level, lowest first.
+    pub fn layers(&self) -> Vec<LayerName> {
+        let layers = self.session.layers().into_iter();
+        layers.map(|(number, name)| LayerName { number, name }).collect()
+    }
+
+    /// Moves the chosen objects by a number of cells.
+    pub fn shift_chosen(&self, columns: f64, rows: f64) -> bool {
+        self.session.shift_chosen(Vec2::new(columns, rows))
+    }
+
+    /// Changes a single object. `at` is in cells, `rotation` in degrees. Missing values stay.
+    pub fn place_chosen(
+        &self,
+        at: Option<CellPosition>,
+        rotation: Option<f64>,
+        scale: Option<f64>,
+    ) -> bool {
+        self.session.place_chosen(at.map(|at| Vec2::new(at.column, at.row)), rotation, scale)
+    }
+
+    pub fn mirror_chosen(&self) -> bool {
+        self.session.mirror_chosen()
+    }
+
+    pub fn duplicate_chosen(&self) -> bool {
+        self.session.duplicate_chosen()
+    }
+
+    pub fn delete_chosen(&self) -> bool {
+        self.session.delete_chosen()
+    }
+
+    pub fn set_layer(&self, layer: i32) -> bool {
+        self.session.set_layer(layer)
+    }
+
+    pub fn set_shadow(&self, shadow: bool) -> bool {
+        self.session.set_shadow(shadow)
+    }
+
+    /// Within their layer.
+    pub fn bring_to_front(&self) -> bool {
+        self.session.reorder_chosen(Order::Front)
+    }
+
+    /// Within their layer.
+    pub fn send_to_back(&self) -> bool {
+        self.session.reorder_chosen(Order::Back)
+    }
+
+    /// Writes all replaced textures into the map (REQ-017).
+    pub fn write_replacements(&self) -> bool {
+        self.session.write_replacements()
+    }
+
+    pub fn undo(&self) -> bool {
+        self.session.undo()
+    }
+
+    pub fn redo(&self) -> bool {
+        self.session.redo()
+    }
+
+    /// The map as it belongs into its file. It was read again and compared with the window.
+    pub fn text(&self) -> Result<Vec<u8>, SaveError> {
+        let text = self.session.text().map_err(|reason| SaveError::Map { reason })?;
+        Ok(text.into_bytes())
+    }
+
+    /// The map has another file from now on.
+    pub fn set_file(&self, file: String) {
+        self.session.set_file(Some(file));
     }
 }
 

@@ -15,6 +15,7 @@ use wgpu::util::DeviceExt;
 use crate::compose::{Composer, Composition, Filter, Layers, Place};
 use crate::gpu::{Gpu, GpuVertex, SAMPLES, TARGET_FORMAT};
 use crate::images::{Images, Pixels};
+use crate::marks::{MarkPainter, Marks};
 use crate::selection::{Selection, SelectionPainter};
 use crate::textures::{Decoded, Key, Request, Textures};
 
@@ -224,6 +225,8 @@ pub struct Renderer {
     frame: Option<[Vec2; 2]>,
     composer: Option<Composer>,
     selection: Option<SelectionPainter>,
+    marks: Marks,
+    mark_painter: Option<MarkPainter>,
     layers: Option<Layers>,
     view: wgpu::Buffer,
     view_groups: ViewGroups,
@@ -269,6 +272,8 @@ impl Renderer {
             frame: None,
             composer: None,
             selection: None,
+            marks: Marks::default(),
+            mark_painter: None,
             layers: None,
             view,
             target: None,
@@ -303,6 +308,11 @@ impl Renderer {
         }
         self.geometries.truncate(BELOW);
         self.geometries.extend(scene.map(|s| Geometry::new(&self.gpu, s, &self.images)));
+    }
+
+    /// Sets what `show` draws above the picture.
+    pub fn set_marks(&mut self, marks: Marks) {
+        self.marks = marks;
     }
 
     pub fn set_composition(&mut self, composition: Composition) {
@@ -684,6 +694,11 @@ impl Renderer {
                 surroundings: Some((BACKGROUND as f32, PAPER)),
             };
             self.compose(has_overlay, &place);
+        }
+        if !(self.marks.lines.is_empty() && self.marks.handles.is_empty()) {
+            let painter = self.mark_painter.get_or_insert_with(|| MarkPainter::new(&self.gpu));
+            let target = self.target.as_ref().expect("resize creates it");
+            painter.draw(&self.gpu, &self.marks, origin, scale, &target.resolved);
         }
         if let Some(Selection { corners: [start, end], line }) = viewport.selection {
             let (start, end) = ((start - origin) * scale, (end - origin) * scale);
