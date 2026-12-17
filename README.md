@@ -4,10 +4,11 @@ macDraft is a native macOS application for battle maps.
 It opens maps and asset packs in the formats of Dungeondraft, displays them and exports them as images.
 Editing follows later.
 
-**Status:** milestone M2.
-Maps and packs can be inspected and maps exported as PNG and WebP on the command line.
+**Status:** milestone M3a, a first viewer for macOS.
+The app opens maps, zooms, pans, shows the grid and switches levels.
+On the command line, maps and packs can be inspected and maps exported as PNG and WebP.
 Caves, materials, water, lights and texts are not drawn yet; the export lists what is missing.
-There is no app yet, see the [roadmap](docs/spec/roadmap.md).
+The app has no export yet, see the [roadmap](docs/spec/roadmap.md).
 
 ## Goals
 
@@ -28,6 +29,15 @@ target/release/macdraft map info <map> --packs <folder>
 target/release/macdraft map export <map> --packs <folder> -o <image.png>
 ```
 
+The app needs a Mac with Apple silicon, macOS 14 and Xcode:
+
+```
+make app           # build dist/macDraft.app
+make run           # build and start it
+```
+
+To work on the app in Xcode, run `make framework` once and open `platforms/macos/Package.swift`.
+
 `make help` lists all targets.
 
 ## Structure
@@ -36,8 +46,10 @@ target/release/macdraft map export <map> --packs <folder> -o <image.png>
 |---|---|
 | `crates/macdraft-core/` | Map format, packs, reports, geometry, scene |
 | `crates/macdraft-render/` | Renderer and image export |
-| `crates/macdraft-app/` | Command line tool, later the interface to the app |
+| `crates/macdraft-app/` | Sessions for the app, command line tool |
+| `crates/macdraft-ffi/` | Interface between Rust and Swift |
 | `crates/macdraft-fixtures/` | Synthetic test data |
+| `platforms/macos/` | The macOS app |
 | `docs/spec/` | [Overview](docs/spec/overview.md), [architecture](docs/spec/architecture.md), [map format](docs/spec/map-format.md), [pack format](docs/spec/pack-format.md), [rendering](docs/spec/rendering.md), [roadmap](docs/spec/roadmap.md), [open questions](docs/spec/open-questions.md) |
 | `docs/requirements/` | What the application must do |
 | `docs/decisions/` | Why it is built this way |

@@ -1,0 +1,231 @@
+import AppKit
+import MacDraftCore
+import QuartzCore
+import SwiftUI
+
+/// The area in which the Rust code draws the map.
+struct MapCanvas: NSViewRepresentable {
+    let model: MapModel
+
+    func makeNSView(context: Context) -> CanvasView {
+        CanvasView(model: model)
+    }
+
+    func updateNSView(_ view: CanvasView, context: Context) {}
+
+    static func dismantleNSView(_ view: CanvasView, coordinator: ()) {
+        view.disconnect()
+    }
+}
+
+/// Passes size and input on. Everything is converted to screen pixels from the upper left corner.
+final class CanvasView: NSView {
+    private let model: MapModel
+    private let metalLayer = CAMetalLayer()
+    private var isConnected = false
+    private var isSpaceDown = false
+    private var observers: [NSObjectProtocol] = []
+
+    private var session: MapSession { model.session }
+    private var density: CGFloat { window?.backingScaleFactor ?? 1 }
+
+    init(model: MapModel) {
+        self.model = model
+        super.init(frame: .zero)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .never
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("not used")
+    }
+
+    override func makeBackingLayer() -> CALayer { metalLayer }
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+
+    // MARK: Window
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            disconnect()
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        updateSize()
+        connect()
+        window.makeFirstResponder(self)
+        let center = NotificationCenter.default
+        observers.append(
+            center.addObserver(
+                forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.becameVisible() }
+            })
+        observers.append(
+            center.addObserver(
+                forName: NSWindow.didResignKeyNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.releaseSpace() }
+            })
+    }
+
+    private func connect() {
+        guard !isConnected else { return }
+        // The layer lives as long as this view, and the view disconnects before it goes away.
+        let address = UInt64(UInt(bitPattern: Unmanaged.passUnretained(metalLayer).toOpaque()))
+        do {
+            try session.attach(layer: address)
+            isConnected = true
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    func disconnect() {
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+        observers = []
+        if isConnected {
+            session.detach()
+            isConnected = false
+        }
+    }
+
+    private func becameVisible() {
+        if window?.occlusionState.contains(.visible) == true {
+            session.redraw()
+        }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        updateSize()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        updateSize()
+    }
+
+    private func updateSize() {
+        guard window != nil, bounds.width > 0, bounds.height > 0 else { return }
+        metalLayer.contentsScale = density
+        session.resize(
+            width: bounds.width * density, height: bounds.height * density, density: density)
+    }
+
+    // MARK: Pointer
+
+    private func pixel(_ event: NSEvent) -> CGPoint {
+        let point = convert(event.locationInWindow, from: nil)
+        return CGPoint(x: point.x * density, y: point.y * density)
+    }
+
+    private func updatePointer(_ event: NSEvent) {
+        let at = pixel(event)
+        model.pointer = session.cell(x: at.x, y: at.y)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach { removeTrackingArea($0) }
+        let options: NSTrackingArea.Options = [
+            .mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect,
+        ]
+        addTrackingArea(NSTrackingArea(rect: .zero, options: options, owner: self))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        updatePointer(event)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        model.pointer = nil
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        let isPrecise = event.hasPreciseScrollingDeltas
+        if event.modifierFlags.contains(.command) {
+            let at = pixel(event)
+            let factor = exp(event.scrollingDeltaY * (isPrecise ? 0.01 : 0.1))
+            session.zoom(factor: factor, x: at.x, y: at.y)
+        } else {
+            // A wheel counts lines, not points.
+            let step = density * (isPrecise ? 1 : 16)
+            session.pan(x: event.scrollingDeltaX * step, y: event.scrollingDeltaY * step)
+        }
+        updatePointer(event)
+    }
+
+    override func magnify(with event: NSEvent) {
+        let at = pixel(event)
+        session.zoom(factor: max(1 + event.magnification, 0.1), x: at.x, y: at.y)
+    }
+
+    private func drag(_ event: NSEvent) {
+        session.pan(x: event.deltaX * density, y: event.deltaY * density)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        if isSpaceDown {
+            NSCursor.closedHand.set()
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if isSpaceDown {
+            drag(event)
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if isSpaceDown {
+            NSCursor.openHand.set()
+        }
+    }
+
+    override func otherMouseDragged(with event: NSEvent) {
+        if event.buttonNumber == 2 {
+            drag(event)
+        } else {
+            super.otherMouseDragged(with: event)
+        }
+    }
+
+    // MARK: Keyboard
+
+    private static let space: UInt16 = 49
+
+    override func keyDown(with event: NSEvent) {
+        guard event.keyCode == Self.space else {
+            super.keyDown(with: event)
+            return
+        }
+        if !event.isARepeat {
+            isSpaceDown = true
+            NSCursor.openHand.set()
+        }
+    }
+
+    override func keyUp(with event: NSEvent) {
+        if event.keyCode == Self.space {
+            releaseSpace()
+        } else {
+            super.keyUp(with: event)
+        }
+    }
+
+    private func releaseSpace() {
+        if isSpaceDown {
+            isSpaceDown = false
+            NSCursor.arrow.set()
+        }
+    }
+}

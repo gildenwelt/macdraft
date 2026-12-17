@@ -15,14 +15,14 @@ Code, comments, documentation and commit messages are in English.
 - Version 1 never writes to a map file (DEC-011).
 - No third-party artwork, code or shaders in the repository (DEC-004, DEC-010).
 - Maps and packs are untrusted input: no panics, checked ranges, bounded memory.
-- No `unsafe` code in the crates (DEC-014).
+- No `unsafe` code in the crates (DEC-014), except in marked places of `macdraft-ffi` (DEC-018).
 - Anything that cannot be displayed is reported, never dropped silently (REQ-003, REQ-011).
 
 ## Documentation
 
 - Every functional change has a file in `docs/requirements/`, every non-obvious technical choice one in `docs/decisions/`.
   Numbers are consecutive.
-  Next free: **REQ-014**, **DEC-018**.
+  Next free: **REQ-014**, **DEC-020**.
 - Markdown files have one sentence per line: a line break after every full stop that ends a sentence, none within a sentence, no limit on line length.
   Further sentences of a list item are indented to stay in that item.
   Table cells use a semicolon instead of a full stop between sentences.

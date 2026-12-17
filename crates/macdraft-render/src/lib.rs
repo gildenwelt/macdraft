@@ -4,8 +4,11 @@ mod export;
 mod gpu;
 mod images;
 mod renderer;
+mod textures;
+mod window;
 
 pub use export::{export, Area, ExportError, ExportOptions, Format, Progress};
 pub use gpu::{Gpu, GpuError};
 pub use images::{ImageError, Images};
-pub use renderer::{RenderError, Renderer, RendererOptions};
+pub use renderer::{Frame, RenderError, Renderer, RendererOptions, Viewport};
+pub use window::{Presented, Window};

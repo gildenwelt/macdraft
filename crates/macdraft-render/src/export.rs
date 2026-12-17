@@ -191,7 +191,7 @@ fn draw(
                 return Err(ExportError::Cancelled);
             }
             let columns = side.min(width - x);
-            let tile = renderer.draw(left + x, top + y, columns, rows)?;
+            let tile = renderer.draw(options.ppi, [left + x, top + y], [columns, rows])?;
             let start = x as usize * 4;
             for (row, part) in strip.chunks_exact_mut(stride).zip(tile.chunks(columns as usize * 4))
             {

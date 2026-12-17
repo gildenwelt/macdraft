@@ -8,6 +8,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[lib]
+name = "macdraft_app"
+path = "src/lib.rs"
+
 [[bin]]
 name = "macdraft"
 path = "src/main.rs"

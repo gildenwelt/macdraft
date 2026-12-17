@@ -1,0 +1,32 @@
+[package]
+name = "macdraft-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# The only crate that may contain unsafe code, in places marked one by one (DEC-018).
+[lints.rust]
+unsafe_code = "deny"
+
+[lib]
+crate-type = ["staticlib", "lib"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[[bin]]
+name = "bindgen"
+path = "src/bindgen.rs"
+required-features = ["bindgen"]
+
+[dependencies]
+macdraft-app = { workspace = true }
+macdraft-core = { workspace = true }
+macdraft-render = { workspace = true }
+thiserror = { workspace = true }
+uniffi = "0.33.0"
+wgpu = "31.0.1"
+
+[dev-dependencies]
+macdraft-fixtures = { workspace = true }

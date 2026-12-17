@@ -6,3 +6,4 @@
 .swiftpm/
 /.idea/
 /dist/
+/platforms/macos/Generated/

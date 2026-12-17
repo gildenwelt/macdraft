@@ -4,12 +4,13 @@ use std::collections::BTreeMap;
 use std::io::{IsTerminal, Write as _};
 use std::ops::ControlFlow;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use clap::Args;
 use macdraft_core::library::Library;
 use macdraft_core::map::{Level, MapFile};
 use macdraft_core::scene::{Scene, SceneOptions};
-use macdraft_render::{Area, ExportOptions, Format, Gpu, Images, Renderer, RendererOptions};
+use macdraft_render::{Area, ExportOptions, Format, Gpu, Images, Renderer};
 use serde::Serialize;
 
 use crate::{output, Outcome};
@@ -78,7 +79,7 @@ pub fn run(arguments: &Arguments, json: bool) -> Outcome {
         Some("webp") => Format::Webp(arguments.quality),
         _ => return Err("the output file must end in .png or .webp".into()),
     };
-    let map = MapFile::open(&arguments.map).map_err(|e| e.to_string())?;
+    let map = Arc::new(MapFile::open(&arguments.map).map_err(|e| e.to_string())?);
     let level = level(&map, arguments.level)?;
     let (width, height) = (map.world.width, map.world.height);
     let options = ExportOptions {
@@ -90,14 +91,15 @@ pub fn run(arguments: &Arguments, json: bool) -> Outcome {
     // Reports mistakes before the long work starts.
     let (wide, high) = options.size(width, height).map_err(|e| e.to_string())?;
 
-    let library = Library::scan(&arguments.packs);
+    let library = Arc::new(Library::scan(&arguments.packs));
     for line in &library.unreadable {
         eprintln!("warning: {line}");
     }
-    let images = Images::new(&map, &library);
-    let scene = Scene::build(&map, level, &library, &images, SceneOptions { grid: arguments.grid });
-    let gpu = Gpu::new().map_err(|e| e.to_string())?;
-    let mut renderer = Renderer::new(&gpu, &scene, &images, RendererOptions::new(options.ppi));
+    let images = Arc::new(Images::new(map.clone(), library.clone()));
+    let options_for_scene = SceneOptions { grid: arguments.grid };
+    let scene = Arc::new(Scene::build(&map, level, &library, &*images, options_for_scene));
+    let gpu = Arc::new(Gpu::new().map_err(|e| e.to_string())?);
+    let mut renderer = Renderer::new(gpu.clone(), scene.clone(), images, Default::default());
     let shows_progress = std::io::stderr().is_terminal();
     let mut progress = |done, total| {
         if shows_progress {
@@ -113,11 +115,11 @@ pub fn run(arguments: &Arguments, json: bool) -> Outcome {
     result.map_err(|e| e.to_string())?;
 
     let failed: BTreeMap<String, String> = renderer
-        .failed
+        .failed()
         .iter()
         .map(|(texture, reason)| (texture.path().to_owned(), reason.clone()))
         .collect();
-    let missing = scene.missing.iter().filter(|t| !renderer.failed.contains_key(t));
+    let missing = scene.missing.iter().filter(|t| !renderer.failed().contains_key(t));
     let report = Report {
         file: arguments.output.display().to_string(),
         level: level.index,
@@ -135,18 +137,14 @@ pub fn run(arguments: &Arguments, json: bool) -> Outcome {
 }
 
 fn level(map: &MapFile, wanted: Option<u32>) -> Result<&Level, String> {
+    let Some(index) = wanted else {
+        return map.current_level().ok_or_else(|| "the map has no levels".into());
+    };
     let levels = &map.world.levels;
-    let find = |index: i64| levels.iter().find(|level| i64::from(level.index) == index);
-    match wanted {
-        Some(index) => {
-            let known: Vec<String> = levels.iter().map(|level| level.index.to_string()).collect();
-            let error = || format!("there is no level {index}, only {}", known.join(", "));
-            find(i64::from(index)).ok_or_else(error)
-        }
-        None => find(i64::from(map.header.current_level))
-            .or(levels.first())
-            .ok_or_else(|| "the map has no levels".into()),
-    }
+    levels.iter().find(|level| level.index == index).ok_or_else(|| {
+        let known: Vec<String> = levels.iter().map(|level| level.index.to_string()).collect();
+        format!("there is no level {index}, only {}", known.join(", "))
+    })
 }
 
 fn describe(report: &Report) -> String {

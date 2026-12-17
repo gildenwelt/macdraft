@@ -12,9 +12,13 @@ pub enum GpuError {
     NoAdapter(#[from] wgpu::RequestAdapterError),
     #[error("the graphics device cannot be used: {0}")]
     NoDevice(#[from] wgpu::RequestDeviceError),
+    #[error("the graphics device cannot draw into this window")]
+    NoWindow,
 }
 
 pub struct Gpu {
+    instance: wgpu::Instance,
+    pub(crate) adapter: wgpu::Adapter,
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
     pub(crate) mesh: wgpu::RenderPipeline,
@@ -90,9 +94,16 @@ impl Gpu {
             clamp: sampler(clamp, linear),
             smooth: sampler(clamp, wgpu::MipmapFilterMode::Nearest),
             name: adapter.get_info().name,
+            instance,
+            adapter,
             device,
             queue,
         })
+    }
+
+    /// Creates the surfaces for `Window`.
+    pub fn instance(&self) -> &wgpu::Instance {
+        &self.instance
     }
 
     pub(crate) fn max_side(&self) -> u32 {

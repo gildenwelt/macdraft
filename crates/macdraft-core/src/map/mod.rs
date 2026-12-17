@@ -155,6 +155,13 @@ impl MapFile {
         self.document.get("world")?.get("embedded")?.get(name)?.get("data")?.as_str()
     }
 
+    /// The level that was edited last.
+    pub fn current_level(&self) -> Option<&Level> {
+        let current = i64::from(self.header.current_level);
+        let levels = &self.world.levels;
+        levels.iter().find(|level| i64::from(level.index) == current).or(levels.first())
+    }
+
     pub fn document(&self) -> &Value {
         &self.document
     }

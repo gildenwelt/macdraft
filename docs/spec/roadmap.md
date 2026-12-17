@@ -29,6 +29,11 @@ First usable version.
 - A real map with several hundred objects opens in under three seconds with a warm pack index.
 - Zooming and panning run at 60 frames per second on an Apple M1.
 
+It is built in two steps:
+
+- **M3a Viewer:** open maps, choose pack folders, zoom and pan, grid, switch levels, number of missing textures and of elements not displayed.
+- **M3b Export and packs:** export dialog, pack list with search and conflicts, places of missing textures, notice before an export, watching the folders, cached pack index.
+
 ### M4 Complete display
 
 Edges of smart floors, caves, materials, water, lights, texts, several levels: REQ-006, rest of REQ-007, REQ-010.

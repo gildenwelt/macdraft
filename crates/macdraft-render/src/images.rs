@@ -2,7 +2,8 @@
 
 use std::collections::HashMap;
 use std::io::Cursor;
-use std::sync::Mutex;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use image::{ImageReader, Limits};
@@ -30,6 +31,8 @@ pub enum ImageError {
     Decode(#[from] image::ImageError),
     #[error("the embedded image is damaged")]
     Embedded,
+    #[error("the decoder failed")]
+    Panic,
 }
 
 /// One size of an image, four bytes per pixel, not premultiplied.
@@ -41,14 +44,14 @@ pub struct Pixels {
 }
 
 /// All images a map can refer to.
-pub struct Images<'a> {
-    map: &'a MapFile,
-    library: &'a Library,
+pub struct Images {
+    map: Arc<MapFile>,
+    library: Arc<Library>,
     sizes: Mutex<HashMap<TextureRef, Option<(u32, u32)>>>,
 }
 
-impl<'a> Images<'a> {
-    pub fn new(map: &'a MapFile, library: &'a Library) -> Self {
+impl Images {
+    pub fn new(map: Arc<MapFile>, library: Arc<Library>) -> Self {
         Self { map, library, sizes: Mutex::default() }
     }
 
@@ -58,7 +61,7 @@ impl<'a> Images<'a> {
             let engine = base64::engine::general_purpose::STANDARD;
             return engine.decode(data).map_err(|_| ImageError::Embedded);
         }
-        let pack = report::resolve(self.map, self.library, texture);
+        let pack = report::resolve(&self.map, &self.library, texture);
         Ok(pack.map_err(|_| ImageError::Missing)?.read(texture.path())?)
     }
 
@@ -77,7 +80,13 @@ impl<'a> Images<'a> {
         check(size)
     }
 
+    /// A defect in a decoder must not take the whole program down.
     pub fn decode(&self, texture: &TextureRef) -> Result<Pixels, ImageError> {
+        let result = catch_unwind(AssertUnwindSafe(|| self.decode_unguarded(texture)));
+        result.unwrap_or(Err(ImageError::Panic))
+    }
+
+    fn decode_unguarded(&self, texture: &TextureRef) -> Result<Pixels, ImageError> {
         let bytes = self.bytes(texture)?;
         if let Some(size) = self.raw_size(texture) {
             let (width, height) = check(size)?;
@@ -93,7 +102,7 @@ impl<'a> Images<'a> {
     }
 }
 
-impl ImageSizes for Images<'_> {
+impl ImageSizes for Images {
     fn size(&self, texture: &TextureRef) -> Option<(u32, u32)> {
         let lock = || self.sizes.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(size) = lock().get(texture) {
@@ -142,7 +151,6 @@ impl Pixels {
         Self { width: 1, height: 1, data: vec![255; 4] }
     }
 
-    /// Half the width and height. Transparent pixels do not influence the colour of the others.
     /// The upper left part of an image. A smaller image is repeated.
     pub fn window(self, side: u32) -> Self {
         if self.width == side && self.height == side {
@@ -158,6 +166,7 @@ impl Pixels {
         Self { width: side, height: side, data }
     }
 
+    /// Half the width and height. Transparent pixels do not influence the colour of the others.
     pub fn halved(&self) -> Self {
         let (width, height) = ((self.width / 2).max(1), (self.height / 2).max(1));
         let columns: Vec<_> = (0..width).map(|x| span(x, width, self.width)).collect();

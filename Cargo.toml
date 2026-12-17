@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/macdraft-core", "crates/macdraft-render", "crates/macdraft-app", "crates/macdraft-fixtures"]
+members = ["crates/macdraft-core", "crates/macdraft-render", "crates/macdraft-app", "crates/macdraft-ffi", "crates/macdraft-fixtures"]
 resolver = "2"
 
 [workspace.package]
@@ -9,6 +9,7 @@ rust-version = "1.87"
 publish = false
 
 [workspace.dependencies]
+macdraft-app = { path = "crates/macdraft-app" }
 macdraft-core = { path = "crates/macdraft-core" }
 macdraft-fixtures = { path = "crates/macdraft-fixtures" }
 macdraft-render = { path = "crates/macdraft-render" }

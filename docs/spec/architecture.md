@@ -3,7 +3,9 @@
 ```
 platforms/macos/          SwiftUI app: windows, menus, dialogs, input
         │  UniFFI
-crates/macdraft-app/      facade: sessions, jobs, settings, view model
+crates/macdraft-ffi/      interface to Swift, only translates
+        │
+crates/macdraft-app/      sessions, shared packs, view of each window
         │
 crates/macdraft-render/   wgpu renderer for screen and export
         │
@@ -11,7 +13,7 @@ crates/macdraft-core/     map format, packs, asset index, geometry, scene
 ```
 
 Dependencies point downwards only.
-Reasons: [DEC-001](../decisions/001-rust-core-with-swiftui.md), [DEC-002](../decisions/002-one-renderer.md).
+Reasons: [DEC-001](../decisions/001-rust-core-with-swiftui.md), [DEC-002](../decisions/002-one-renderer.md), [DEC-018](../decisions/018-unsafe-only-in-the-bridge.md).
 
 ## Modules
 
@@ -28,10 +30,14 @@ Reasons: [DEC-001](../decisions/001-rust-core-with-swiftui.md), [DEC-002](../dec
 | core | `scene` | Ordered drawing list of a level, missing textures, elements that cannot be drawn |
 | render | `images` | Decode, size limits, smaller sizes, preparation for recolouring, placeholder |
 | render | `gpu` | Device, pipelines, shaders |
-| render | `renderer` | Draw a piece of a scene, textures within the memory limit |
+| render | `textures` | Textures on the graphics card, only as fine as needed, within the memory limit |
+| render | `renderer` | Draw a piece of a scene for an export, or the visible part for a window |
+| render | `window` | Copy a finished picture into a window |
 | render | `export` | Tiles, PNG and WebP files |
-| app | `session` | One open map |
-| app | `jobs` | Background work with progress and cancellation |
+| app | `workspace` | What all windows share: device, packs, memory |
+| app | `session` | One open map in one window, drawing thread |
+| app | `view` | Visible part of the map: zoom, pan, limits |
+| ffi | `surface` | Window of the system as a drawing surface |
 
 A command line tool in `macdraft-app` inspects maps and packs, see [REQ-012](../requirements/012-inspect-from-command-line.md).
 It also exports images, see [REQ-013](../requirements/013-export-from-command-line.md).
@@ -47,25 +53,33 @@ The crate `macdraft-fixtures` builds synthetic maps and packs and is used by tes
 4. The renderer draws the visible part, or tile by tile for an export.
 
 The scene is immutable.
-A change of level, pack or option creates a new one.
+A change of level or packs creates a new one.
+For windows it always contains the grid, which the renderer can hide.
 
 ## Interface to Swift
 
-- Coarse-grained: open, describe, set view, draw, export, cancel.
+- Coarse-grained: open, describe, connect a window, change the view, choose a level.
+  The export follows.
   No single elements cross the boundary while drawing.
 - Swift owns the `CAMetalLayer` and passes its pointer and size.
   Rust draws into it.
-  Swift guarantees that the layer outlives the renderer.
+  Swift keeps the layer until the window is disconnected.
+- Rust reports changes with a message without content, on any thread.
+  Swift then asks for the status on the main thread; many messages at once become one.
 - Errors are typed.
   The app turns them into localised text.
-  German and English are planned.
+  All texts exist in German and English.
 
 ## Threads
 
-- Drawing runs on one dedicated render thread.
+- Each window has its own drawing thread.
+  Input only changes the view and wakes this thread, so it draws the newest view and skips the ones in between.
   The main thread never waits for decoding or export.
+  It waits only when a window is disconnected, until the current picture is finished.
 - Image decoding uses a worker pool.
-  Until a texture is ready, a lower resolution or a neutral area is shown and replaced later.
+  Until a texture is ready, the window shows the coarser one that is already loaded.
+  Without one, terrain is a neutral area and other elements are left out.
+- Packs are searched and scenes are built in the background.
 - An export uses its own render target and waits until all required textures are complete.
 
 ## Memory
@@ -73,19 +87,22 @@ A change of level, pack or option creates a new one.
 - Only the file table and metadata of packs are kept, see [DEC-006](../decisions/006-index-packs-lazily.md).
   Contents are read by position, see [DEC-014](../decisions/014-read-packs-by-position.md).
 - Textures have a fixed budget, by default one quarter of the physical memory and at most 4 GB.
+  All open windows share it equally.
   The least recently used are dropped first.
+  If the visible ones do not fit together, all of them are loaded coarser.
 - An export uses at most 2 GiB for textures.
   If the textures of a tile need more, it is drawn in several passes.
   Sizes larger than the output are not loaded.
-- The pack index is cached in the app's cache folder, keyed by path, size and modification date.
+- Planned: the pack index is cached in the app's cache folder, keyed by path, size and modification date.
 
 ## File access
 
 The user chooses pack folders and maps in system dialogs.
-The app stores security-scoped bookmarks so that access also works if the app is sandboxed later.
+The app stores bookmarks, so folders are found again after they were renamed.
+The app is not sandboxed.
 
 ## Build
 
-Cargo workspace, Swift package and a Makefile as the single entry point: core tests run on Linux and macOS, the app builds on macOS only.
+Cargo workspace, Swift package and a Makefile as the single entry point: core tests run on Linux and macOS, the app builds on macOS only, see [DEC-019](../decisions/019-swift-package-without-xcode-project.md).
 Renderer tests run without a screen, on Linux with a software Vulkan driver.
 With musl, threads have a stack too small for that driver; `.cargo/config.toml` enlarges it.
