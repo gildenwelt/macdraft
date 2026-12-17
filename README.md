@@ -70,4 +70,6 @@ Settings lie in `~/.config/macdraft`.
 macDraft is an independent project, not affiliated with or endorsed by the makers of Dungeondraft.
 Dungeondraft is a trademark of its owner and is named here only to describe compatibility.
 macDraft contains no code, shaders or artwork of the original.
+macDraft itself is under the [Anti-Capitalist Software License 1.4](LICENSE.md), see [DEC-028](docs/decisions/028-anti-capitalist-software-license.md).
+The libraries it uses keep their own licences, which are listed in the "About macDraft" window.
 Users supply their own asset packs and are responsible for the licences of those packs.

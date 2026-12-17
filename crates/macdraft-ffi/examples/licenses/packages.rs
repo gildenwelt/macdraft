@@ -40,7 +40,7 @@ https://www.apache.org/licenses/LICENSE-2.0.";
 pub struct Package {
     pub name: String,
     pub version: String,
-    license: String,
+    pub license: String,
     repository: String,
     authors: String,
     folder: PathBuf,

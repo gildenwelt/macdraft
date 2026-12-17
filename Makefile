@@ -67,6 +67,7 @@ app: framework ## Build dist/macDraft.app (macOS only)
 	mkdir -p dist/macDraft.app/Contents/MacOS dist/macDraft.app/Contents/Resources
 	cp "$$(swift build --package-path platforms/macos -c release --arch arm64 --show-bin-path)/macDraft" dist/macDraft.app/Contents/MacOS/
 	cp -R platforms/macos/Resources/*.lproj platforms/macos/Resources/*.icns platforms/macos/Resources/licenses.txt dist/macDraft.app/Contents/Resources/
+	cp LICENSE.md dist/macDraft.app/Contents/Resources/macdraft-license.txt
 	sed -e 's/@VERSION@/$(VERSION)/' -e 's/@MACOS@/$(MACOSX_DEPLOYMENT_TARGET)/' platforms/macos/Resources/Info.plist > dist/macDraft.app/Contents/Info.plist
 	codesign --force --sign - dist/macDraft.app
 	@echo "Built dist/macDraft.app"

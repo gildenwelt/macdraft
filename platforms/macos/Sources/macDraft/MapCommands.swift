@@ -61,10 +61,14 @@ struct MapCommands: Commands {
         }
     }
 
-    /// The usual window, with the licences of everything that is built in.
+    /// The usual window, with the licence of macDraft and those of everything that is built in.
     private func showAbout() {
-        let file = Bundle.main.url(forResource: "licenses", withExtension: "txt")
-        let text = file.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+        let files = [
+            Bundle.main.url(forResource: "macdraft-license", withExtension: "txt"),
+            Bundle.main.url(forResource: "licenses", withExtension: "txt"),
+        ]
+        let texts = files.compactMap { $0 }.compactMap { try? String(contentsOf: $0, encoding: .utf8) }
+        let text = texts.joined(separator: "\n\n")
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
             .foregroundColor: NSColor.labelColor,

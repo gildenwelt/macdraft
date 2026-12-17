@@ -15,6 +15,7 @@ Before 1.0.0 everything may change.
 - Choose other textures from the packs for missing ones, with the result visible on the map at once.
 - Settings and the view of each map are kept in `~/.config/macdraft`.
 - Measure the performance, in the app and on the command line.
+- macDraft is under the Anti-Capitalist Software License 1.4.
 - Command line tool to inspect maps and packs and to export maps.
 
 ### Known limits
