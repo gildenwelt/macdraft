@@ -11,6 +11,8 @@ use crate::gpu::{Gpu, TARGET_FORMAT};
 pub struct Marks {
     pub lines: Vec<[Vec2; 2]>,
     pub handles: Vec<Vec2>,
+    /// The handle that stands out.
+    pub chosen: Option<usize>,
     /// Pixels per point.
     pub density: f64,
 }
@@ -18,6 +20,7 @@ pub struct Marks {
 /// Half widths in points: dark below, bright above.
 const LINE: [(f64, [f32; 4]); 2] = [(1.5, DARK), (0.75, BRIGHT)];
 const HANDLE: [(f64, [f32; 4]); 2] = [(6.0, DARK), (4.5, BRIGHT)];
+const ACCENT: [f32; 4] = [1.0, 0.65, 0.0, 1.0];
 const DARK: [f32; 4] = [0.0, 0.0, 0.0, 0.8];
 const BRIGHT: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 
@@ -134,8 +137,10 @@ fn vertices(marks: &Marks, origin: Vec2, scale: f64, (width, height): (u32, u32)
             quad(pixel(*a), pixel(*b), false, half * marks.density, color);
         }
     }
-    for handle in &marks.handles {
+    for (number, handle) in marks.handles.iter().enumerate() {
+        let is_chosen = marks.chosen == Some(number);
         for (half, color) in HANDLE {
+            let color = if is_chosen && color == BRIGHT { ACCENT } else { color };
             quad(pixel(*handle), pixel(*handle), true, half * marks.density, color);
         }
     }

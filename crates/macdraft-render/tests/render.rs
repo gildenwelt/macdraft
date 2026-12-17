@@ -238,6 +238,25 @@ fn layers_decide_the_order() {
     assert_pixel(&fixture.draw(&map), MIDDLE, RED);
 }
 
+/// The texture must not zigzag where a path becomes narrow.
+#[test]
+fn tapered_paths_keep_the_middle_of_their_texture() {
+    let fixture = Fixture::new();
+    let path = json!([{
+        "position": "Vector2( 0, 256 )", "rotation": 0, "scale": "Vector2( 1, 1 )",
+        "edit_points": "PoolVector2Array( 0, 0, 768, 0 )", "smoothness": 1,
+        "texture": texture("objects/checks.png"), "width": 400, "layer": 200, "fade_in": false,
+        "fade_out": false, "grow": true, "shrink": true, "block_light": false, "loop": false,
+        "node_id": "5"
+    }]);
+    let image = fixture.draw(&map("paths", path));
+    // Green grows evenly across the path.
+    for x in (6..186).step_by(3) {
+        let [above, below] = [MIDDLE.1 - 1, MIDDLE.1].map(|y| i32::from(image.get_pixel(x, y)[1]));
+        assert!((above + below - 254).abs() < 24, "{above} and {below} at {x}");
+    }
+}
+
 #[test]
 fn walls_have_portals_and_wear() {
     let fixture = Fixture::new();
@@ -1231,13 +1250,17 @@ fn selected_elements_are_marked() {
         let plain = settled(renderer, &WINDOW);
         renderer.set_marks(Marks {
             lines: vec![[Vec2::new(128.0, 256.0), Vec2::new(384.0, 256.0)]],
-            handles: vec![Vec2::new(512.0, 128.0)],
+            handles: vec![Vec2::new(512.0, 128.0), Vec2::new(512.0, 384.0)],
+            chosen: Some(1),
             density: 2.0,
         });
+
         let image = settled(renderer, &WINDOW);
         for at in [(40, 63), (40, 64), (90, 64), (128, 32), (122, 32)] {
             assert_pixel(&image, at, WHITE);
         }
+        let chosen = image.get_pixel(128, 96);
+        assert!(chosen[0] > 200 && chosen[2] < 80, "{chosen:?} stands out");
         for at in [(40, 61), (40, 66), (138, 32)] {
             assert!(image.get_pixel(at.0, at.1)[1] < 80, "{at:?} is dark");
         }

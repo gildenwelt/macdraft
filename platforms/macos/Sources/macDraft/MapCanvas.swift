@@ -27,7 +27,7 @@ final class CanvasView: NSView {
     private var isSpaceDown = false
     /// Where the pointer was pressed to choose a part of the map.
     private var dragStart: CGPoint?
-    /// The pointer chooses or changes objects.
+    /// The pointer chooses or changes objects, paths and walls.
     private var isEditing = false
     private var isOverGrip = false
     /// Where the pointer is, while it is above the map.
@@ -211,7 +211,8 @@ final class CanvasView: NSView {
         }
     }
 
-    /// Control scales the object at the pointer, Option turns it.
+    /// Control changes the size of the object at the pointer or the width of the path, Option turns
+    /// the object.
     private func scrollBrush(_ event: NSEvent) {
         let isPrecise = event.hasPreciseScrollingDeltas
         let steps: Double
@@ -229,12 +230,20 @@ final class CanvasView: NSView {
         }
         guard steps != 0 else { return }
         if event.modifierFlags.contains(.control) {
-            model.changeBrush { brush in
-                let percent = (brush.scale * 100).rounded()
-                let change = percent * (pow(isPrecise ? 1.01 : 1.05, steps) - 1)
-                // Small sizes have to change as well.
+            let factor = pow(isPrecise ? 1.01 : 1.05, steps)
+            /// In whole steps. Small sizes have to change as well.
+            func scaled(_ value: Double) -> Double {
+                let value = value.rounded()
+                let change = value * (factor - 1)
                 let visible = steps > 0 ? max(change, 1) : min(change, -1)
-                brush.scale = max((percent + visible).rounded(), 1) / 100
+                return max((value + visible).rounded(), 1)
+            }
+            model.changeBrush { brush in
+                switch brush.kind {
+                case .objects: brush.scale = scaled(brush.scale * 100) / 100
+                case .paths: brush.width = scaled(brush.width * 100) / 100
+                case .walls: break
+                }
             }
         } else {
             model.changeBrush { $0.rotation += steps * (isPrecise ? 1 : 5) }
@@ -286,9 +295,21 @@ final class CanvasView: NSView {
             session.beginArea(x: at.x, y: at.y)
         } else if model.isPlacing {
             let at = pixel(event)
-            model.edit { $0.place(x: at.x, y: at.y, invert: invertsSnapping(event)) }
+            if event.clickCount > 1 && model.brush.kind != .objects {
+                // The first click has added the last point, or closed the line.
+                model.edit { $0.finishLine() }
+            } else {
+                model.edit { $0.place(x: at.x, y: at.y, invert: invertsSnapping(event)) }
+            }
         } else {
             let at = pixel(event)
+            if event.clickCount == 2 && !event.modifierFlags.contains(.shift) {
+                model.edit { $0.openPoints(x: at.x, y: at.y) }
+                // A new point can be moved at once, but a press beside it would let go of it.
+                if model.selection.showsPoints && session.grip(x: at.x, y: at.y) != .point {
+                    return
+                }
+            }
             isEditing = true
             session.press(x: at.x, y: at.y, extend: event.modifierFlags.contains(.shift))
         }
@@ -368,6 +389,7 @@ final class CanvasView: NSView {
     private static let space: UInt16 = 49
     private static let escape: UInt16 = 53
     private static let deleteKeys: Set<UInt16> = [51, 117]
+    private static let enterKeys: Set<UInt16> = [36, 76]
     /// In degrees.
     private static let turns: [String: Double] = [",": -15, ".": 15]
     /// Columns and rows for left, right, down and up.
@@ -388,6 +410,8 @@ final class CanvasView: NSView {
             session.cancelEditing()
         } else if Self.deleteKeys.contains(event.keyCode) {
             delete(nil)
+        } else if Self.enterKeys.contains(event.keyCode), session.isDrawing() {
+            model.edit { $0.finishLine() }
         } else if model.isPlacing, let turn = Self.turns[event.charactersIgnoringModifiers ?? ""] {
             model.changeBrush { $0.rotation += turn }
         } else if let (columns, rows) = Self.arrows[event.keyCode] {
@@ -399,7 +423,11 @@ final class CanvasView: NSView {
     }
 
     @objc func delete(_ sender: Any?) {
-        model.edit { $0.deleteChosen() }
+        if session.isDrawing() {
+            session.removeLastPoint()
+        } else {
+            model.edit { $0.deleteChosen() }
+        }
     }
 
     override func selectAll(_ sender: Any?) {

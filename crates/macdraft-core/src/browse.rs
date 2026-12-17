@@ -1,4 +1,4 @@
-//! Finds objects in the packs (REQ-020).
+//! Finds objects, paths and walls in the packs (REQ-020, REQ-023).
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
@@ -55,22 +55,22 @@ impl<'a> Known<'a> {
     }
 }
 
-/// Objects by the name of their pack and by path, or in the order of the given list.
-pub fn objects(library: &Library, query: &Query) -> Choices {
+/// Textures of one kind by the name of their pack and by path, or in the order of the given list.
+pub fn textures(library: &Library, kind: Category, query: &Query) -> Choices {
     let words = Words::new(&query.search);
     let mut packs: Vec<(String, &Pack)> =
         library.packs().iter().map(|p| (p.description.name.to_lowercase(), &**p)).collect();
     packs.sort_by(|(a, x), (b, y)| (a, x.id()).cmp(&(b, y.id())));
     let mut ids = HashSet::new();
-    let with_objects = packs.iter().filter(|(_, pack)| has_objects(pack) && ids.insert(pack.id()));
-    let names = with_objects
-        .map(|(_, pack)| (pack.id().to_owned(), pack.description.name.clone()))
-        .collect();
+    let fitting = packs.iter().filter(|(_, pack)| has(pack, kind) && ids.insert(pack.id()));
+    let names =
+        fitting.map(|(_, pack)| (pack.id().to_owned(), pack.description.name.clone())).collect();
     let is_wanted = |pack: &Pack| query.pack.as_deref().is_none_or(|id| id == pack.id());
     let mut choices = Choices { packs: names, ..Choices::default() };
 
     if let Some(only) = &query.only {
-        for texture in only {
+        let of_kind = |t: &&TextureRef| t.inner().and_then(Category::of) == Some(kind);
+        for texture in only.iter().filter(of_kind) {
             let Ok(pack) = library.resolve(texture, None) else {
                 choices.unavailable += 1;
                 continue;
@@ -98,26 +98,29 @@ pub fn objects(library: &Library, query: &Query) -> Choices {
         match &query.tag {
             Some(tag) => {
                 let files: BTreeSet<&String> = pack.tags.get(tag).into_iter().flatten().collect();
-                files.into_iter().filter_map(|file| object(pack, file)).for_each(&mut add);
+                files.into_iter().filter_map(|file| tagged(pack, file, kind)).for_each(&mut add);
             }
             None => {
-                let objects = pack.textures().filter(|(kind, _)| *kind == Category::Objects);
-                objects.for_each(|(_, texture)| add(texture));
+                let textures = pack.textures().filter(|(known, _)| *known == kind);
+                // Ends belong to their wall and are no walls themselves.
+                let textures =
+                    textures.filter(|(_, t)| kind != Category::Walls || !t.is_wall_end());
+                textures.for_each(|(_, texture)| add(texture));
             }
         }
     }
     choices
 }
 
-fn has_objects(pack: &Pack) -> bool {
-    pack.textures().any(|(kind, _)| kind == Category::Objects)
+fn has(pack: &Pack, kind: Category) -> bool {
+    pack.textures().any(|(known, _)| known == kind)
 }
 
-/// Tags may name files that do not exist or are no objects.
-fn object(pack: &Pack, file: &str) -> Option<TextureRef> {
+/// Tags may name files that do not exist or are of another kind.
+fn tagged(pack: &Pack, file: &str, kind: Category) -> Option<TextureRef> {
     let texture = TextureRef::new(file);
-    let is_object = texture.inner().and_then(Category::of) == Some(Category::Objects);
-    (is_object && pack.contains(file)).then_some(texture)
+    let is_of_kind = texture.inner().and_then(Category::of) == Some(kind);
+    (is_of_kind && pack.contains(file)).then_some(texture)
 }
 
 /// All tags of objects with the number of these, by name. Optionally of one pack only.
@@ -125,7 +128,8 @@ pub fn tags(library: &Library, pack: Option<&str>) -> Vec<(String, usize)> {
     let mut tags: BTreeMap<&str, HashSet<&str>> = BTreeMap::new();
     for file in library.packs().iter().filter(|p| pack.is_none_or(|id| id == p.id())) {
         for (tag, files) in &file.tags {
-            let objects = files.iter().filter(|path| object(file, path).is_some());
+            let objects =
+                files.iter().filter(|path| tagged(file, path, Category::Objects).is_some());
             tags.entry(tag).or_default().extend(objects.map(String::as_str));
         }
     }

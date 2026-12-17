@@ -16,6 +16,8 @@ Before 1.0.0 everything may change.
 - Select objects and move, turn, scale, mirror, duplicate, delete and reorder them, with undo.
 - Find objects in the packs by words, pack and tag, keep favourites, and place them on the map.
 - Recolour objects, and snap them to the grid.
+- Select and change paths and walls, also their points; doors and windows follow their wall.
+- Draw new paths and walls point by point.
 - Save maps, with a copy of the previous version next to them.
 - Write replaced textures into the map.
 - Settings and the view of each map are kept in `~/.config/macdraft`.
@@ -25,6 +27,6 @@ Before 1.0.0 everything may change.
 
 ### Known limits
 
-- Only objects can be edited, and new maps cannot be created yet.
+- Only objects, paths and walls can be edited, and new maps cannot be created yet.
 - Built-in textures of the original appear as placeholders.
 - Caves, water, materials, lights and texts have not been compared with the original.

@@ -5,6 +5,7 @@ use std::fs;
 use macdraft_core::browse::{self, Query};
 use macdraft_core::library::Library;
 use macdraft_core::map::MapFile;
+use macdraft_core::pack::Category;
 use macdraft_core::replace::Choices;
 use macdraft_core::texture::TextureRef;
 use macdraft_fixtures as fixtures;
@@ -50,7 +51,7 @@ fn objects_are_found_by_every_property() {
     for pack in library.packs() {
         assert!(pack.problems.is_empty(), "{:?}", pack.problems);
     }
-    let find = |query: Query| browse::objects(&library, &query);
+    let find = |query: Query| browse::textures(&library, Category::Objects, &query);
     let all = find(Query::default());
     assert_eq!(names(&all), ["rock.png", "Oak.png", "pine \",].png", "oak 2.png"]);
     assert_eq!(all.packs.len(), 2);
@@ -112,4 +113,17 @@ fn maps_tell_what_new_objects_look_like() {
     assert_eq!(changed.issues, plain.issues);
     map["header"]["editor_state"]["color_palettes"]["object_custom_colors"] = "red".into();
     assert_eq!(read(&map).issues.len(), plain.issues.len() + 1);
+}
+
+#[test]
+fn every_kind_is_found_on_its_own() {
+    let folder = tempfile::tempdir().unwrap();
+    fs::write(folder.path().join("a.dungeondraft_pack"), fixtures::sample_pack()).unwrap();
+    let library = Library::scan(&[folder.path()]);
+    let found = |kind| {
+        let found = browse::textures(&library, kind, &Query::default()).textures;
+        found.into_iter().map(|choice| choice.texture.path().to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(found(Category::Walls), [fixtures::texture("walls/brick.png")], "without its end");
+    assert_eq!(found(Category::Paths), [fixtures::texture("paths/road.png")]);
 }

@@ -7,9 +7,9 @@ final class MapModel: ObservableObject {
     let session: MapSession
     let info: MapInfo
     @Published private(set) var status: SessionStatus
-    /// The chosen objects (REQ-018).
-    @Published private(set) var selection: ChosenObjects
-    /// What new objects look like (REQ-020).
+    /// The chosen objects, paths and walls (REQ-018, REQ-022).
+    @Published private(set) var selection: ChosenElements
+    /// What new objects, paths and walls look like (REQ-020, REQ-023).
     @Published private(set) var brush: Brush
     /// Grows with every change of the map.
     @Published private(set) var edits = 0
@@ -38,7 +38,7 @@ final class MapModel: ObservableObject {
             }
         }
     }
-    /// The chosen objects next to the map.
+    /// What is chosen, next to the map.
     @Published var showsSelection = false {
         didSet {
             if showsSelection {
@@ -117,7 +117,7 @@ final class MapModel: ObservableObject {
         refresh()
     }
 
-    /// An object is at the pointer.
+    /// An object is at the pointer, or a path or wall is being drawn.
     var isPlacing: Bool { brush.texture != nil }
 
     func startPlacing(_ texture: String) {
@@ -129,7 +129,7 @@ final class MapModel: ObservableObject {
 
     func stopPlacing() {
         guard isPlacing else { return }
-        session.cancelEditing()
+        session.stopPlacing()
         refresh()
     }
 

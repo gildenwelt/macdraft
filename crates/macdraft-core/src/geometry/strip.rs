@@ -16,6 +16,8 @@ pub struct StripVertex {
     pub along: f64,
     /// 0 on the left side, 1 on the right side.
     pub across: f64,
+    /// Width of the strip at this place, as a share of its largest width.
+    pub taper: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -38,6 +40,7 @@ struct Corner {
     /// Points that fill the gap on the outer side, and the point they are connected to.
     fill: Vec<Vec2>,
     hub: End,
+    half: f64,
     /// Position of the hub and of the outer side across the strip.
     across: [f64; 2],
 }
@@ -72,6 +75,8 @@ pub fn strip(points: &[Vec2], widths: &[f64], closed: bool, joint: Joint) -> Str
         let room = length(before).min(length(i));
         corner(at(i), direction(before), direction(i), room, joint)
     };
+    let widest = line.iter().map(|(_, half)| *half).fold(0.0, f64::max);
+    let taper = |half: f64| if widest > 0.0 { half / widest } else { 1.0 };
     let first = closed.then(|| corner(0, count - 1));
     let mut start = first.as_ref().map_or_else(|| cap(0, 0), |c| c.after);
     for i in 0..count {
@@ -81,9 +86,9 @@ pub fn strip(points: &[Vec2], widths: &[f64], closed: bool, joint: Joint) -> Str
         let own = (!is_last).then(|| corner(i + 1, i));
         let next = own.as_ref().or(first.as_ref());
         let end = next.map_or_else(|| cap(i + 1, i), |c| c.before);
-        out.quad(start, along, end);
+        out.quad((start, taper(at(i).1)), along, (end, taper(at(i + 1).1)));
         if let Some(next) = next {
-            out.fan(next);
+            out.fan(next, taper(next.half));
             start = next.after;
         }
     }
@@ -109,6 +114,7 @@ fn corner(
         after: sides(after),
         fill: Vec::new(),
         hub: (point, 0.0),
+        half,
         across: [0.5, 1.0 - inner as f64],
     };
     let middle = (before.left() + after.left()).normalized();
@@ -146,28 +152,28 @@ fn corner(
 }
 
 impl Strip {
-    fn push(&mut self, position: Vec2, along: f64, across: f64) -> u32 {
-        self.vertices.push(StripVertex { position, along, across });
+    fn push(&mut self, position: Vec2, along: f64, across: f64, taper: f64) -> u32 {
+        self.vertices.push(StripVertex { position, along, across, taper });
         (self.vertices.len() - 1) as u32
     }
 
-    fn quad(&mut self, start: [End; 2], along: f64, end: [End; 2]) {
-        let a = self.push(start[0].0, along + start[0].1, 0.0);
-        let b = self.push(start[1].0, along + start[1].1, 1.0);
-        let c = self.push(end[0].0, self.length + end[0].1, 0.0);
-        let d = self.push(end[1].0, self.length + end[1].1, 1.0);
+    fn quad(&mut self, (start, first): ([End; 2], f64), along: f64, (end, last): ([End; 2], f64)) {
+        let a = self.push(start[0].0, along + start[0].1, 0.0, first);
+        let b = self.push(start[1].0, along + start[1].1, 1.0, first);
+        let c = self.push(end[0].0, self.length + end[0].1, 0.0, last);
+        let d = self.push(end[1].0, self.length + end[1].1, 1.0, last);
         self.indices.extend([a, c, b, b, c, d]);
     }
 
-    fn fan(&mut self, corner: &Corner) {
+    fn fan(&mut self, corner: &Corner, taper: f64) {
         if corner.fill.len() < 2 {
             return;
         }
         let [hub, outer] = corner.across;
-        let hub = self.push(corner.hub.0, self.length + corner.hub.1, hub);
-        let mut last = self.push(corner.fill[0], self.length, outer);
+        let hub = self.push(corner.hub.0, self.length + corner.hub.1, hub, taper);
+        let mut last = self.push(corner.fill[0], self.length, outer, taper);
         for point in &corner.fill[1..] {
-            let next = self.push(*point, self.length, outer);
+            let next = self.push(*point, self.length, outer, taper);
             self.indices.extend([hub, last, next]);
             last = next;
         }
@@ -195,6 +201,20 @@ mod tests {
         assert_eq!((strip.vertices.len(), strip.length), (4, 100.0));
         let first = strip.vertices[0];
         assert_eq!((first.position, first.across), (Vec2::new(0.0, -5.0), 0.0));
+    }
+
+    #[test]
+    fn tapered_ends_are_known() {
+        let points = [0.0, 10.0, 20.0, 30.0].map(|x| Vec2::new(x, x * x / 50.0));
+        let tapers = |widths: &[f64]| {
+            let strip = strip(&points, widths, false, Joint::Bevel);
+            let vertices = strip.vertices.iter().map(|v| v.taper);
+            vertices.collect::<Vec<_>>()
+        };
+        assert!(tapers(&[8.0; 4]).iter().all(|taper| *taper == 1.0));
+        assert!(tapers(&[0.0; 4]).iter().all(|taper| *taper == 1.0));
+        let tapers = tapers(&[0.0, 4.0, 8.0, 8.0]);
+        assert_eq!((tapers[0], tapers[2], tapers[tapers.len() - 1]), (0.0, 0.5, 1.0));
     }
 
     #[test]

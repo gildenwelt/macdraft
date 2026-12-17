@@ -1,13 +1,54 @@
-//! Finds objects below the pointer (REQ-018).
+//! Finds elements below the pointer (REQ-018, REQ-022).
 
-use crate::map::{Level, Object};
+use crate::geometry;
+use crate::map::{Element, Level, Object, Path, Place, Wall, WallKind};
 use crate::scene::{self, Assets};
 use crate::variant::Vec2;
 
-/// Objects that can be chosen.
-pub fn choosable(level: &Level) -> impl DoubleEndedIterator<Item = &Object> {
-    let is_visible = |o: &&Object| o.texture.as_ref().is_some_and(|t| !t.is_null());
-    level.objects.iter().filter(|o| !o.common.locked).filter(is_visible)
+/// Elements that can be chosen.
+pub fn choosable(level: &Level) -> impl DoubleEndedIterator<Item = Element<'_>> {
+    level.elements().filter(|element| {
+        let is_visible = match element {
+            // Without a texture walls show a placeholder.
+            Element::Wall(wall) => wall.texture.is_some(),
+            _ => element.texture().is_some_and(|texture| !texture.is_null()),
+        };
+        is_visible && !element.common().locked
+    })
+}
+
+/// Lines that show the shape of an element, and whether they are closed.
+pub fn outline(element: Element, assets: &dyn Assets) -> (Vec<Vec2>, bool) {
+    match element {
+        Element::Path(path) => (path_line(path), path.closed),
+        Element::Object(object) => (corners(object, assets).to_vec(), true),
+        Element::Wall(wall) => (wall.points.clone(), wall.closed),
+    }
+}
+
+/// Upper left and lower right corner of the area of an element.
+pub fn bounds(element: Element, assets: &dyn Assets) -> Option<(Vec2, Vec2)> {
+    let reach = match element {
+        Element::Path(path) => path.width / 2.0,
+        Element::Object(_) => 0.0,
+        Element::Wall(wall) => wall_height(wall, assets) / 2.0,
+    };
+    let reach = Vec2::new(reach, reach);
+    let points = outline(element, assets).0.into_iter().map(|p| (p - reach, p + reach));
+    points.reduce(|(low, high), (a, b)| {
+        let low = Vec2::new(low.x.min(a.x), low.y.min(a.y));
+        (low, Vec2::new(high.x.max(b.x), high.y.max(b.y)))
+    })
+}
+
+/// The middle of a path as it is drawn.
+fn path_line(path: &Path) -> Vec<Vec2> {
+    geometry::smooth(&path.map_points(), path.smoothness, path.closed)
+}
+
+fn wall_height(wall: &Wall, assets: &dyn Assets) -> f64 {
+    let size = wall.texture.as_ref().and_then(|texture| assets.size(texture));
+    size.map_or(scene::MISSING_STRIP.y, |(_, height)| f64::from(height))
 }
 
 /// Corners of the image of an object, clockwise from the upper left one of the image.
@@ -25,12 +66,39 @@ fn size(object: &Object, assets: &dyn Assets) -> Vec2 {
     })
 }
 
-/// The place in the list of the topmost object whose picture is at most `tolerance` away.
-pub fn at(level: &Level, assets: &dyn Assets, point: Vec2, tolerance: f64) -> Option<usize> {
-    let mut objects: Vec<&Object> = choosable(level).collect();
-    // Stable: within a layer the order of the list counts.
-    objects.sort_by_key(|object| object.layer);
-    objects.into_iter().rev().find(|o| is_hit(o, assets, point, tolerance)).map(|o| o.at)
+/// The topmost element whose picture is at most `tolerance` away.
+pub fn at(level: &Level, assets: &dyn Assets, point: Vec2, tolerance: f64) -> Option<Place> {
+    let mut elements: Vec<Element> = choosable(level).collect();
+    // Stable: within a layer the order of the kinds and of the list counts.
+    elements.sort_by_key(|element| match element {
+        Element::Wall(wall) if wall.kind == WallKind::Building => scene::layer::WALLS,
+        Element::Wall(_) => scene::layer::LOW_WALLS,
+        _ => element.layer().unwrap_or_default(),
+    });
+    let is_hit = |element: &Element| match *element {
+        Element::Object(object) => is_hit(object, assets, point, tolerance),
+        Element::Path(path) => {
+            let line = path_line(path);
+            let widths = geometry::tapered_widths(line.len(), path.width, path.grow, path.shrink);
+            is_near(&line, &widths, path.closed, point, tolerance)
+        }
+        Element::Wall(wall) => {
+            let widths = vec![wall_height(wall, assets); wall.points.len()];
+            is_near(&wall.points, &widths, wall.closed, point, tolerance)
+        }
+    };
+    elements.into_iter().rev().find(is_hit).map(|element| element.place())
+}
+
+fn is_near(line: &[Vec2], widths: &[f64], closed: bool, point: Vec2, tolerance: f64) -> bool {
+    let count = if closed { line.len() } else { line.len().saturating_sub(1) };
+    (0..count).any(|i| {
+        let next = (i + 1) % line.len();
+        let along = line[next] - line[i];
+        let share = ((point - line[i]).dot(along) / along.dot(along).max(1e-9)).clamp(0.0, 1.0);
+        let width = widths[i] + (widths[next] - widths[i]) * share;
+        (line[i] + along * share - point).length() <= width / 2.0 + tolerance
+    })
 }
 
 fn is_hit(object: &Object, assets: &dyn Assets, point: Vec2, tolerance: f64) -> bool {
@@ -67,10 +135,14 @@ fn is_hit(object: &Object, assets: &dyn Assets, point: Vec2, tolerance: f64) -> 
     is_inside
 }
 
-/// All objects that lie completely between two corners.
-pub fn within(level: &Level, assets: &dyn Assets, a: Vec2, b: Vec2) -> Vec<usize> {
+/// All elements that lie completely between two corners. Of paths and walls their line counts.
+pub fn within(level: &Level, assets: &dyn Assets, a: Vec2, b: Vec2) -> Vec<Place> {
     let (low, high) =
         (Vec2::new(a.x.min(b.x), a.y.min(b.y)), Vec2::new(a.x.max(b.x), a.y.max(b.y)));
     let is_within = |p: &Vec2| p.x >= low.x && p.y >= low.y && p.x <= high.x && p.y <= high.y;
-    choosable(level).filter(|o| corners(o, assets).iter().all(is_within)).map(|o| o.at).collect()
+    let elements = choosable(level).filter(|element| {
+        let line = outline(*element, assets).0;
+        !line.is_empty() && line.iter().all(is_within)
+    });
+    elements.map(|element| element.place()).collect()
 }

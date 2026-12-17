@@ -7,7 +7,7 @@ Objects from the packs can be found and placed on the map.
 - A library next to the map shows all objects with a picture; O opens and closes it.
 - They are found by words from name, folder or pack, by pack and by tag.
   All conditions apply together.
-- Instead of all objects the library shows those of this map with frequent ones first, the 100 placed last, or favourites.
+- Instead of all objects the library shows those of this map with frequent ones first, the 100 of each kind placed last, or favourites.
   If such an object is in no known pack, the library tells how many are not available.
 - After a click on an object it appears half transparent at the pointer.
   Each click on the map places one, until Escape.
@@ -24,6 +24,8 @@ Objects from the packs can be found and placed on the map.
   Their pack is added to the list of the map if it is not there yet.
 - The map can be moved and zoomed while placing, with the wheel alone and with Command.
 - The object at the pointer is neither saved nor exported.
+
+Paths and walls are described in [REQ-023](023-draw-paths-and-walls.md).
 
 Not included yet: scattering several objects, random choice, changing the palette.
 

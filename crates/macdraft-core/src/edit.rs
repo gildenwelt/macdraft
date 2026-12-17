@@ -1,5 +1,7 @@
-//! Changes of a map and their opposites (REQ-018, DEC-030). An edit replaces single values of the
+//! Changes of a map and their opposites (REQ-018, REQ-022, DEC-030). An edit replaces single values of the
 //! document, everything else stays as it is in the file.
+
+mod shape;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{PI, TAU};
@@ -7,13 +9,15 @@ use std::f64::consts::{PI, TAU};
 use serde_json::{Map, Number, Value};
 
 use crate::library::Library;
-use crate::map::{Level, MapFile, Object, Placement};
+use crate::map::{
+    Element, Joint, Level, List, MapFile, Object, Path, Place, Placement, Portal, Wall, WallKind,
+};
 use crate::replace::Replaced;
 use crate::texture::{Source, TextureRef};
 use crate::variant::{self, Color, Vec2};
+pub use shape::{least, nearest, PointChange, WIDTHS};
 
-/// Places of objects in the list of their level.
-pub type Places = Vec<usize>;
+pub type Places = Vec<Place>;
 
 /// Farther away nothing can be found again.
 const MAX_POSITION: f64 = 900_000.0;
@@ -21,8 +25,8 @@ const SCALES: std::ops::RangeInclusive<f64> = 0.01..=100.0;
 
 #[derive(Debug, Clone, PartialEq)]
 enum Change {
-    /// An object is replaced, inserted or, without a new value, removed.
-    Object { level: u32, at: usize, before: Option<Value>, after: Option<Value> },
+    /// An element is replaced, inserted or, without a new value, removed.
+    Element { level: u32, place: Place, before: Option<Value>, after: Option<Value> },
     /// Any other value, with its keys from the top.
     Value { path: Vec<String>, before: Option<Value>, after: Option<Value> },
 }
@@ -41,8 +45,8 @@ impl Edit {
     /// The edit that takes this one back.
     pub fn opposite(&self) -> Self {
         let changes = self.changes.iter().rev().cloned().map(|change| match change {
-            Change::Object { level, at, before, after } => {
-                Change::Object { level, at, before: after, after: before }
+            Change::Element { level, place, before, after } => {
+                Change::Element { level, place, before: after, after: before }
             }
             Change::Value { path, before, after } => {
                 Change::Value { path, before: after, after: before }
@@ -51,31 +55,29 @@ impl Edit {
         Self { changes: changes.collect() }
     }
 
-    /// Whether the typed view of everything but objects stays the same.
-    pub fn is_for_objects(&self) -> bool {
-        self.changes.iter().all(|change| match change {
-            Change::Object { .. } => true,
-            Change::Value { path, .. } => {
-                matches!(&path[..], [world, key] if world == "world" && COUNTERS.contains(&key.as_str()))
+    /// The lists of elements that change, with their levels. Nothing if anything else changes in the
+    /// typed view.
+    pub fn lists(&self) -> Option<BTreeSet<(u32, List)>> {
+        let mut lists = BTreeSet::new();
+        for change in &self.changes {
+            match change {
+                Change::Element { level, place, .. } => _ = lists.insert((*level, place.list)),
+                Change::Value { path, .. } => match &path[..] {
+                    [world, key] if world == "world" && COUNTERS.contains(&key.as_str()) => {}
+                    _ => return None,
+                },
             }
-        })
-    }
-
-    pub(crate) fn levels(&self) -> BTreeSet<u32> {
-        let levels = self.changes.iter().filter_map(|change| match change {
-            Change::Object { level, .. } => Some(*level),
-            Change::Value { .. } => None,
-        });
-        levels.collect()
+        }
+        Some(lists)
     }
 
     /// Returns `false` if the document is not the one the edit was made for. It may then be changed
     /// in part.
     pub(crate) fn apply_to(&self, document: &mut Value) -> bool {
         self.changes.iter().all(|change| match change {
-            Change::Object { level, at, before, after } => {
+            Change::Element { level, place: Place { list, at }, before, after } => {
                 let level = document["world"]["levels"].get_mut(level.to_string());
-                let list = level.and_then(|level| level.get_mut("objects")?.as_array_mut());
+                let list = level.and_then(|level| level.get_mut(list.key())?.as_array_mut());
                 let Some(list) = list else { return false };
                 if before.is_some() && list.get(*at) != before.as_ref() || *at > list.len() {
                     return false;
@@ -151,6 +153,10 @@ impl Motion {
         Self { shift: by, ..Self::NONE }
     }
 
+    fn is_shift(&self) -> bool {
+        self.angle == 0.0 && self.factor == 1.0
+    }
+
     pub fn point(&self, point: Vec2) -> Vec2 {
         ((point - self.center) * self.factor).rotated(self.angle) + self.center + self.shift
     }
@@ -165,14 +171,10 @@ impl Motion {
         } else {
             1.0
         };
-        let limit = |value: f64| value.clamp(-MAX_POSITION, MAX_POSITION);
-        let position = self.point(placement.position);
-        let is_finite = position.x.is_finite() && position.y.is_finite() && self.angle.is_finite();
-        if !is_finite {
-            return placement.clone();
-        }
+        let position = limited(self.point(placement.position)).filter(|_| self.angle.is_finite());
+        let Some(position) = position else { return placement.clone() };
         Placement {
-            position: Vec2::new(limit(position.x), limit(position.y)),
+            position,
             rotation: if self.angle == 0.0 {
                 placement.rotation
             } else {
@@ -181,6 +183,13 @@ impl Motion {
             scale: placement.scale * factor,
         }
     }
+}
+
+/// Within what can be found again. Nothing if it is not a position at all.
+fn limited(position: Vec2) -> Option<Vec2> {
+    let limit = |value: f64| value.clamp(-MAX_POSITION, MAX_POSITION);
+    let is_finite = position.x.is_finite() && position.y.is_finite();
+    is_finite.then(|| Vec2::new(limit(position.x), limit(position.y)))
 }
 
 /// The same angle between minus and plus half a turn.
@@ -203,13 +212,47 @@ fn vector(value: Vec2) -> Value {
     Value::String(Vec2::new(value.x + 0.0, value.y + 0.0).to_text())
 }
 
+fn vectors(points: &[Vec2]) -> Value {
+    let points: Vec<Vec2> = points.iter().map(|p| Vec2::new(p.x + 0.0, p.y + 0.0)).collect();
+    Value::String(Vec2::list_to_text(&points))
+}
+
 /// Writes only what is different.
-fn place(object: &mut Map<String, Value>, before: &Placement, after: &Placement) {
-    let mut set = |key: &str, before: Value, after: Value| {
-        if before != after {
-            object.insert(key.to_owned(), after);
+fn set(fields: &mut Map<String, Value>, key: &str, before: Value, after: Value) {
+    if before != after {
+        fields.insert(key.to_owned(), after);
+    }
+}
+
+fn set_path(fields: &mut Map<String, Value>, before: &Path, after: &Path) {
+    set_placement(fields, &before.placement, &after.placement);
+    let (old, new) = (vectors(&before.edit_points), vectors(&after.edit_points));
+    set(fields, "edit_points", old, new);
+    set(fields, "width", number(before.width), number(after.width));
+}
+
+fn set_wall(fields: &mut Map<String, Value>, before: &Wall, after: &Wall) {
+    set(fields, "points", vectors(&before.points), vectors(&after.points));
+    set(fields, "loop", before.closed.into(), after.closed.into());
+    let Some(Value::Array(list)) = fields.get_mut("portals") else { return };
+    for (before, after) in before.portals.iter().zip(&after.portals) {
+        if let Some(Value::Object(fields)) = list.get_mut(after.at) {
+            set_portal(fields, before, after);
         }
-    };
+    }
+}
+
+fn set_portal(fields: &mut Map<String, Value>, before: &Portal, after: &Portal) {
+    set_placement(fields, &before.placement, &after.placement);
+    set(fields, "direction", vector(before.direction), vector(after.direction));
+    if fields.contains_key("point_index") {
+        set(fields, "point_index", before.point_index.into(), after.point_index.into());
+    }
+    set(fields, "wall_distance", number(before.wall_distance), number(after.wall_distance));
+}
+
+fn set_placement(object: &mut Map<String, Value>, before: &Placement, after: &Placement) {
+    let mut set = |key: &str, before, after| set(object, key, before, after);
     set("position", vector(before.position), vector(after.position));
     set("rotation", number(before.rotation), number(after.rotation));
     set("scale", vector(before.scale), vector(after.scale));
@@ -226,14 +269,112 @@ pub struct NewObject {
     pub color: Option<Color>,
 }
 
-/// Builds edits for chosen objects of a level.
+/// A path or wall that does not exist yet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewLine {
+    pub list: List,
+    pub texture: TextureRef,
+    /// On the map.
+    pub points: Vec<Vec2>,
+    pub closed: bool,
+    pub style: LineStyle,
+}
+
+/// Looks of a path or wall. Each of them uses only a part of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LineStyle {
+    pub width: f64,
+    pub smoothness: f64,
+    pub layer: i32,
+    pub fade_in: bool,
+    pub fade_out: bool,
+    pub grow: bool,
+    pub shrink: bool,
+    pub joint: Joint,
+    pub shadow: bool,
+    pub color: Color,
+}
+
+impl NewLine {
+    /// The path for the display and for writing it. Nothing if it has too few points.
+    pub fn path(&self) -> Option<Path> {
+        let points = self.usable_points()?;
+        let style = &self.style;
+        let position = points[0];
+        Some(Path {
+            at: usize::MAX,
+            common: Default::default(),
+            placement: Placement { position, rotation: 0.0, scale: Vec2::new(1.0, 1.0) },
+            edit_points: points.iter().map(|point| *point - position).collect(),
+            smoothness: style.smoothness.clamp(0.0, 1.0),
+            texture: Some(self.texture.clone()),
+            width: style.width.clamp(*WIDTHS.start(), *WIDTHS.end()),
+            layer: style.layer,
+            fade_in: style.fade_in,
+            fade_out: style.fade_out,
+            grow: style.grow,
+            shrink: style.shrink,
+            block_light: false,
+            closed: self.closed,
+            opacity: 1.0,
+        })
+    }
+
+    pub fn wall(&self) -> Option<Wall> {
+        Some(Wall {
+            at: usize::MAX,
+            common: Default::default(),
+            points: self.usable_points()?,
+            texture: Some(self.texture.clone()),
+            color: self.style.color,
+            closed: self.closed,
+            kind: WallKind::Manual,
+            joint: self.style.joint,
+            normalize_uv: true,
+            shadow: self.style.shadow,
+            portals: Vec::new(),
+            opacity: 1.0,
+        })
+    }
+
+    fn usable_points(&self) -> Option<Vec<Vec2>> {
+        let is_usable = self.style.width.is_finite() && self.style.smoothness.is_finite();
+        let points: Option<Vec<Vec2>> = self.points.iter().map(|p| limited(*p)).collect();
+        let mut points = points.filter(|_| is_usable)?;
+        points.dedup();
+        (points.len() >= least(self.closed)).then_some(points)
+    }
+}
+
+/// A single value of paths and walls. Elements that do not have it stay as they are.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Property {
+    Width(f64),
+    Smoothness(f64),
+    FadeIn(bool),
+    FadeOut(bool),
+    Grow(bool),
+    Shrink(bool),
+    Closed(bool),
+    Joint(Joint),
+}
+
+fn joint_number(joint: Joint) -> i32 {
+    match joint {
+        Joint::Sharp => 0,
+        Joint::Bevel => 1,
+        Joint::Round => 2,
+    }
+}
+
+/// Builds edits for chosen elements of a level.
 pub struct Editor<'a> {
     map: &'a MapFile,
     level: &'a Level,
-    list: &'a [Value],
+    document: &'a Value,
 }
 
-/// Order of objects within their layer.
+/// Order of elements within their layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Order {
     Front,
@@ -242,87 +383,199 @@ pub enum Order {
 
 impl<'a> Editor<'a> {
     pub fn new(map: &'a MapFile, level: u32) -> Option<Self> {
-        let list = map.document()["world"]["levels"].get(level.to_string())?;
-        let list = list.get("objects")?.as_array()?;
+        let document = map.document()["world"]["levels"].get(level.to_string())?;
         let level = map.world.levels.iter().find(|l| l.index == level)?;
-        Some(Self { map, level, list })
+        Some(Self { map, level, document })
     }
 
-    /// Chosen objects that may be changed, in the order of the list.
-    fn chosen(&self, places: &[usize]) -> impl Iterator<Item = (&'a Object, &'a Value)> + 'a {
-        let places: BTreeSet<usize> = places.iter().copied().collect();
-        let (level, list) = (self.level, self.list);
-        let objects = level.objects.iter().filter(move |o| places.contains(&o.at));
-        objects.filter(|o| !o.common.locked).filter_map(|o| Some((o, list.get(o.at)?)))
+    fn list(&self, list: List) -> &'a [Value] {
+        self.document.get(list.key()).and_then(Value::as_array).map_or(&[], Vec::as_slice)
     }
 
-    /// Changes the fields of every chosen object.
-    fn each(&self, places: &[usize], change: impl Fn(&Object, &mut Map<String, Value>)) -> Edit {
+    /// Chosen elements that may be changed, in the order of their places.
+    fn chosen(&self, places: &[Place]) -> impl Iterator<Item = (Element<'a>, &'a Value)> {
+        let places: BTreeSet<Place> = places.iter().copied().collect();
+        let lists = List::ALL.map(|list| self.list(list));
+        let elements = self.level.elements().filter(move |e| places.contains(&e.place()));
+        elements.filter(|e| !e.common().locked).filter_map(move |e| {
+            let Place { list, at } = e.place();
+            let list = List::ALL.iter().position(|known| *known == list)?;
+            Some((e, lists[list].get(at)?))
+        })
+    }
+
+    /// Those whose place and shape may be changed as well.
+    fn movable(&self, places: &[Place]) -> impl Iterator<Item = (Element<'a>, &'a Value)> {
+        self.chosen(places).filter(|(element, _)| !element.is_fixed())
+    }
+
+    /// Changes the fields of every chosen element.
+    fn each(&self, places: &[Place], change: impl Fn(Element, &mut Map<String, Value>)) -> Edit {
         let mut changes = Vec::new();
-        for (object, value) in self.chosen(places) {
+        for (element, value) in self.chosen(places) {
             let mut after = value.clone();
-            change(object, after.as_object_mut().expect("only objects can be read"));
+            change(element, after.as_object_mut().expect("only objects can be read"));
             if after != *value {
-                let (level, at) = (self.level.index, object.at);
-                changes.push(Change::Object {
-                    level,
-                    at,
-                    before: Some(value.clone()),
-                    after: Some(after),
-                });
+                let (level, place) = (self.level.index, element.place());
+                let before = Some(value.clone());
+                changes.push(Change::Element { level, place, before, after: Some(after) });
             }
         }
         Edit { changes }
     }
 
-    pub fn transform(&self, places: &[usize], motion: &Motion) -> Edit {
-        self.each(places, |object, fields| {
-            place(fields, &object.placement, &motion.placement(&object.placement));
+    fn insertion(&self, place: Place, value: Value) -> Change {
+        Change::Element { level: self.level.index, place, before: None, after: Some(value) }
+    }
+
+    fn removal(&self, place: Place, value: &Value) -> Change {
+        let before = Some(value.clone());
+        Change::Element { level: self.level.index, place, before, after: None }
+    }
+
+    pub fn transform(&self, places: &[Place], motion: &Motion) -> Edit {
+        self.each(places, |element, fields| match element {
+            _ if element.is_fixed() => {}
+            Element::Path(path) => set_path(fields, path, &path.moved(motion)),
+            Element::Object(Object { placement, .. }) => {
+                set_placement(fields, placement, &motion.placement(placement));
+            }
+            Element::Wall(wall) => set_wall(fields, wall, &wall.moved(motion)),
         })
     }
 
     /// Mirrors left and right around a vertical line.
-    pub fn mirror(&self, places: &[usize], line: f64) -> Edit {
-        self.each(places, |object, fields| {
-            let before = &object.placement;
-            let mirror = !object.mirror;
-            let width = before.scale.x.abs();
-            let after = Placement {
-                position: Vec2::new(2.0 * line - before.position.x, before.position.y),
-                rotation: -before.rotation,
-                // The sign says the same as `mirror`.
-                scale: Vec2::new(if mirror { -width } else { width }, before.scale.y),
-            };
-            place(fields, before, &after);
-            fields.insert("mirror".into(), mirror.into());
+    pub fn mirror(&self, places: &[Place], line: f64) -> Edit {
+        self.each(places, |element, fields| match element {
+            _ if element.is_fixed() => {}
+            Element::Path(path) => set_path(fields, path, &path.mirrored(line)),
+            Element::Wall(wall) => set_wall(fields, wall, &wall.mirrored(line)),
+            Element::Object(object) => {
+                let before = &object.placement;
+                let mirror = !object.mirror;
+                let width = before.scale.x.abs();
+                let after = Placement {
+                    position: Vec2::new(2.0 * line - before.position.x, before.position.y),
+                    rotation: -before.rotation,
+                    // The sign says the same as `mirror`.
+                    scale: Vec2::new(if mirror { -width } else { width }, before.scale.y),
+                };
+                set_placement(fields, before, &after);
+                fields.insert("mirror".into(), mirror.into());
+            }
         })
     }
 
-    pub fn set_layer(&self, places: &[usize], layer: i32) -> Edit {
-        self.each(places, |object, fields| {
-            if object.layer != layer {
+    /// Changes one point of a path or wall.
+    pub fn change_point(&self, place: Place, change: &PointChange) -> Edit {
+        self.each(&[place], |element, fields| match element {
+            _ if element.is_fixed() => {}
+            Element::Path(path) => {
+                if let Some(after) = path.with_change(change) {
+                    set_path(fields, path, &after);
+                }
+            }
+            Element::Wall(wall) => {
+                if let Some(after) = wall.with_change(change) {
+                    set_wall(fields, wall, &after);
+                }
+            }
+            Element::Object(_) => {}
+        })
+    }
+
+    pub fn set(&self, places: &[Place], property: &Property) -> Edit {
+        self.each(places, |element, fields| {
+            let mut put = |key: &str, before: Value, after: Value| set(fields, key, before, after);
+            match (element, property) {
+                (Element::Path(path), Property::Width(width)) if width.is_finite() => {
+                    let width = width.clamp(*WIDTHS.start(), *WIDTHS.end());
+                    put("width", number(path.width), number(width));
+                }
+                (Element::Path(path), Property::Smoothness(value)) if value.is_finite() => {
+                    put("smoothness", number(path.smoothness), number(value.clamp(0.0, 1.0)));
+                }
+                (Element::Path(path), Property::FadeIn(on)) => {
+                    put("fade_in", path.fade_in.into(), (*on).into());
+                }
+                (Element::Path(path), Property::FadeOut(on)) => {
+                    put("fade_out", path.fade_out.into(), (*on).into());
+                }
+                (Element::Path(path), Property::Grow(on)) => {
+                    put("grow", path.grow.into(), (*on).into());
+                }
+                (Element::Path(path), Property::Shrink(on)) => {
+                    put("shrink", path.shrink.into(), (*on).into());
+                }
+                (Element::Path(path), Property::Closed(on)) => {
+                    if path.edit_points.len() >= least(*on) {
+                        put("loop", path.closed.into(), (*on).into());
+                    }
+                }
+                (Element::Wall(wall), Property::Closed(on)) if !element.is_fixed() => {
+                    if let Some(after) = wall.with_closed(*on) {
+                        set_wall(fields, wall, &after);
+                    }
+                }
+                (Element::Wall(wall), Property::Joint(joint)) => {
+                    let (before, after) = (joint_number(wall.joint), joint_number(*joint));
+                    put("joint", before.into(), after.into());
+                }
+                _ => {}
+            }
+        })
+    }
+
+    /// For elements of the same kind as the texture. Objects keep theirs, because their colour
+    /// depends on it.
+    pub fn set_texture(&self, library: &Library, places: &[Place], texture: &TextureRef) -> Edit {
+        let mut edit = self.each(places, |element, fields| {
+            let list = element.place().list;
+            if list != List::Objects && List::of(texture) == Some(list) {
+                fields.insert("texture".into(), texture.path().into());
+            }
+        });
+        if !edit.is_empty() {
+            edit.changes.extend(list_packs(self.map, library, [texture]));
+        }
+        edit
+    }
+
+    pub fn set_layer(&self, places: &[Place], layer: i32) -> Edit {
+        self.each(places, |element, fields| {
+            if element.layer().is_some_and(|known| known != layer) {
                 fields.insert("layer".into(), layer.into());
             }
         })
     }
 
-    pub fn set_shadow(&self, places: &[usize], shadow: bool) -> Edit {
-        self.each(places, |object, fields| {
-            if object.shadow != shadow {
+    pub fn set_shadow(&self, places: &[Place], shadow: bool) -> Edit {
+        self.each(places, |element, fields| {
+            let known = match element {
+                Element::Path(_) => return,
+                Element::Object(object) => object.shadow,
+                Element::Wall(wall) => wall.shadow,
+            };
+            if known != shadow {
                 fields.insert("shadow".into(), shadow.into());
             }
         })
     }
 
-    pub fn set_color(&self, places: &[usize], color: Color) -> Edit {
-        self.each(places, |object, fields| {
-            if object.custom_color == Some(color) {
-                return;
+    pub fn set_color(&self, places: &[Place], color: Color) -> Edit {
+        self.each(places, |element, fields| match element {
+            Element::Path(_) => {}
+            Element::Wall(wall) => {
+                set(fields, "color", wall.color.to_text().into(), color.to_text().into());
             }
-            // Where the original has it.
-            let end = fields.len();
-            let at = fields.keys().position(|key| key == "custom_color" || key == "node_id");
-            fields.shift_insert(at.unwrap_or(end), "custom_color".into(), color.to_text().into());
+            Element::Object(object) if object.custom_color == Some(color) => {}
+            Element::Object(_) => {
+                // Where the original has it.
+                let end = fields.len();
+                let at = fields.keys().position(|key| key == "custom_color" || key == "node_id");
+                let color = color.to_text().into();
+                fields.shift_insert(at.unwrap_or(end), "custom_color".into(), color);
+            }
         })
     }
 
@@ -351,85 +604,160 @@ impl<'a> Editor<'a> {
             set("custom_color", color.to_text().into());
         }
         set("node_id", id);
-        let (level, at) = (self.level.index, self.list.len());
-        let after = Some(Value::Object(fields));
-        let mut changes = vec![Change::Object { level, at, before: None, after }];
-        changes.extend(ids.change());
-        changes.extend(list_packs(self.map, library, [&object.texture]));
-        (Edit { changes }, vec![at])
+        self.append(library, List::Objects, fields, ids, &object.texture)
     }
 
-    pub fn delete(&self, places: &[usize]) -> Edit {
-        let mut changes: Vec<Change> = self
-            .chosen(places)
-            .map(|(object, value)| Change::Object {
-                level: self.level.index,
-                at: object.at,
-                before: Some(value.clone()),
-                after: None,
-            })
-            .collect();
+    /// Like [`Self::insert`] for a path or wall.
+    pub fn insert_line(&self, library: &Library, line: &NewLine) -> (Edit, Places) {
+        let mut ids = Counter::new(self.map, "next_node_id", "node_id");
+        let nothing = (Edit::default(), Vec::new());
+        let Some(id) = ids.next() else { return nothing };
+        let mut fields = Map::new();
+        let mut set = |key: &str, value: Value| _ = fields.insert(key.to_owned(), value);
+        match line.list {
+            List::Objects => return nothing,
+            List::Paths => {
+                let Some(path) = line.path() else { return nothing };
+                set("position", vector(path.placement.position));
+                set("rotation", number(0.0));
+                set("scale", vector(path.placement.scale));
+                set("edit_points", vectors(&path.edit_points));
+                set("smoothness", number(path.smoothness));
+                set("texture", line.texture.path().into());
+                set("width", number(path.width));
+                set("layer", path.layer.into());
+                set("fade_in", path.fade_in.into());
+                set("fade_out", path.fade_out.into());
+                set("grow", path.grow.into());
+                set("shrink", path.shrink.into());
+                set("block_light", path.block_light.into());
+                set("loop", path.closed.into());
+                set("node_id", id);
+            }
+            List::Walls => {
+                let Some(wall) = line.wall() else { return nothing };
+                set("points", vectors(&wall.points));
+                set("texture", line.texture.path().into());
+                set("color", wall.color.to_text().into());
+                set("loop", wall.closed.into());
+                set("type", 1.into());
+                set("joint", joint_number(wall.joint).into());
+                set("normalize_uv", wall.normalize_uv.into());
+                set("shadow", wall.shadow.into());
+                set("node_id", id);
+                set("portals", Value::Array(Vec::new()));
+            }
+        }
+        self.append(library, line.list, fields, ids, &line.texture)
+    }
+
+    fn append(
+        &self,
+        library: &Library,
+        list: List,
+        fields: Map<String, Value>,
+        ids: Counter,
+        texture: &TextureRef,
+    ) -> (Edit, Places) {
+        let place = Place::new(list, self.list(list).len());
+        let mut changes = vec![self.insertion(place, Value::Object(fields))];
+        changes.extend(ids.change());
+        changes.extend(list_packs(self.map, library, [texture]));
+        (Edit { changes }, vec![place])
+    }
+
+    pub fn delete(&self, places: &[Place]) -> Edit {
+        let chosen = self.movable(places).map(|(e, value)| self.removal(e.place(), value));
+        let mut changes: Vec<Change> = chosen.collect();
+        // The places of the others must not change before it is their turn.
         changes.reverse();
         Edit { changes }
     }
 
     /// Copies lie on top of everything on their layer. Returns their places as well.
-    pub fn duplicate(&self, places: &[usize], shift: Vec2) -> (Edit, Places) {
+    pub fn duplicate(&self, places: &[Place], shift: Vec2) -> (Edit, Places) {
+        self.copies(places, shift).unwrap_or_default()
+    }
+
+    /// Nothing if there are no free ids.
+    fn copies(&self, places: &[Place], shift: Vec2) -> Option<(Edit, Places)> {
         let mut ids = Counter::new(self.map, "next_node_id", "node_id");
         let mut groups = Counter::new(self.map, "next_prefab_id", "prefab_id");
         let mut copied_groups: BTreeMap<String, Value> = BTreeMap::new();
-        let mut changes = Vec::new();
-        for (object, value) in self.chosen(places) {
+        let mut ends: BTreeMap<List, usize> = BTreeMap::new();
+        let (mut changes, mut copies) = (Vec::new(), Vec::new());
+        let motion = Motion::shift(shift);
+        for (element, value) in self.movable(places) {
             let mut copy = value.clone();
             let fields = copy.as_object_mut().expect("only objects can be read");
-            let moved = Motion::shift(shift).placement(&object.placement);
-            place(fields, &object.placement, &moved);
-            let Some(id) = ids.next() else { return (Edit::default(), Vec::new()) };
-            fields.insert("node_id".into(), id);
+            let id = ids.next()?;
+            fields.insert("node_id".into(), id.clone());
+            match element {
+                Element::Path(path) => set_path(fields, path, &path.moved(&motion)),
+                Element::Object(Object { placement, .. }) => {
+                    set_placement(fields, placement, &motion.placement(placement));
+                }
+                Element::Wall(wall) => {
+                    set_wall(fields, wall, &wall.moved(&motion));
+                    let portals = fields.get_mut("portals").and_then(Value::as_array_mut);
+                    for portal in portals.into_iter().flatten().filter_map(Value::as_object_mut) {
+                        portal.insert("node_id".into(), ids.next()?);
+                        // Old formats have a plain number here.
+                        let is_number = portal.get("wall_id").is_some_and(Value::is_number);
+                        let number = id.as_str().and_then(variant::parse_id);
+                        let wall = number.filter(|_| is_number).map(Value::from);
+                        portal.insert("wall_id".into(), wall.unwrap_or_else(|| id.clone()));
+                    }
+                }
+            }
             // Copies of a group form a group of their own.
-            if let Some(group) = &object.common.prefab_id {
+            if let Some(group) = &element.common().prefab_id {
                 if !copied_groups.contains_key(group) {
-                    let Some(new) = groups.next() else { return (Edit::default(), Vec::new()) };
-                    copied_groups.insert(group.clone(), new);
+                    copied_groups.insert(group.clone(), groups.next()?);
                 }
                 fields.insert("prefab_id".into(), copied_groups[group].clone());
             }
-            let (level, at) = (self.level.index, self.list.len() + changes.len());
-            changes.push(Change::Object { level, at, before: None, after: Some(copy) });
+            let list = element.place().list;
+            let end = ends.entry(list).or_insert_with(|| self.list(list).len());
+            let place = Place::new(list, *end);
+            *end += 1;
+            changes.push(self.insertion(place, copy));
+            copies.push(place);
         }
-        let places = (self.list.len()..self.list.len() + changes.len()).collect();
         if !changes.is_empty() {
             changes.extend(ids.change().into_iter().chain(groups.change()));
         }
-        (Edit { changes }, places)
+        Some((Edit { changes }, copies))
     }
 
-    /// Moves objects above or below all others on their layer. Returns their new places as well.
-    pub fn reorder(&self, places: &[usize], order: Order) -> (Edit, Places) {
-        let chosen: Vec<(usize, &Value)> =
-            self.chosen(places).map(|(object, value)| (object.at, value)).collect();
-        let start = match order {
-            Order::Front => self.list.len() - chosen.len(),
-            Order::Back => 0,
-        };
-        let new: Places = (start..start + chosen.len()).collect();
-        if chosen.iter().map(|(at, _)| *at).eq(new.iter().copied()) {
-            return (Edit::default(), new);
+    /// Moves elements above or below all others of their kind on their layer. Returns their new
+    /// places as well.
+    pub fn reorder(&self, places: &[Place], order: Order) -> (Edit, Places) {
+        let (mut changes, mut new) = (Vec::new(), Vec::new());
+        for list in List::ALL {
+            let chosen = self.movable(places).map(|(element, value)| (element.place(), value));
+            let chosen: Vec<(Place, &Value)> =
+                chosen.filter(|(place, _)| place.list == list).collect();
+            let start = match order {
+                Order::Front => self.list(list).len() - chosen.len(),
+                Order::Back => 0,
+            };
+            let places: Places =
+                (start..start + chosen.len()).map(|at| Place::new(list, at)).collect();
+            if !chosen.iter().map(|(place, _)| *place).eq(places.iter().copied()) {
+                let removed = chosen.iter().rev();
+                changes.extend(removed.map(|(place, value)| self.removal(*place, value)));
+                let inserted = chosen.iter().zip(&places);
+                changes.extend(
+                    inserted.map(|((_, value), place)| self.insertion(*place, (*value).clone())),
+                );
+            }
+            new.extend(places);
         }
-        let level = self.level.index;
-        let remove = chosen.iter().rev().map(|(at, value)| Change::Object {
-            level,
-            at: *at,
-            before: Some((*value).clone()),
-            after: None,
-        });
-        let insert = chosen.iter().zip(&new).map(|((_, value), at)| Change::Object {
-            level,
-            at: *at,
-            before: None,
-            after: Some((*value).clone()),
-        });
-        (Edit { changes: remove.chain(insert).collect() }, new)
+        // Walls of buildings stay chosen.
+        let fixed = self.chosen(places).map(|(element, _)| element).filter(Element::is_fixed);
+        new.extend(fixed.map(|element| element.place()));
+        (Edit { changes }, new)
     }
 }
 

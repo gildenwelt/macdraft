@@ -25,8 +25,8 @@ Objects can be selected on the map, changed, and every change can be taken back.
 - While a part of the map is being chosen for an export, nothing can be edited.
 - Frames and handles never appear in an export.
 
-Snapping is described in [REQ-021](021-snap-to-grid.md).
+Snapping is described in [REQ-021](021-snap-to-grid.md), paths and walls in [REQ-022](022-edit-paths-and-walls.md).
 
-Not included yet: changing the ratio of the sides, and other elements than objects.
+Not included yet: changing the ratio of the sides, and other elements than objects, paths and walls.
 
 Milestone: M5

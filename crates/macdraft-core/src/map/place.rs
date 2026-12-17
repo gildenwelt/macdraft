@@ -1,0 +1,119 @@
+//! Elements that can be edited, whatever their kind.
+
+use super::{Common, Level, Object, Path, Wall, WallKind};
+use crate::pack::Category;
+use crate::texture::TextureRef;
+
+/// Lists of a level whose elements can be edited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum List {
+    Paths,
+    Objects,
+    Walls,
+}
+
+impl List {
+    pub const ALL: [Self; 3] = [Self::Paths, Self::Objects, Self::Walls];
+
+    /// Name in the file.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Paths => "paths",
+            Self::Objects => "objects",
+            Self::Walls => "walls",
+        }
+    }
+
+    /// Textures for these elements.
+    pub fn category(self) -> Category {
+        match self {
+            Self::Paths => Category::Paths,
+            Self::Objects => Category::Objects,
+            Self::Walls => Category::Walls,
+        }
+    }
+
+    /// The list for elements with a texture.
+    pub fn of(texture: &TextureRef) -> Option<Self> {
+        let category = texture.inner().and_then(Category::of)?;
+        Self::ALL.into_iter().find(|list| list.category() == category)
+    }
+}
+
+/// Where an element is in the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Place {
+    pub list: List,
+    pub at: usize,
+}
+
+impl Place {
+    pub fn new(list: List, at: usize) -> Self {
+        Self { list, at }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Element<'a> {
+    Path(&'a Path),
+    Object(&'a Object),
+    Wall(&'a Wall),
+}
+
+impl<'a> Element<'a> {
+    pub fn place(&self) -> Place {
+        match self {
+            Self::Path(path) => Place::new(List::Paths, path.at),
+            Self::Object(object) => Place::new(List::Objects, object.at),
+            Self::Wall(wall) => Place::new(List::Walls, wall.at),
+        }
+    }
+
+    pub fn common(&self) -> &'a Common {
+        match self {
+            Self::Path(path) => &path.common,
+            Self::Object(object) => &object.common,
+            Self::Wall(wall) => &wall.common,
+        }
+    }
+
+    pub fn texture(&self) -> Option<&'a TextureRef> {
+        match self {
+            Self::Path(path) => path.texture.as_ref(),
+            Self::Object(object) => object.texture.as_ref(),
+            Self::Wall(wall) => wall.texture.as_ref(),
+        }
+    }
+
+    /// Walls have none of their own.
+    pub fn layer(&self) -> Option<i32> {
+        match self {
+            Self::Path(path) => Some(path.layer),
+            Self::Object(object) => Some(object.layer),
+            Self::Wall(_) => None,
+        }
+    }
+
+    /// The shape of walls of buildings belongs to their floor (DEC-034).
+    pub fn is_fixed(&self) -> bool {
+        matches!(self, Self::Wall(wall) if wall.kind != WallKind::Manual)
+    }
+}
+
+impl Level {
+    /// Everything that can be edited, in the order of the places.
+    pub fn elements(&self) -> impl DoubleEndedIterator<Item = Element<'_>> {
+        let paths = self.paths.iter().map(Element::Path);
+        let objects = self.objects.iter().map(Element::Object);
+        paths.chain(objects).chain(self.walls.iter().map(Element::Wall))
+    }
+
+    pub fn element(&self, place: Place) -> Option<Element<'_>> {
+        let at = place.at;
+        match place.list {
+            List::Paths => self.paths.iter().find(|e| e.at == at).map(Element::Path),
+            List::Objects => self.objects.iter().find(|e| e.at == at).map(Element::Object),
+            List::Walls => self.walls.iter().find(|e| e.at == at).map(Element::Wall),
+        }
+    }
+}

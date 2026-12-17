@@ -1,13 +1,15 @@
-//! Choosing and changing objects in a window (REQ-018). While the pointer moves something, only the
+//! Choosing and changing elements in a window (REQ-018, REQ-022). While the pointer moves something, only the
 //! picture changes; the map changes when it is released.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use macdraft_core::browse;
-use macdraft_core::edit::{self, Edit, Editor, Motion, Order, Places};
+use macdraft_core::edit::{
+    self, nearest, Edit, Editor, Motion, NewLine, Order, Places, PointChange, Property,
+};
 use macdraft_core::library::Library;
-use macdraft_core::map::{Level, MapFile, Object};
+use macdraft_core::map::{Element, Joint, Level, List, MapFile, Object, Path, Place, Wall};
 use macdraft_core::pick;
 use macdraft_core::replace;
 use macdraft_core::scene::CELL;
@@ -15,16 +17,16 @@ use macdraft_core::texture::TextureRef;
 use macdraft_core::variant::{Color, Vec2};
 use macdraft_render::{Images, Marks};
 
-use crate::placing::{snapped, Brush};
+use crate::placing::{snapped, Brush, OPACITY};
 use crate::session::{Session, Shared};
 use crate::workspace::lock;
 
 /// Steps that can be taken back.
 const MAX_STEPS: usize = 500;
-/// All in points: how far the pointer may be beside an object or a handle, how far it has to move
+/// All in points: how far the pointer may be beside an element or a handle, how far it has to move
 /// before something happens, and the distance of the handle that turns.
 const NEAR_OBJECT: f64 = 3.0;
-const NEAR_HANDLE: f64 = 9.0;
+pub(crate) const NEAR_HANDLE: f64 = 9.0;
 const START: f64 = 3.0;
 const TURN_HANDLE: f64 = 24.0;
 /// Angles that a turn snaps to.
@@ -39,17 +41,23 @@ struct Step {
 
 #[derive(Clone)]
 enum Grab {
-    /// `only` is the object that stays chosen if the pointer does not move.
+    /// `only` is the element that stays chosen if the pointer does not move.
     Move {
-        only: Option<usize>,
-        /// Position of the object at the pointer, which is the one that snaps to the grid.
+        only: Option<Place>,
+        /// Position of the element at the pointer, which is the one that snaps to the grid.
         anchor: Vec2,
     },
     Turn,
     Scale,
-    /// Chooses everything in a rectangle, in addition to what was chosen before.
+    /// Moves a point of a path or wall, from where it was.
+    Point {
+        from: Vec2,
+    },
+    /// Chooses everything in a rectangle, in addition to what was chosen before. Without moving,
+    /// `hit` is chosen.
     Frame {
         before: Places,
+        hit: Option<Place>,
         map: Arc<MapFile>,
     },
 }
@@ -62,20 +70,83 @@ struct Drag {
     is_moving: bool,
 }
 
+struct Outline {
+    points: Vec<Vec2>,
+    is_closed: bool,
+    can_move: bool,
+}
+
+impl Outline {
+    fn lines(&self, motion: &Motion) -> Vec<[Vec2; 2]> {
+        let place = |p: Vec2| if self.can_move { motion.point(p) } else { p };
+        let points: Vec<Vec2> = self.points.iter().map(|p| place(*p)).collect();
+        polyline(&points, self.is_closed)
+    }
+}
+
+fn polyline(points: &[Vec2], is_closed: bool) -> Vec<[Vec2; 2]> {
+    let mut lines: Vec<_> = points.windows(2).map(|ends| [ends[0], ends[1]]).collect();
+    if let (true, [first, .., last]) = (is_closed, points) {
+        lines.push([*last, *first]);
+    }
+    lines
+}
+
+struct Points {
+    place: Place,
+    /// On the map, as in the file.
+    points: Vec<Vec2>,
+    is_closed: bool,
+    chosen: Option<usize>,
+    /// Where the pointer has moved the chosen point.
+    moved: Option<Vec2>,
+}
+
+impl Points {
+    fn of(element: Element) -> Option<Self> {
+        let (points, is_closed) = match element {
+            _ if element.is_fixed() || element.common().locked => return None,
+            Element::Path(path) => (path.map_points(), path.closed),
+            Element::Wall(wall) => (wall.points.clone(), wall.closed),
+            Element::Object(_) => return None,
+        };
+        let place = element.place();
+        Some(Self { place, points, is_closed, chosen: None, moved: None })
+    }
+
+    fn change(&self) -> Option<PointChange> {
+        Some(PointChange::Move { at: self.chosen?, to: self.moved? })
+    }
+
+    /// As they are shown at the moment.
+    fn shown(&self) -> Vec<Vec2> {
+        let mut points = self.points.clone();
+        if let Some(PointChange::Move { at, to }) = self.change() {
+            points[at] = to;
+        }
+        points
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Editing {
-    /// Sorted places of the chosen objects of the current level.
+    /// Sorted places of the chosen elements of the current level.
     chosen: Places,
-    /// Corners of the chosen objects, and of the frame around them with its upper left one first.
-    outlines: Vec<[Vec2; 4]>,
+    /// Shapes of the chosen elements, and the frame around those that can be moved, with its upper
+    /// left corner first.
+    outlines: Vec<Outline>,
     frame: Option<[Vec2; 4]>,
     drag: Option<Drag>,
-    /// What the pointer does to the chosen objects at the moment.
+    /// What the pointer does to the chosen elements at the moment.
     motion: Option<Motion>,
+    /// The path or wall whose points can be changed. It is the only chosen element.
+    points: Option<Points>,
     /// What new objects look like, nothing before the first one.
     pub brush: Option<Brush>,
-    /// Where on the map a new object would be.
+    /// Where on the map a new object or the next point would be.
     pub pointer: Option<Vec2>,
+    /// Points of a path or wall that is being drawn.
+    pub line: Vec<Vec2>,
     undo: Vec<Step>,
     redo: Vec<Step>,
 }
@@ -86,61 +157,119 @@ pub enum Grip {
     Nothing,
     Turn,
     Scale,
+    Point,
 }
 
-/// The chosen objects. Values that differ between them are missing.
+/// The chosen elements. Values that differ between them are missing.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Chosen {
+    /// Of every kind.
     pub count: usize,
-    /// Only for a single object, like everything up to the scale.
+    pub paths: usize,
+    pub walls: usize,
+    /// Walls of buildings, whose shape cannot be changed.
+    pub fixed: usize,
+    /// The points of the chosen path or wall can be changed.
+    pub shows_points: bool,
+    /// The same for all, or that of a single element.
     pub texture: Option<TextureRef>,
-    /// In cells.
+    /// In cells. Only for a single object, like everything up to the scale.
     pub position: Option<Vec2>,
     /// In degrees.
     pub rotation: Option<f64>,
     pub scale: Option<f64>,
+    /// Of objects and paths.
     pub layer: Option<i32>,
+    /// Of objects and walls.
     pub shadow: Option<bool>,
     /// Of those that can have a colour.
     pub color: Option<Color>,
     /// Whether any of them can have a colour.
     pub is_colorable: bool,
+    /// Of paths, up to `shrink`.
+    pub width: Option<f64>,
+    pub smoothness: Option<f64>,
+    pub fade_in: Option<bool>,
+    pub fade_out: Option<bool>,
+    pub grow: Option<bool>,
+    pub shrink: Option<bool>,
+    /// Of paths and walls.
+    pub closed: Option<bool>,
+    /// Of walls.
+    pub joint: Option<Joint>,
+}
+
+impl Chosen {
+    pub fn objects(&self) -> usize {
+        self.count - self.paths - self.walls
+    }
+}
+
+/// The value, if it is the same everywhere.
+fn common<T: PartialEq>(mut values: impl Iterator<Item = T>) -> Option<T> {
+    let first = values.next()?;
+    values.all(|value| value == first).then_some(first)
 }
 
 impl Editing {
     pub fn clear(&mut self) {
         (self.chosen, self.outlines, self.frame) = Default::default();
-        (self.drag, self.motion, self.pointer) = (None, None, None);
+        (self.drag, self.motion, self.pointer, self.points) = (None, None, None, None);
+        self.line.clear();
     }
 
     pub fn is_moving(&self) -> bool {
-        self.motion.is_some() || self.pointer.is_some()
+        let moves_point = self.points.as_ref().is_some_and(|points| points.moved.is_some());
+        self.motion.is_some() || self.pointer.is_some() || moves_point || !self.line.is_empty()
+    }
+
+    pub fn is_placing(&self) -> bool {
+        self.brush.as_ref().is_some_and(|brush| brush.texture.is_some())
+    }
+
+    /// The path or wall that is being drawn, up to the pointer.
+    fn unfinished_line(&self) -> Option<NewLine> {
+        let mut points = self.line.clone();
+        points.extend(self.pointer);
+        self.brush.as_ref()?.line(points, false)
     }
 
     /// The map while something is being moved or placed.
     pub fn preview(&self, map: Arc<MapFile>, level: Option<u32>) -> Arc<MapFile> {
-        let ghost = self.pointer.and_then(|at| self.brush.as_ref()?.ghost(at));
-        if self.motion.is_none() && ghost.is_none() {
+        if !self.is_moving() {
             return map;
         }
         let mut map = MapFile::clone(&map);
         let level = map.world.levels.iter_mut().find(|l| Some(l.index) == level);
         let Some(level) = level else { return Arc::new(map) };
         if let Some(motion) = &self.motion {
-            for object in &mut level.objects {
-                if self.chosen.binary_search(&object.at).is_ok() {
-                    object.placement = motion.placement(&object.placement);
+            level.show_moved(&self.chosen, motion);
+        }
+        if let Some((place, change)) =
+            self.points.as_ref().and_then(|p| Some((p.place, p.change()?)))
+        {
+            level.show_changed(place, &change);
+        }
+        level.objects.extend(self.pointer.and_then(|at| self.brush.as_ref()?.ghost(at)));
+        if let Some(line) = self.unfinished_line() {
+            match line.list {
+                List::Paths => {
+                    level.paths.extend(line.path().map(|p| Path { opacity: OPACITY, ..p }))
                 }
+                List::Walls => {
+                    level.walls.extend(line.wall().map(|w| Wall { opacity: OPACITY, ..w }))
+                }
+                List::Objects => {}
             }
         }
-        level.objects.extend(ghost);
         Arc::new(map)
     }
 
     /// The frame as it is drawn, and the handle that turns it.
     fn handles(&self, distance: f64) -> Option<([Vec2; 4], Vec2)> {
         let motion = self.motion.unwrap_or(Motion::NONE);
-        let frame = self.frame?.map(|corner| motion.point(corner));
+        let frame =
+            self.frame.filter(|_| self.points.is_none())?.map(|corner| motion.point(corner));
         let top = frame[0].lerp(frame[1], 0.5);
         let up = (top - frame[0].lerp(frame[2], 0.5)).normalized();
         Some((frame, top + up * distance))
@@ -149,17 +278,27 @@ impl Editing {
     /// `scale` is the number of pixels per map unit, `density` that per point.
     pub fn marks(&self, scale: f64, density: f64) -> Marks {
         let motion = self.motion.unwrap_or(Motion::NONE);
-        let closed = |corners: [Vec2; 4]| {
-            [[0, 1], [1, 2], [2, 3], [3, 0]].map(|[a, b]| [corners[a], corners[b]])
-        };
+        let closed = |corners: &[Vec2]| polyline(corners, true);
         let mut marks = Marks { density, ..Default::default() };
-        marks.lines.extend(self.outlines.iter().flat_map(|o| closed(o.map(|c| motion.point(c)))));
+        if !self.line.is_empty() {
+            marks.handles.clone_from(&self.line);
+            return marks;
+        }
+        if let Some(points) = &self.points {
+            let shown = points.shown();
+            marks.lines = polyline(&shown, points.is_closed);
+            marks.chosen = points.chosen;
+            marks.handles = shown;
+            return marks;
+        }
+        marks.lines.extend(self.outlines.iter().flat_map(|outline| outline.lines(&motion)));
         if let Some(Drag { grab: Grab::Frame { .. }, start, end, is_moving: true }) = &self.drag {
             let corners = [*start, Vec2::new(end.x, start.y), *end, Vec2::new(start.x, end.y)];
-            marks.lines.extend(closed(corners));
+            marks.lines.extend(closed(&corners));
         } else if let Some((frame, turn)) = self.handles(TURN_HANDLE * density / scale) {
-            if self.outlines.len() > 1 {
-                marks.lines.extend(closed(frame));
+            let is_framed = matches!(&self.outlines[..], [only] if only.points == self.frame.unwrap_or_default());
+            if !is_framed {
+                marks.lines.extend(closed(&frame));
             }
             marks.lines.push([frame[0].lerp(frame[1], 0.5), turn]);
             marks.handles.extend(frame);
@@ -174,6 +313,12 @@ fn is_colorable(library: Option<&Library>, object: &Object) -> bool {
         object.texture.as_ref().is_some_and(|t| library.is_some_and(|l| browse::is_colorable(l, t)))
     };
     object.custom_color.is_some() || is_known()
+}
+
+/// The corner of a line that snaps while the line is moved.
+fn nearest_point(points: &[Vec2], to: Vec2) -> Option<Vec2> {
+    let distance = |p: &Vec2| (*p - to).length();
+    points.iter().copied().min_by(|a, b| distance(a).total_cmp(&distance(b)))
 }
 
 fn level(map: &MapFile, index: Option<u32>) -> Option<&Level> {
@@ -206,20 +351,40 @@ impl Shared {
     pub(crate) fn update_frames(&self) {
         let chosen = lock(&self.state).editing.chosen.clone();
         let (mut outlines, mut frame) = (Vec::new(), None);
+        let mut points = None;
         if !chosen.is_empty() {
             let (map, images, index) = self.shown_map();
             if let (Some(images), Some(level)) = (images, level(&map, index)) {
-                let objects = level.objects.iter().filter(|o| chosen.binary_search(&o.at).is_ok());
-                outlines = objects.map(|object| pick::corners(object, &*images)).collect();
-                frame = match &outlines[..] {
-                    [single] => Some(*single),
-                    several => around(several.iter().flatten().copied()),
+                let elements: Vec<Element> =
+                    chosen.iter().filter_map(|place| level.element(*place)).collect();
+                let movable: Vec<Element> =
+                    elements.iter().copied().filter(|element| !element.is_fixed()).collect();
+                frame = match movable[..] {
+                    [Element::Object(object)] => Some(pick::corners(object, &*images)),
+                    _ => {
+                        let bounds = movable.iter().filter_map(|e| pick::bounds(*e, &*images));
+                        around(bounds.flat_map(|(low, high)| [low, high]))
+                    }
                 };
+                let outline = |element: Element| {
+                    let (points, is_closed) = pick::outline(element, &*images);
+                    Outline { points, is_closed, can_move: !element.is_fixed() }
+                };
+                points = elements.first().copied().and_then(Points::of);
+                outlines = elements.into_iter().map(outline).collect();
             }
         }
         let mut state = lock(&self.state);
         if state.editing.chosen == chosen {
             (state.editing.outlines, state.editing.frame) = (outlines, frame);
+            // While points are being changed, they follow the map.
+            let before = state.editing.points.take();
+            state.editing.points = before.and_then(|before| {
+                let now = points.filter(|points| points.place == before.place)?;
+                let count = now.points.len();
+                let chosen = before.chosen.filter(|chosen| *chosen < count);
+                Some(Points { chosen, moved: before.moved.filter(|_| chosen.is_some()), ..now })
+            });
         }
     }
 
@@ -227,13 +392,17 @@ impl Shared {
         chosen.sort_unstable();
         chosen.dedup();
         if lock(&self.state).editing.chosen != chosen {
-            lock(&self.state).editing.chosen = chosen;
+            {
+                let editing = &mut lock(&self.state).editing;
+                editing.chosen = chosen;
+                editing.points = None;
+            }
             self.update_frames();
         }
         self.change(|state| state.status.selection += 1);
     }
 
-    /// Applies an edit of the current level and chooses the given objects.
+    /// Applies an edit of the current level and chooses the given elements.
     pub(crate) fn perform(self: &Arc<Self>, edit: Edit, after: Places) -> bool {
         let (before, level) = {
             let state = lock(&self.state);
@@ -262,7 +431,11 @@ impl Shared {
             let mut state = lock(&self.state);
             (state.editing.drag, state.editing.motion) = (None, None);
             state.editing.chosen = chosen;
-            if edit.is_for_objects() {
+            state.editing.chosen.sort_unstable();
+            if let Some(points) = &mut state.editing.points {
+                points.moved = None;
+            }
+            if edit.lists().is_some() {
                 state.gaps.remove(&level);
             } else {
                 state.gaps.clear();
@@ -277,8 +450,8 @@ impl Shared {
 }
 
 impl Session {
-    /// Builds and applies an edit of the chosen objects.
-    fn edit(&self, build: impl FnOnce(&Editor, &[usize]) -> (Edit, Places)) -> bool {
+    /// Builds and applies an edit of the chosen elements.
+    fn edit(&self, build: impl FnOnce(&Editor, &[Place]) -> (Edit, Places)) -> bool {
         let map = self.shared.map();
         let (level, chosen) = {
             let state = lock(&self.shared.state);
@@ -290,8 +463,8 @@ impl Session {
         self.shared.perform(edit, after)
     }
 
-    /// Like `edit`, for edits that leave every object in its place in the list.
-    fn change_chosen(&self, build: impl FnOnce(&Editor, &[usize]) -> Edit) -> bool {
+    /// Like `edit`, for edits that leave every element in its place in the list.
+    fn change_chosen(&self, build: impl FnOnce(&Editor, &[Place]) -> Edit) -> bool {
         self.edit(|editor, chosen| (build(editor, chosen), chosen.to_vec()))
     }
 
@@ -301,13 +474,30 @@ impl Session {
         let shared = &self.shared;
         let (start, scale, density) = {
             let state = lock(&shared.state);
-            let is_placing = state.editing.brush.as_ref().is_some_and(|b| b.texture.is_some());
-            if state.choice.is_some() || is_placing {
+            if state.choice.is_some() || state.editing.is_placing() {
                 return;
             }
             (state.view.map_position(at), state.view.scale(), state.density.unwrap_or(1.0))
         };
         let drag = |grab| Drag { grab, start, end: start, is_moving: false };
+        if let Some(points) = lock(&shared.state).editing.points.as_mut() {
+            let reach = NEAR_HANDLE * density / scale;
+            let near = points.points.iter().enumerate().map(|(i, p)| (i, (*p - start).length()));
+            let near = near.filter(|(_, distance)| *distance <= reach);
+            points.chosen = near.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i);
+        }
+        let grabbed = {
+            let state = lock(&shared.state);
+            let points = state.editing.points.as_ref();
+            points.and_then(|p| p.points.get(p.chosen?).copied())
+        };
+        if let Some(from) = grabbed {
+            shared.change(|state| {
+                state.editing.drag = Some(drag(Grab::Point { from }));
+                state.status.selection += 1;
+            });
+            return;
+        }
         let grab = match self.grip(at) {
             Grip::Turn if !extend => Some(Grab::Turn),
             Grip::Scale if !extend => Some(Grab::Scale),
@@ -319,10 +509,21 @@ impl Session {
         }
         let (map, images, index) = shared.shown_map();
         let (Some(images), Some(level)) = (images, level(&map, index)) else { return };
-        let mut chosen = lock(&shared.state).editing.chosen.clone();
+        let (mut chosen, points) = {
+            let editing = &lock(&shared.state).editing;
+            (editing.chosen.clone(), editing.points.as_ref().map(|points| points.place))
+        };
         let hit = pick::at(level, &*images, start, NEAR_OBJECT * density / scale);
-        let position =
-            |hit| level.objects.iter().find(|o| o.at == hit).map(|o| o.placement.position);
+        if hit.is_some() && hit == points {
+            // A double click on its line adds a point.
+            shared.change(|state| state.status.selection += 1);
+            return;
+        }
+        let position = |hit| match level.element(hit)? {
+            Element::Object(object) => Some(object.placement.position),
+            Element::Path(path) => nearest_point(&path.map_points(), start),
+            Element::Wall(wall) => nearest_point(&wall.points, start),
+        };
         let anchor = hit.and_then(position).unwrap_or(start);
         let grab = match hit {
             Some(hit) if extend => {
@@ -333,6 +534,11 @@ impl Session {
                 None
             }
             Some(hit) if chosen.contains(&hit) => Some(Grab::Move { only: Some(hit), anchor }),
+            // Paths and walls are often below everything else. They are only moved on purpose.
+            Some(hit) if hit.list != List::Objects => {
+                chosen.clear();
+                Some(Grab::Frame { before: Vec::new(), hit: Some(hit), map: map.clone() })
+            }
             Some(hit) => {
                 chosen = vec![hit];
                 Some(Grab::Move { only: None, anchor })
@@ -341,11 +547,79 @@ impl Session {
                 if !extend {
                     chosen.clear();
                 }
-                Some(Grab::Frame { before: chosen.clone(), map: map.clone() })
+                Some(Grab::Frame { before: chosen.clone(), hit: None, map: map.clone() })
             }
         };
         lock(&shared.state).editing.drag = grab.map(drag);
         shared.choose(chosen);
+    }
+
+    /// The pointer was pressed twice. Shows the points of a path or wall, or adds one where they are
+    /// shown already. Returns whether the map has changed.
+    pub fn open_points(&self, at: Vec2) -> bool {
+        let shared = &self.shared;
+        let (point, scale, density) = {
+            let state = lock(&shared.state);
+            if state.choice.is_some() || state.editing.is_placing() {
+                return false;
+            }
+            (state.view.map_position(at), state.view.scale(), state.density.unwrap_or(1.0))
+        };
+        self.stop_drag();
+        let (map, images, index) = shared.shown_map();
+        let (Some(images), Some(level)) = (images, level(&map, index)) else { return false };
+        let reach = NEAR_HANDLE * density / scale;
+        let shown = {
+            let state = lock(&shared.state);
+            let points = state.editing.points.as_ref();
+            points.map(|p| (p.place, p.points.clone(), p.is_closed))
+        };
+        let hit = pick::at(level, &*images, point, NEAR_OBJECT * density / scale);
+        if let Some((place, points, is_closed)) = shown {
+            if points.iter().any(|known| (*known - point).length() <= reach) {
+                return false;
+            }
+            let found = nearest(&points, is_closed, point);
+            let found = found.filter(|(.., distance)| *distance <= reach || hit == Some(place));
+            if let Some((number, share, _)) = found {
+                let (a, b) = (points[number], points[(number + 1) % points.len()]);
+                let at = number + 1;
+                let change = PointChange::Insert { at, to: a.lerp(b, share) };
+                let is_changed = self.change_point(place, &change);
+                if is_changed {
+                    self.choose_point(Some(at));
+                }
+                return is_changed;
+            }
+        }
+        let Some(hit) = hit else { return false };
+        shared.choose(vec![hit]);
+        let points = level.element(hit).and_then(Points::of);
+        shared.change(|state| {
+            state.editing.points = points;
+            state.status.selection += 1;
+        });
+        false
+    }
+
+    fn choose_point(&self, chosen: Option<usize>) {
+        self.shared.change(|state| {
+            if let Some(points) = &mut state.editing.points {
+                points.chosen = chosen;
+            }
+            state.status.selection += 1;
+        });
+    }
+
+    fn change_point(&self, place: Place, change: &PointChange) -> bool {
+        self.change_chosen(|editor, _| editor.change_point(place, change))
+    }
+
+    /// Place and number of the chosen point, and where it is.
+    fn chosen_point(&self) -> Option<(Place, usize, Vec2)> {
+        let state = lock(&self.shared.state);
+        let points = state.editing.points.as_ref()?;
+        Some((points.place, points.chosen?, *points.points.get(points.chosen?)?))
     }
 
     /// The pointer was moved while it is pressed. `steps` turns in steps, `invert` turns snapping to
@@ -366,7 +640,19 @@ impl Session {
             let images = state.images.as_ref().map(|(_, images)| images.clone());
             (grab, start, end, state.editing.frame, images, state.status.level)
         };
-        if let Grab::Frame { mut before, map } = grab {
+        let snaps = shared.workspace.settings().snaps() != invert;
+        if let Grab::Point { from } = grab {
+            let to = from + end - start;
+            shared.change(|state| {
+                if let Some(points) = &mut state.editing.points {
+                    points.moved = Some(if snaps { snapped(to) } else { to });
+                }
+                state.status.selection += 1;
+            });
+            shared.prepare_again();
+            return;
+        }
+        if let Grab::Frame { mut before, map, .. } = grab {
             if let (Some(images), Some(level)) = (images, level(&map, index)) {
                 before.extend(pick::within(level, &*images, start, end));
             }
@@ -391,7 +677,7 @@ impl Session {
             Grab::Scale => {
                 Motion { center, factor: to.length() / from.length().max(1e-6), ..Motion::NONE }
             }
-            Grab::Move { anchor, .. } if shared.workspace.settings().snaps() != invert => {
+            Grab::Move { anchor, .. } if snaps => {
                 Motion::shift(snapped(anchor + end - start) - anchor)
             }
             _ => Motion::shift(end - start),
@@ -405,11 +691,20 @@ impl Session {
 
     /// The pointer was released. Returns whether the map has changed.
     pub fn release(&self) -> bool {
-        let (drag, motion) = {
+        let (drag, motion, moved) = {
             let mut state = lock(&self.shared.state);
-            (state.editing.drag.take(), state.editing.motion)
+            let editing = &mut state.editing;
+            let moved = editing.points.as_ref().and_then(|p| Some((p.place, p.change()?)));
+            (editing.drag.take(), editing.motion, moved)
         };
         let is_changed = match (drag, motion) {
+            (Some(Drag { grab: Grab::Point { .. }, .. }), _) => {
+                moved.is_some_and(|(place, change)| self.change_point(place, &change))
+            }
+            (Some(Drag { grab: Grab::Frame { hit: Some(hit), .. }, is_moving: false, .. }), _) => {
+                self.shared.choose(vec![hit]);
+                false
+            }
             (Some(_), Some(motion)) => self.change_chosen(|e, chosen| e.transform(chosen, &motion)),
             (Some(Drag { grab: Grab::Move { only: Some(only), .. }, .. }), None) => {
                 self.shared.choose(vec![only]);
@@ -429,7 +724,9 @@ impl Session {
         let mut was_moved = false;
         self.shared.change(|state| {
             was_dragging = state.editing.drag.take().is_some();
-            was_moved = state.editing.motion.take().is_some();
+            let points = state.editing.points.as_mut();
+            let point = points.and_then(|points| points.moved.take());
+            was_moved = state.editing.motion.take().is_some() || point.is_some();
             state.status.selection += 1;
         });
         if was_moved {
@@ -438,16 +735,33 @@ impl Session {
         was_dragging || was_moved
     }
 
-    /// Stops what the pointer is doing, or else placing objects, or else chooses nothing.
+    /// Stops the first of these that is going on: what the pointer is doing, drawing a line, placing,
+    /// changing points. Otherwise chooses nothing.
     pub fn cancel_editing(&self) {
-        if !self.stop_drag() && !self.stop_placing() {
+        let is_done = self.stop_drag() || self.discard_line() || self.stop_placing();
+        if !is_done && !self.close_points() {
             self.shared.choose(Vec::new());
         }
+    }
+
+    /// Returns whether points were shown.
+    pub fn close_points(&self) -> bool {
+        let mut were_shown = false;
+        self.shared.change(|state| {
+            were_shown = state.editing.points.take().is_some();
+            state.status.selection += 1;
+        });
+        were_shown
     }
 
     pub fn grip(&self, at: Vec2) -> Grip {
         let state = lock(&self.shared.state);
         let (scale, density) = (state.view.scale(), state.density.unwrap_or(1.0));
+        if let Some(points) = &state.editing.points {
+            let at = state.view.map_position(at);
+            let is_near = |p: &Vec2| (*p - at).length() * scale <= NEAR_HANDLE * density;
+            return if points.points.iter().any(is_near) { Grip::Point } else { Grip::Nothing };
+        }
         let Some((frame, turn)) = state.editing.handles(TURN_HANDLE * density / scale) else {
             return Grip::Nothing;
         };
@@ -465,36 +779,55 @@ impl Session {
     pub fn choose_all(&self) {
         let (map, _, index) = self.shared.shown_map();
         let Some(level) = level(&map, index) else { return };
-        self.shared.choose(pick::choosable(level).map(|object| object.at).collect());
+        self.shared.choose(pick::choosable(level).map(|element| element.place()).collect());
     }
 
-    /// Describes the chosen objects as they are shown at the moment.
+    /// Describes the chosen elements as they are shown at the moment.
     pub fn chosen(&self) -> Chosen {
         let map = self.shared.map();
         let library = self.shared.workspace.library();
         let state = lock(&self.shared.state);
         let Some(level) = level(&map, state.status.level) else { return Chosen::default() };
-        let is_chosen = |o: &&Object| state.editing.chosen.binary_search(&o.at).is_ok();
-        let objects: Vec<&Object> = level.objects.iter().filter(is_chosen).collect();
-        let Some(first) = objects.first() else { return Chosen::default() };
+        let places = &state.editing.chosen;
+        let elements: Vec<Element> =
+            places.iter().filter_map(|place| level.element(*place)).collect();
+        let (mut objects, mut paths, mut walls) = (Vec::new(), Vec::new(), Vec::new());
+        for element in &elements {
+            match element {
+                Element::Object(object) => objects.push(*object),
+                Element::Path(path) => paths.push(*path),
+                Element::Wall(wall) => walls.push(*wall),
+            }
+        }
+        let shadows = objects.iter().map(|o| o.shadow).chain(walls.iter().map(|w| w.shadow));
+        let colorable = objects.iter().filter(|o| is_colorable(library.as_deref(), o));
+        let colors = colorable.map(|o| o.custom_color).chain(walls.iter().map(|w| Some(w.color)));
+        let colors: Vec<Option<Color>> = colors.collect();
+        let closed = paths.iter().map(|p| p.closed).chain(walls.iter().map(|w| w.closed));
         let mut chosen = Chosen {
-            count: objects.len(),
-            layer: objects.iter().all(|o| o.layer == first.layer).then_some(first.layer),
-            shadow: objects.iter().all(|o| o.shadow == first.shadow).then_some(first.shadow),
+            count: elements.len(),
+            paths: paths.len(),
+            walls: walls.len(),
+            fixed: elements.iter().filter(|element| element.is_fixed()).count(),
+            shows_points: state.editing.points.is_some(),
+            texture: common(elements.iter().map(|e| e.texture())).flatten().cloned(),
+            layer: common(elements.iter().filter_map(Element::layer)),
+            shadow: common(shadows),
+            is_colorable: !colors.is_empty(),
+            color: common(colors.into_iter()).flatten(),
+            width: common(paths.iter().map(|p| p.width)),
+            smoothness: common(paths.iter().map(|p| p.smoothness)),
+            fade_in: common(paths.iter().map(|p| p.fade_in)),
+            fade_out: common(paths.iter().map(|p| p.fade_out)),
+            grow: common(paths.iter().map(|p| p.grow)),
+            shrink: common(paths.iter().map(|p| p.shrink)),
+            closed: common(closed),
+            joint: common(walls.iter().map(|w| w.joint)),
             ..Default::default()
         };
-        let colors: Vec<Option<Color>> = objects
-            .iter()
-            .filter(|o| is_colorable(library.as_deref(), o))
-            .map(|o| o.custom_color)
-            .collect();
-        chosen.is_colorable = !colors.is_empty();
-        let first = colors.first().copied().flatten();
-        chosen.color = first.filter(|_| colors.iter().all(|color| *color == first));
-        if let [object] = objects[..] {
+        if let [Element::Object(object)] = elements[..] {
             let motion = state.editing.motion.unwrap_or(Motion::NONE);
             let placement = motion.placement(&object.placement);
-            chosen.texture = object.texture.clone();
             chosen.position = Some(placement.position * (1.0 / CELL));
             chosen.rotation = Some(placement.rotation.to_degrees());
             chosen.scale = Some(placement.scale.y.abs());
@@ -502,7 +835,7 @@ impl Session {
         chosen
     }
 
-    /// Layers for objects on the current level, lowest first.
+    /// Layers for objects and paths on the current level, lowest first.
     pub fn layers(&self) -> Vec<(i32, String)> {
         let map = self.shared.map();
         let brush = self.brush();
@@ -511,7 +844,7 @@ impl Session {
         let mut layers = level.layers.clone();
         layers.entry(brush.layer).or_default();
         // Layers without a name are in use as well.
-        let used: BTreeSet<i32> = level.objects.iter().map(|object| object.layer).collect();
+        let used: BTreeSet<i32> = level.elements().filter_map(|e| e.layer()).collect();
         for layer in used {
             layers.entry(layer).or_default();
         }
@@ -520,8 +853,11 @@ impl Session {
 
     /// The following methods change the map and return whether they did.
     ///
-    /// Moves the chosen objects by a distance in cells.
+    /// Moves the chosen point, or else the chosen elements, by a distance in cells.
     pub fn shift_chosen(&self, by: Vec2) -> bool {
+        if let Some((place, at, from)) = self.chosen_point() {
+            return self.change_point(place, &PointChange::Move { at, to: from + by * CELL });
+        }
         self.change_chosen(|e, chosen| e.transform(chosen, &Motion::shift(by * CELL)))
     }
 
@@ -538,10 +874,8 @@ impl Session {
             let state = lock(&self.shared.state);
             (state.status.level, state.editing.chosen.clone())
         };
-        let ([at], Some(level)) = (&chosen[..], level(&map, index)) else { return false };
-        let Some(object) = level.objects.iter().find(|object| object.at == *at) else {
-            return false;
-        };
+        let ([place], Some(level)) = (&chosen[..], level(&map, index)) else { return false };
+        let Some(Element::Object(object)) = level.element(*place) else { return false };
         let before = &object.placement;
         let size = before.scale.y.abs();
         let motion = Motion {
@@ -568,20 +902,31 @@ impl Session {
         self.change_chosen(|e, chosen| e.set_shadow(chosen, shadow))
     }
 
-    /// Only changes objects that can have a colour.
+    /// Only changes objects that can have a colour, and walls.
     pub fn set_color(&self, color: Color) -> bool {
         let (map, library) = (self.shared.map(), self.shared.workspace.library());
         let index = lock(&self.shared.state).status.level;
         let Some(level) = level(&map, index) else { return false };
-        let is_chosen = lock(&self.shared.state).editing.chosen.clone();
-        let objects = level.objects.iter().filter(|o| is_chosen.contains(&o.at));
-        let objects = objects.filter(|o| is_colorable(library.as_deref(), o));
-        let colorable: BTreeSet<usize> = objects.map(|object| object.at).collect();
         self.change_chosen(|e, chosen| {
-            let chosen: Vec<usize> =
-                chosen.iter().copied().filter(|at| colorable.contains(at)).collect();
+            let can_change = |place: &&Place| match level.element(**place) {
+                Some(Element::Object(object)) => is_colorable(library.as_deref(), object),
+                Some(Element::Wall(_)) => true,
+                _ => false,
+            };
+            let chosen: Places = chosen.iter().filter(can_change).copied().collect();
             e.set_color(&chosen, color)
         })
+    }
+
+    /// Changes the chosen paths and walls that have this property.
+    pub fn set_property(&self, property: &Property) -> bool {
+        self.change_chosen(|e, chosen| e.set(chosen, property))
+    }
+
+    /// Changes the chosen paths or walls, depending on the kind of the texture.
+    pub fn set_texture(&self, texture: &TextureRef) -> bool {
+        let Some(library) = self.shared.workspace.library() else { return false };
+        self.change_chosen(|e, chosen| e.set_texture(&library, chosen, texture))
     }
 
     pub fn reorder_chosen(&self, order: Order) -> bool {
@@ -593,7 +938,17 @@ impl Session {
         self.edit(|e, chosen| e.duplicate(chosen, Vec2::new(0.5, 0.5) * CELL))
     }
 
+    /// Deletes the chosen point, as long as enough are left. Elements are only deleted while no
+    /// points are shown.
     pub fn delete_chosen(&self) -> bool {
+        if lock(&self.shared.state).editing.points.is_some() {
+            let Some((place, at, _)) = self.chosen_point() else { return false };
+            let is_changed = self.change_point(place, &PointChange::Remove { at });
+            if is_changed {
+                self.choose_point(None);
+            }
+            return is_changed;
+        }
         self.edit(|e, chosen| (e.delete(chosen), Vec::new()))
     }
 

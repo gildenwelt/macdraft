@@ -23,7 +23,7 @@ use crate::variant::{Color, Vec2};
 pub const CELL: f64 = 256.0;
 /// Size assumed for images that are missing.
 pub(crate) const MISSING_IMAGE: Vec2 = Vec2 { x: 256.0, y: 256.0 };
-const MISSING_STRIP: Vec2 = Vec2 { x: 256.0, y: 32.0 };
+pub(crate) const MISSING_STRIP: Vec2 = Vec2 { x: 256.0, y: 32.0 };
 const OBJECT_SHADOW: [f32; 4] = [0.0, 0.0, 0.0, 0.18];
 const GRID_WIDTH: f64 = 8.0;
 /// Average tone of the wear texture that the original lays over walls. macDraft
@@ -31,7 +31,7 @@ const GRID_WIDTH: f64 = 8.0;
 pub const WEAR: [f32; 3] = [0.846, 0.828, 0.807];
 
 /// Layers of elements that have no layer of their own.
-mod layer {
+pub(crate) mod layer {
     pub const CAVES: i32 = -300;
     pub const FLOORS: i32 = -200;
     pub const WATER: i32 = 0;
@@ -151,6 +151,8 @@ pub enum GridStyle {
 pub struct Vertex {
     pub position: [f32; 2],
     pub uv: [f32; 2],
+    /// Width of a strip at this place, as a share of its largest width. 1 for everything else.
+    pub taper: f32,
     /// Red, green, blue, alpha; not premultiplied.
     pub color: [f32; 4],
 }
@@ -378,6 +380,7 @@ fn vertex(position: Vec2, uv: Vec2, color: [f32; 4]) -> Vertex {
     Vertex {
         position: [position.x as f32, position.y as f32],
         uv: [uv.x as f32, uv.y as f32],
+        taper: 1.0,
         color,
     }
 }
@@ -497,7 +500,7 @@ impl Builder<'_> {
             let mut color = style.color;
             color[3] *= alpha(v.along / strip.length) as f32;
             let uv = Vec2::new(v.along / repetition, v.across);
-            vertex(transform.apply(v.position), uv, color)
+            Vertex { taper: v.taper as f32, ..vertex(transform.apply(v.position), uv, color) }
         }));
         part.indices.extend(&strip.indices);
     }
@@ -667,7 +670,7 @@ impl Builder<'_> {
         let style = StripStyle {
             texture: Some(texture.clone()),
             effect: Effect::Plain,
-            color: WHITE,
+            color: [1.0, 1.0, 1.0, path.opacity as f32],
             repetition: size.x * scale,
             pixel_size: scale,
         };
@@ -701,17 +704,19 @@ impl Builder<'_> {
         };
         if wall.shadow && !is_cave {
             for strip in strips(size.y * 2.0) {
-                let black = [0.0, 0.0, 0.0, 1.0];
+                let black = [0.0, 0.0, 0.0, wall.opacity as f32];
                 let style = style(Effect::WallShadow, None, black, size.y * 2.0);
                 let order = (layer::LOW_WALLS, Kind::Wall);
                 self.strip(order, &strip, Transform::IDENTITY, style, |_| 1.0);
             }
         }
+        let mut color = self.worn(wall.color);
+        color[3] *= wall.opacity as f32;
         // Not every wall has an image for its ends.
         let end = texture.wall_end().filter(|_| !is_cave && !closed);
         let end = end.and_then(|end| self.assets.size(&end).map(|size| (end, size)));
         for (strip, piece) in strips(size.y).iter().zip(&pieces) {
-            let style = style(Effect::Plain, Some(texture.clone()), self.worn(wall.color), size.x);
+            let style = style(Effect::Plain, Some(texture.clone()), color, size.x);
             self.strip((own, Kind::Wall), strip, Transform::IDENTITY, style, |_| 1.0);
             let (Some((end, (width, height))), [first, second, ..]) = (&end, &piece[..]) else {
                 continue;
@@ -723,7 +728,6 @@ impl Builder<'_> {
             {
                 let rotation = direction.y.atan2(direction.x);
                 let transform = Transform { position, rotation, scale: Vec2::new(mirror, 1.0) };
-                let color = self.worn(wall.color);
                 self.image(own, Kind::Wall, end, size, transform, Effect::Plain, color);
             }
         }

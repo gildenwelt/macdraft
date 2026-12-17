@@ -2,12 +2,14 @@ import AppKit
 import MacDraftCore
 import SwiftUI
 
-/// Finds objects in the packs (REQ-020). A click on one puts it at the pointer.
+/// Finds objects, paths and walls in the packs (REQ-020, REQ-023). A click on an object puts it at
+/// the pointer, a click on another texture starts to draw.
 @MainActor
 struct ObjectLibrary: View {
     @ObservedObject var model: MapModel
     @ObservedObject private var library = PackLibrary.shared
 
+    @State private var kind = ElementKind.objects
     @State private var scope = ObjectScope.all
     @State private var search = ""
     @State private var pack: String?
@@ -19,6 +21,7 @@ struct ObjectLibrary: View {
     @State private var loaded: Request?
 
     private struct Request: Equatable {
+        let kind: ElementKind
         let scope: ObjectScope
         let search: String
         let pack: String?
@@ -46,7 +49,7 @@ struct ObjectLibrary: View {
             case .favorites: library.favorites.count
             }
         return Request(
-            scope: scope, search: search, pack: pack, tag: tag,
+            kind: kind, scope: scope, search: search, pack: pack, tag: tag,
             packs: library.packs.map(\.file), version: version)
     }
 
@@ -56,15 +59,28 @@ struct ObjectLibrary: View {
             Divider()
             results
             Divider()
-            BrushControls(model: model)
+            BrushControls(model: model, kind: model.isPlacing ? model.brush.kind : kind)
+        }
+        .onChange(of: kind) {
+            // Other kinds have other packs, and only objects have tags.
+            pack = nil
+            tag = nil
+            model.stopPlacing()
         }
         .task(id: request) { await load(request) }
     }
 
     private var filters: some View {
         VStack(alignment: .leading, spacing: 8) {
+            Picker("Kind", selection: $kind) {
+                Text("Objects").tag(ElementKind.objects)
+                Text("Paths").tag(ElementKind.paths)
+                Text("Walls").tag(ElementKind.walls)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
             Picker("Show", selection: $scope) {
-                Text("All objects").tag(ObjectScope.all)
+                Text("Everything").tag(ObjectScope.all)
                 Text("On this map").tag(ObjectScope.map)
                 Text("Recently used").tag(ObjectScope.recent)
                 Text("Favorites").tag(ObjectScope.favorites)
@@ -77,25 +93,31 @@ struct ObjectLibrary: View {
                     Text(verbatim: pack.name).tag(Optional(pack.id))
                 }
             }
-            HStack {
-                Text("Tag")
-                Button {
-                    showsTags = true
-                } label: {
-                    if let tag {
-                        Text(verbatim: tag).lineLimit(1)
-                    } else {
-                        Text("All tags")
-                    }
+            if kind == .objects {
+                tags
+            }
+        }
+    }
+
+    private var tags: some View {
+        HStack {
+            Text("Tag")
+            Button {
+                showsTags = true
+            } label: {
+                if let tag {
+                    Text(verbatim: tag).lineLimit(1)
+                } else {
+                    Text("All tags")
                 }
-                .popover(isPresented: $showsTags, arrowEdge: .bottom) {
-                    TagList(pack: pack, tag: $tag)
-                }
-                if tag != nil {
-                    Button("Remove Tag", systemImage: "xmark.circle.fill") { tag = nil }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.borderless)
-                }
+            }
+            .popover(isPresented: $showsTags, arrowEdge: .bottom) {
+                TagList(pack: pack, tag: $tag)
+            }
+            if tag != nil {
+                Button("Remove Tag", systemImage: "xmark.circle.fill") { tag = nil }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
             }
         }
     }
@@ -107,14 +129,14 @@ struct ObjectLibrary: View {
             VStack(spacing: 0) {
                 if shown.isEmpty {
                     ContentUnavailableView(
-                        "No fitting objects", systemImage: "photo.on.rectangle.angled")
+                        "No fitting textures", systemImage: "photo.on.rectangle.angled")
                 } else {
-                    TextureGrid(title: "\(count) objects", choices: found, shown: $shown) { choice in
+                    TextureGrid(title: "\(count) textures", choices: found, shown: $shown) { choice in
                         ObjectTile(model: model, choice: choice)
                     }
                 }
                 if lostCount > 0 {
-                    Label("\(lostCount) objects not available", systemImage: "exclamationmark.triangle")
+                    Label("\(lostCount) textures not available", systemImage: "exclamationmark.triangle")
                         .font(.caption)
                         .help("No pack in your folders contains them.")
                         .padding(8)
@@ -133,8 +155,9 @@ struct ObjectLibrary: View {
         guard !Task.isCancelled else { return }
         let session = model.session
         let result = await Task.detached {
-            session.objects(
-                scope: request.scope, search: request.search, pack: request.pack, tag: request.tag)
+            session.textures(
+                kind: request.kind, scope: request.scope, search: request.search,
+                pack: request.pack, tag: request.tag)
         }.value
         guard !Task.isCancelled else { return }
         // The same list must not jump back to its start.
@@ -145,7 +168,7 @@ struct ObjectLibrary: View {
     }
 }
 
-/// An object and whether it is a favourite.
+/// A texture and whether it is a favourite.
 @MainActor
 private struct ObjectTile: View {
     @ObservedObject var model: MapModel
@@ -235,51 +258,96 @@ private struct TagList: View {
     }
 }
 
-/// What the next objects look like.
+/// What the next objects, paths or walls look like.
 @MainActor
 private struct BrushControls: View {
     @ObservedObject var model: MapModel
     @ObservedObject private var library = PackLibrary.shared
+    let kind: ElementKind
 
-    init(model: MapModel) {
+    init(model: MapModel, kind: ElementKind) {
         self.model = model
+        self.kind = kind
     }
 
     private var brush: Brush { model.brush }
 
     var body: some View {
         Form {
-            NumberField(title: "Angle in degrees", value: brush.rotation, digits: 1, step: 5) { value in
-                model.changeBrush { $0.rotation = value }
-            }
-            NumberField(title: "Size in percent", value: brush.scale * 100, digits: 1, step: 5) {
-                value in
-                model.changeBrush { $0.scale = max(value, 1) / 100 }
-            }
-            Picker("Layer", selection: value(\.layer)) {
-                ForEach(model.layers, id: \.number) { layer in
-                    Text(verbatim: layerTitle(layer)).tag(layer.number)
-                }
-            }
-            Toggle("Mirrored", isOn: value(\.mirror))
-            Toggle("Shadow", isOn: value(\.shadow))
-            if brush.isColorable {
-                ColorField(palette: model.palette, color: brush.color) { color in
-                    model.changeBrush { $0.color = color }
-                }
+            switch kind {
+            case .objects: objectControls
+            case .paths: pathControls
+            case .walls: wallControls
             }
             Toggle("Snap to Grid", isOn: $library.snaps)
             if model.isPlacing {
                 HStack {
-                    Text("Click to place. Control and the mouse wheel change the size, Option and the wheel the angle.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    hint.font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Button("Stop Placing") { model.stopPlacing() }
                 }
             }
         }
         .padding(12)
+    }
+
+    @ViewBuilder private var objectControls: some View {
+        NumberField(title: "Angle in degrees", value: brush.rotation, digits: 1, step: 5) { value in
+            model.changeBrush { $0.rotation = value }
+        }
+        NumberField(title: "Size in percent", value: brush.scale * 100, digits: 1, step: 5) { value in
+            model.changeBrush { $0.scale = max(value, 1) / 100 }
+        }
+        layerPicker
+        Toggle("Mirrored", isOn: value(\.mirror))
+        Toggle("Shadow", isOn: value(\.shadow))
+        if brush.isColorable {
+            ColorField(palette: model.palette, color: brush.color) { color in
+                model.changeBrush { $0.color = color }
+            }
+        }
+    }
+
+    @ViewBuilder private var pathControls: some View {
+        NumberField(title: "Width in cells", value: brush.width, digits: 2, step: 0.1) { value in
+            model.changeBrush { $0.width = value }
+        }
+        NumberField(
+            title: "Smoothness in percent", value: brush.smoothness * 100, digits: 0, step: 10
+        ) { value in
+            model.changeBrush { $0.smoothness = value / 100 }
+        }
+        layerPicker
+        Toggle("Fade In at the Start", isOn: value(\.fadeIn))
+        Toggle("Fade Out at the End", isOn: value(\.fadeOut))
+        Toggle("Narrow at the Start", isOn: value(\.grow))
+        Toggle("Narrow at the End", isOn: value(\.shrink))
+    }
+
+    @ViewBuilder private var wallControls: some View {
+        Picker("Corners", selection: value(\.joint)) { jointOptions { $0 } }
+        Toggle("Shadow", isOn: value(\.wallShadow))
+        ColorField(palette: model.palette, color: brush.wallColor) { color in
+            model.changeBrush { $0.wallColor = color }
+        }
+    }
+
+    private var layerPicker: some View {
+        Picker("Layer", selection: value(\.layer)) {
+            ForEach(model.layers, id: \.number) { layer in
+                Text(verbatim: layerTitle(layer)).tag(layer.number)
+            }
+        }
+    }
+
+    private var hint: Text {
+        kind == .objects
+            ? Text(
+                "Click to place. Control and the mouse wheel change the size, Option and the wheel the angle."
+            )
+            : Text(
+                "Each click adds a point. Double-click or Return finishes, a click on the first point closes, Delete removes the last point."
+            )
     }
 
     private func value<Value>(_ path: WritableKeyPath<Brush, Value>) -> Binding<Value> {

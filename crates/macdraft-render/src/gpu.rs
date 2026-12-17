@@ -42,6 +42,7 @@ pub struct GpuVertex {
     pub uv: [f32; 2],
     pub color: [f32; 4],
     pub effect: [f32; 4],
+    pub taper: f32,
 }
 
 impl Gpu {
@@ -79,7 +80,7 @@ impl Gpu {
         };
         let (repeat, clamp) = (wgpu::AddressMode::Repeat, wgpu::AddressMode::ClampToEdge);
         let linear = wgpu::MipmapFilterMode::Linear;
-        let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4];
+        let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32];
         let vertices = wgpu::VertexBufferLayout {
             array_stride: size_of::<GpuVertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,

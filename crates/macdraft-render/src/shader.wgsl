@@ -30,6 +30,8 @@ struct Vertex {
     @location(2) color: vec4f,
     // Number of the effect and its parameter.
     @location(3) effect: vec4f,
+    // Width of a strip at this place, as a share of its largest width.
+    @location(4) taper: f32,
 }
 
 struct Fragment {
@@ -37,11 +39,15 @@ struct Fragment {
     @location(0) uv: vec2f,
     @location(1) color: vec4f,
     @location(2) @interpolate(flat) effect: vec4f,
+    // The position across a strip is multiplied by this, because only then both change evenly
+    // within a triangle. Otherwise the texture would have a kink in every piece of a tapered strip.
+    @location(3) taper: f32,
 }
 
 @vertex
 fn mesh_vertex(in: Vertex) -> Fragment {
-    return Fragment(project(in.position), in.uv, in.color, in.effect);
+    let uv = vec2f(in.uv.x, in.uv.y * in.taper);
+    return Fragment(project(in.position), uv, in.color, in.effect, in.taper);
 }
 
 // Share of a pixel covered by the band |distance| < half.
@@ -97,11 +103,16 @@ fn tile(in: Fragment, dx: vec2f, dy: vec2f) -> vec4f {
 
 @fragment
 fn mesh_fragment(in: Fragment) -> @location(0) vec4f {
-    let texel = textureSample(image, image_sampler, in.uv);
-    let share = textureSample(share_image, image_sampler, in.uv);
-    let pixel = fwidth(in.uv);
-    let dx = dpdx(in.uv);
-    let dy = dpdy(in.uv);
+    var uv = in.uv;
+    if in.taper < 0.9999 {
+        // At the tip everything comes together. The other side of the image must not appear there.
+        uv.y = clamp(uv.y / max(in.taper, 1e-4), 0.0, 1.0);
+    }
+    let texel = textureSample(image, image_sampler, uv);
+    let share = textureSample(share_image, image_sampler, uv);
+    let pixel = fwidth(uv);
+    let dx = dpdx(uv);
+    let dy = dpdy(uv);
     var color = texel * in.color;
     switch i32(in.effect.x) {
         case 1: { color = vec4f(in.color.rgb, in.color.a * texel.a); }
@@ -110,11 +121,11 @@ fn mesh_fragment(in: Fragment) -> @location(0) vec4f {
             color = vec4f(texel.rgb + share.r * in.color.rgb, alpha);
         }
         case 3: {
-            let core = band(in.uv.y - 0.5, 0.227, pixel.y);
+            let core = band(uv.y - 0.5, 0.227, pixel.y);
             color.a = in.color.a * mix(0.145, 0.216, core);
         }
-        case 4: { color.a = in.color.a * band(in.uv.y - 0.45, 0.35, pixel.y); }
-        case 5: { color.a = in.color.a * grid_line(i32(in.effect.y), in.uv, pixel); }
+        case 4: { color.a = in.color.a * band(uv.y - 0.45, 0.35, pixel.y); }
+        case 5: { color.a = in.color.a * grid_line(i32(in.effect.y), uv, pixel); }
         case 6: { color = tile(in, dx, dy); }
         default: {}
     }

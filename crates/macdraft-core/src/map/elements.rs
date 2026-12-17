@@ -224,6 +224,8 @@ pub enum Joint {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Wall {
+    /// Position in the list of the file. Ids may be missing or used twice.
+    pub at: usize,
     pub common: Common,
     pub points: Vec<Vec2>,
     pub texture: Option<TextureRef>,
@@ -234,6 +236,8 @@ pub struct Wall {
     pub normalize_uv: bool,
     pub shadow: bool,
     pub portals: Vec<Portal>,
+    /// Only for the display: what is not placed yet lets the map shine through.
+    pub opacity: f64,
 }
 
 impl Wall {
@@ -242,6 +246,7 @@ impl Wall {
             .raw("joint")
             .and_then(|_| choice(r, "joint", &[Joint::Sharp, Joint::Bevel, Joint::Round]));
         Some(Self {
+            at: r.index,
             common: Common::read(r),
             points: r.req("points")?,
             texture: r.req("texture"),
@@ -253,12 +258,15 @@ impl Wall {
             normalize_uv: r.or("normalize_uv", false),
             shadow: r.or("shadow", true),
             portals: r.list("portals", |r| Portal::read(r, context)),
+            opacity: 1.0,
         })
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Portal {
+    /// Position in the list of the file. Ids may be missing or used twice.
+    pub at: usize,
     pub common: Common,
     pub placement: Placement,
     pub direction: Vec2,
@@ -280,6 +288,7 @@ impl Portal {
             r.opt::<Id>("wall_id").map(|id| id.0)
         };
         Some(Self {
+            at: r.index,
             common: Common::read(r),
             placement: Placement::read(r)?,
             direction: r.or("direction", Vec2::new(1.0, 0.0)),
@@ -450,6 +459,8 @@ impl Material {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Path {
+    /// Position in the list of the file. Ids may be missing or used twice.
+    pub at: usize,
     pub common: Common,
     pub placement: Placement,
     /// Relative to the position.
@@ -464,11 +475,14 @@ pub struct Path {
     pub shrink: bool,
     pub block_light: bool,
     pub closed: bool,
+    /// Only for the display: what is not placed yet lets the map shine through.
+    pub opacity: f64,
 }
 
 impl Path {
     pub(super) fn read(r: &Reader) -> Option<Self> {
         Some(Self {
+            at: r.index,
             common: Common::read(r),
             placement: Placement::read(r)?,
             edit_points: r.req("edit_points")?,
@@ -482,6 +496,7 @@ impl Path {
             shrink: r.or("shrink", false),
             block_light: r.or("block_light", false),
             closed: r.or("loop", false),
+            opacity: 1.0,
         })
     }
 }
@@ -498,7 +513,7 @@ pub struct Object {
     pub shadow: bool,
     pub block_light: bool,
     pub custom_color: Option<Color>,
-    /// Only for the display: an object that is about to be placed lets the map shine through.
+    /// Only for the display: what is not placed yet lets the map shine through.
     pub opacity: f64,
 }
 

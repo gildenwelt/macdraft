@@ -25,9 +25,9 @@ Reasons: [DEC-001](../decisions/001-rust-core-with-swiftui.md), [DEC-002](../dec
 | core | `map` | Lossless document and typed view of it |
 | core | `pack` | Read archives and descriptions |
 | core | `library` | Index of all packs, resolve texture paths, companion files |
-| core | `browse` | Find objects in the packs by words, pack and tag |
-| core | `edit` | Changes of objects and their opposites, see [DEC-030](../decisions/030-edits-with-opposites.md) |
-| core | `pick` | Objects at a point or in a rectangle |
+| core | `browse` | Find objects, paths and walls in the packs by words, pack and tag |
+| core | `edit` | Changes of objects, paths and walls and their opposites; doors follow their wall, see [DEC-030](../decisions/030-edits-with-opposites.md) |
+| core | `pick` | Objects, paths and walls at a point or in a rectangle |
 | core | `report` | Contents of a map, used packs, missing textures |
 | core | `replace` | Other textures in place of missing ones, and the choice of fitting ones, see [DEC-027](../decisions/027-replace-textures-in-memory.md) |
 | core | `geometry` | Smoothing, strips, wall openings, floors, roofs, outlines of caves and materials, shore distances, visible area of lights, triangles; no GPU types |
@@ -39,13 +39,13 @@ Reasons: [DEC-001](../decisions/001-rust-core-with-swiftui.md), [DEC-002](../dec
 | render | `compose` | Light levels, put two of them, the grid, texts and a filter together |
 | render | `renderer` | Draw a piece of a scene for an export, or the visible part for a window |
 | render | `selection` | Frame around a part of the map that is being chosen |
-| render | `marks` | Frames and handles of selected objects |
+| render | `marks` | Frames, handles and points of selected elements |
 | render | `window` | Copy a finished picture into a window |
 | render | `export` | Tiles, PNG and WebP files |
 | app | `workspace` | What all windows share: device, packs, memory |
 | app | `session` | One open map in one window, drawing thread |
 | app | `editing` | Selection, pointer, undo |
-| app | `placing` | Library of objects, object at the pointer, snapping |
+| app | `placing` | Library, object at the pointer, drawing of paths and walls, snapping |
 | app | `save` | Copy of the previous version |
 | app | `settings` | Settings and the last view of each map, see [DEC-025](../decisions/025-settings-as-json-files.md) |
 | app | `export_job` | One export of one or more levels in the background: progress, cancellation |

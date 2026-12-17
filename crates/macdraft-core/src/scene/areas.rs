@@ -117,6 +117,7 @@ impl Builder<'_> {
         for (points, closed) in lines {
             add_line(&mut self.cave_edges, points.clone(), closed);
             self.wall(&Wall {
+                at: 0,
                 common: Default::default(),
                 points,
                 texture: texture.cave_wall(),
@@ -127,6 +128,7 @@ impl Builder<'_> {
                 normalize_uv: false,
                 shadow: false,
                 portals: Vec::new(),
+                opacity: 1.0,
             });
         }
     }

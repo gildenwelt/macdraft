@@ -46,7 +46,7 @@ struct NumberField: View {
 @MainActor
 struct ColorField: View {
     let palette: [UInt32]
-    /// Nothing if several objects have different ones.
+    /// Nothing if several elements have different ones.
     let color: UInt32?
     let change: (UInt32) -> Void
 
@@ -128,4 +128,12 @@ struct ColorField: View {
 
 func layerTitle(_ layer: LayerName) -> String {
     layer.name.isEmpty ? "\(layer.number)" : "\(layer.name) (\(layer.number))"
+}
+
+/// The choices for the corners of walls. The tags need the type of the selection.
+@MainActor @ViewBuilder
+func jointOptions<Tag: Hashable>(_ tag: (WallJoint) -> Tag) -> some View {
+    Text("Pointed").tag(tag(.sharp))
+    Text("Beveled").tag(tag(.bevel))
+    Text("Round").tag(tag(.round))
 }

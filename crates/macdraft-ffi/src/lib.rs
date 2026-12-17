@@ -9,10 +9,11 @@ use std::sync::Arc;
 use macdraft_app::{
     ExportJob, ExportRequest, ExportState, LevelExport, Phase, Session, Settings, Workspace,
 };
-use macdraft_core::edit::Order;
-use macdraft_core::map::{MapError, MapFile, FORMAT};
+use macdraft_core::edit::{LineStyle, Order, Property};
+use macdraft_core::map::{Joint, List, MapError, MapFile, FORMAT};
 use macdraft_core::replace::Choices;
 use macdraft_core::report::{Origin, Place};
+use macdraft_core::scene::CELL;
 use macdraft_core::texture::TextureRef;
 use macdraft_core::variant::{Color, Vec2};
 use macdraft_render::{Area, ExportError, ExportOptions, Filter, Format, Window};
@@ -63,13 +64,105 @@ pub enum Grip {
     Nothing,
     Turn,
     Scale,
+    /// A point of a path or wall.
+    Point,
 }
 
-/// The chosen objects. Values that differ between them are missing. Texture, position, rotation
-/// and scale are only known for a single one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum ElementKind {
+    Objects,
+    Paths,
+    Walls,
+}
+
+impl From<List> for ElementKind {
+    fn from(list: List) -> Self {
+        match list {
+            List::Objects => Self::Objects,
+            List::Paths => Self::Paths,
+            List::Walls => Self::Walls,
+        }
+    }
+}
+
+impl From<ElementKind> for List {
+    fn from(kind: ElementKind) -> Self {
+        match kind {
+            ElementKind::Objects => Self::Objects,
+            ElementKind::Paths => Self::Paths,
+            ElementKind::Walls => Self::Walls,
+        }
+    }
+}
+
+/// Corners of walls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum WallJoint {
+    Sharp,
+    Bevel,
+    Round,
+}
+
+impl From<Joint> for WallJoint {
+    fn from(joint: Joint) -> Self {
+        match joint {
+            Joint::Sharp => Self::Sharp,
+            Joint::Bevel => Self::Bevel,
+            Joint::Round => Self::Round,
+        }
+    }
+}
+
+impl From<WallJoint> for Joint {
+    fn from(joint: WallJoint) -> Self {
+        match joint {
+            WallJoint::Sharp => Self::Sharp,
+            WallJoint::Bevel => Self::Bevel,
+            WallJoint::Round => Self::Round,
+        }
+    }
+}
+
+/// A value of paths or walls (REQ-022).
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum LineProperty {
+    Width { cells: f64 },
+    Smoothness { share: f64 },
+    FadeIn { on: bool },
+    FadeOut { on: bool },
+    Grow { on: bool },
+    Shrink { on: bool },
+    Closed { on: bool },
+    Joint { joint: WallJoint },
+}
+
+impl From<LineProperty> for Property {
+    fn from(property: LineProperty) -> Self {
+        match property {
+            LineProperty::Width { cells } => Self::Width(cells * CELL),
+            LineProperty::Smoothness { share } => Self::Smoothness(share),
+            LineProperty::FadeIn { on } => Self::FadeIn(on),
+            LineProperty::FadeOut { on } => Self::FadeOut(on),
+            LineProperty::Grow { on } => Self::Grow(on),
+            LineProperty::Shrink { on } => Self::Shrink(on),
+            LineProperty::Closed { on } => Self::Closed(on),
+            LineProperty::Joint { joint } => Self::Joint(joint.into()),
+        }
+    }
+}
+
+/// The chosen elements. Values that differ between them are missing. Position, rotation and scale
+/// are only known for a single object.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct ChosenObjects {
+pub struct ChosenElements {
+    /// Of every kind.
     pub count: u64,
+    pub paths: u64,
+    pub walls: u64,
+    /// Walls of buildings, whose shape cannot be changed.
+    pub fixed: u64,
+    /// The points of the chosen path or wall can be changed.
+    pub shows_points: bool,
     pub texture: Option<String>,
     /// In cells.
     pub column: Option<f64>,
@@ -82,9 +175,21 @@ pub struct ChosenObjects {
     /// Of those that can have a colour, as AARRGGBB.
     pub color: Option<u32>,
     pub is_colorable: bool,
+    /// Of paths, in cells.
+    pub width: Option<f64>,
+    /// From 0 to 1.
+    pub smoothness: Option<f64>,
+    pub fade_in: Option<bool>,
+    pub fade_out: Option<bool>,
+    pub grow: Option<bool>,
+    pub shrink: Option<bool>,
+    /// Of paths and walls.
+    pub closed: Option<bool>,
+    /// Of walls.
+    pub joint: Option<WallJoint>,
 }
 
-/// Where to look for objects.
+/// Where to look for textures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
 pub enum ObjectScope {
     All,
@@ -95,21 +200,35 @@ pub enum ObjectScope {
     Favorites,
 }
 
-/// What new objects look like.
+/// What new objects, paths and walls look like.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct Brush {
-    /// Nothing while no object is being placed.
+    /// Nothing while nothing is being placed.
     pub texture: Option<String>,
+    /// Depends on the texture.
+    pub kind: ElementKind,
     /// Whether the texture takes on the colour.
     pub is_colorable: bool,
     /// In degrees.
     pub rotation: f64,
     pub scale: f64,
     pub mirror: bool,
+    /// Of objects and paths.
     pub layer: i32,
     pub shadow: bool,
     /// As AARRGGBB.
     pub color: u32,
+    /// Of paths, in cells.
+    pub width: f64,
+    /// From 0 to 1.
+    pub smoothness: f64,
+    pub fade_in: bool,
+    pub fade_out: bool,
+    pub grow: bool,
+    pub shrink: bool,
+    pub joint: WallJoint,
+    pub wall_shadow: bool,
+    pub wall_color: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -932,7 +1051,18 @@ impl MapSession {
         self.session.release()
     }
 
-    /// Stops what the pointer is doing, or else placing objects, or else chooses nothing.
+    /// The pointer was pressed twice. Shows the points of a path or wall, or adds one where they are
+    /// shown already.
+    pub fn open_points(&self, x: f64, y: f64) -> bool {
+        self.session.open_points(Vec2::new(x, y))
+    }
+
+    pub fn close_points(&self) {
+        self.session.close_points();
+    }
+
+    /// Stops the first of these that is going on: what the pointer is doing, drawing a line, placing,
+    /// changing points. Otherwise chooses nothing.
     pub fn cancel_editing(&self) {
         self.session.cancel_editing();
     }
@@ -942,18 +1072,23 @@ impl MapSession {
             macdraft_app::Grip::Nothing => Grip::Nothing,
             macdraft_app::Grip::Turn => Grip::Turn,
             macdraft_app::Grip::Scale => Grip::Scale,
+            macdraft_app::Grip::Point => Grip::Point,
         }
     }
 
-    /// Chooses all objects of the level.
+    /// Chooses everything on the level.
     pub fn choose_all(&self) {
         self.session.choose_all();
     }
 
-    pub fn chosen(&self) -> ChosenObjects {
+    pub fn chosen(&self) -> ChosenElements {
         let chosen = self.session.chosen();
-        ChosenObjects {
+        ChosenElements {
             count: chosen.count as u64,
+            paths: chosen.paths as u64,
+            walls: chosen.walls as u64,
+            fixed: chosen.fixed as u64,
+            shows_points: chosen.shows_points,
             texture: chosen.texture.map(|texture| texture.path().to_owned()),
             column: chosen.position.map(|position| position.x),
             row: chosen.position.map(|position| position.y),
@@ -963,16 +1098,24 @@ impl MapSession {
             shadow: chosen.shadow,
             color: chosen.color.map(number_of),
             is_colorable: chosen.is_colorable,
+            width: chosen.width.map(|width| width / CELL),
+            smoothness: chosen.smoothness,
+            fade_in: chosen.fade_in,
+            fade_out: chosen.fade_out,
+            grow: chosen.grow,
+            shrink: chosen.shrink,
+            closed: chosen.closed,
+            joint: chosen.joint.map(WallJoint::from),
         }
     }
 
-    /// Layers for objects on the current level, lowest first.
+    /// Layers for objects and paths on the current level, lowest first.
     pub fn layers(&self) -> Vec<LayerName> {
         let layers = self.session.layers().into_iter();
         layers.map(|(number, name)| LayerName { number, name }).collect()
     }
 
-    /// Moves the chosen objects by a number of cells.
+    /// Moves the chosen point, or else the chosen elements, by a number of cells.
     pub fn shift_chosen(&self, columns: f64, rows: f64) -> bool {
         self.session.shift_chosen(Vec2::new(columns, rows))
     }
@@ -995,6 +1138,7 @@ impl MapSession {
         self.session.duplicate_chosen()
     }
 
+    /// While points are shown, only the chosen point is deleted.
     pub fn delete_chosen(&self) -> bool {
         self.session.delete_chosen()
     }
@@ -1007,14 +1151,25 @@ impl MapSession {
         self.session.set_shadow(shadow)
     }
 
-    /// Only changes objects that can have a colour.
+    /// Changes the chosen paths and walls that have this property.
+    pub fn set_property(&self, property: LineProperty) -> bool {
+        self.session.set_property(&property.into())
+    }
+
+    /// Changes the chosen paths or walls, depending on the kind of the texture.
+    pub fn set_texture(&self, texture: String) -> bool {
+        self.session.set_texture(&TextureRef::new(texture))
+    }
+
+    /// Only changes objects that can have a colour, and walls.
     pub fn set_color(&self, color: u32) -> bool {
         self.session.set_color(color_of(color))
     }
 
-    /// Objects from the packs (REQ-020). Takes a moment with many packs.
-    pub fn objects(
+    /// Textures from the packs (REQ-020, REQ-023). Takes a moment with many packs.
+    pub fn textures(
         &self,
+        kind: ElementKind,
         scope: ObjectScope,
         search: String,
         pack: Option<String>,
@@ -1026,7 +1181,8 @@ impl MapSession {
             ObjectScope::Recent => macdraft_app::Scope::Recent,
             ObjectScope::Favorites => macdraft_app::Scope::Favorites,
         };
-        let found = self.session.objects(scope, &search, pack.as_deref(), tag.as_deref());
+        let found =
+            self.session.textures(kind.into(), scope, &search, pack.as_deref(), tag.as_deref());
         Arc::new(TextureChoices(found))
     }
 
@@ -1038,6 +1194,7 @@ impl MapSession {
     pub fn brush(&self) -> Brush {
         let brush = self.session.brush();
         Brush {
+            kind: brush.list().into(),
             texture: brush.texture.map(|texture| texture.path().to_owned()),
             is_colorable: brush.is_colorable,
             rotation: brush.rotation,
@@ -1046,6 +1203,15 @@ impl MapSession {
             layer: brush.layer,
             shadow: brush.shadow,
             color: number_of(brush.color),
+            width: brush.line.width / CELL,
+            smoothness: brush.line.smoothness,
+            fade_in: brush.line.fade_in,
+            fade_out: brush.line.fade_out,
+            grow: brush.line.grow,
+            shrink: brush.line.shrink,
+            joint: brush.line.joint.into(),
+            wall_shadow: brush.line.shadow,
+            wall_color: number_of(brush.line.color),
         }
     }
 
@@ -1060,12 +1226,43 @@ impl MapSession {
             layer: brush.layer,
             shadow: brush.shadow,
             color: color_of(brush.color),
+            line: LineStyle {
+                width: brush.width * CELL,
+                smoothness: brush.smoothness,
+                layer: brush.layer,
+                fade_in: brush.fade_in,
+                fade_out: brush.fade_out,
+                grow: brush.grow,
+                shrink: brush.shrink,
+                joint: brush.joint.into(),
+                shadow: brush.wall_shadow,
+                color: color_of(brush.wall_color),
+            },
         });
     }
 
-    /// From now on the object is at the pointer, until `cancel_editing`.
+    /// From now on an object is at the pointer, or a path or wall is drawn, until `stop_placing`.
     pub fn start_placing(&self, texture: String) {
         self.session.start_placing(TextureRef::new(texture));
+    }
+
+    /// Puts the texture away, with an unfinished line.
+    pub fn stop_placing(&self) {
+        self.session.stop_placing();
+    }
+
+    /// Whether a path or wall is being drawn.
+    pub fn is_drawing(&self) -> bool {
+        self.session.is_drawing()
+    }
+
+    /// Puts the path or wall that is being drawn into the map.
+    pub fn finish_line(&self) -> bool {
+        self.session.finish_line()
+    }
+
+    pub fn remove_last_point(&self) {
+        self.session.remove_last_point();
     }
 
     /// The pointer was moved without being pressed. `invert` is meant as for `drag`.
@@ -1078,7 +1275,8 @@ impl MapSession {
         self.session.hover(None, false);
     }
 
-    /// Puts the object at the pointer into the map.
+    /// Puts the object at the pointer into the map, or adds a point to a line. A click on its first
+    /// point closes and finishes it.
     pub fn place(&self, x: f64, y: f64, invert: bool) -> bool {
         self.session.place(Vec2::new(x, y), invert)
     }

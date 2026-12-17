@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use macdraft_core::map::List;
 use macdraft_core::replace::Replacements;
 use macdraft_core::texture::TextureRef;
 use macdraft_render::{Composition, Filter};
@@ -23,7 +24,7 @@ const MAPS: &str = "maps.json";
 const MAX_FILE: u64 = 16 << 20;
 /// Of more maps the ones used last are kept.
 const MAX_MAPS: usize = 500;
-/// Of more objects the ones placed last are kept.
+/// Of more objects, paths or walls the ones placed last are kept.
 const MAX_RECENT: usize = 100;
 /// Time between a change and writing it.
 const DELAY: Duration = Duration::from_secs(1);
@@ -274,7 +275,13 @@ impl Settings {
         self.change(|state| {
             state.recent.retain(|known| *known != texture);
             state.recent.insert(0, texture);
-            state.recent.truncate(MAX_RECENT);
+            // Objects must not push out the few walls.
+            let mut counts: HashMap<Option<List>, usize> = HashMap::new();
+            state.recent.retain(|known| {
+                let count = counts.entry(List::of(known)).or_default();
+                *count += 1;
+                *count <= MAX_RECENT
+            });
             state.changed.insert("recent_objects".into(), json!(state.recent));
         });
     }

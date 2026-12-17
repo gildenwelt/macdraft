@@ -975,7 +975,13 @@ impl Geometry {
         let mut vertices: Vec<GpuVertex> = scene
             .vertices
             .iter()
-            .map(|v| GpuVertex { position: v.position, uv: v.uv, color: v.color, effect: [0.0; 4] })
+            .map(|v| GpuVertex {
+                position: v.position,
+                uv: v.uv,
+                color: v.color,
+                effect: [0.0; 4],
+                taper: v.taper,
+            })
             .collect();
         for batch in &scene.batches {
             let effect = effect(&batch.effect);
@@ -992,6 +998,7 @@ impl Geometry {
                 uv: [0.0; 2],
                 color: [PAPER, PAPER, PAPER, 1.0],
                 effect: [0.0; 4],
+                taper: 1.0,
             });
         }
         let mut indices = scene.indices.clone();

@@ -1,6 +1,7 @@
 //! Maps: a lossless document (DEC-003) and a typed view of it.
 
 mod elements;
+mod place;
 mod read;
 
 use std::collections::{BTreeMap, HashSet};
@@ -9,6 +10,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 pub use elements::*;
+pub use place::*;
 pub use read::{Issue, IssueKind};
 
 use crate::edit::Edit;
@@ -82,6 +84,8 @@ pub struct World {
     pub embedded: BTreeMap<String, EmbeddedImage>,
     /// Whether new objects have a shadow.
     pub object_shadow: bool,
+    /// Whether new walls have a shadow.
+    pub wall_shadow: bool,
     /// Topmost level first.
     pub levels: Vec<Level>,
 }
@@ -186,12 +190,12 @@ impl MapFile {
         if !edit.apply_to(Arc::make_mut(&mut document)) {
             return false;
         }
-        if edit.is_for_objects() {
+        if let Some(lists) = edit.lists() {
+            let Ok(context) = context(&document["world"]) else { return false };
             self.document = document;
-            for index in edit.levels() {
-                let objects = read_objects(&self.document, index);
+            for (index, list) in lists {
                 if let Some(level) = self.world.levels.iter_mut().find(|l| l.index == index) {
-                    level.objects = objects;
+                    read_list(&self.document, level, list, context);
                 }
             }
             return true;
@@ -212,11 +216,18 @@ impl MapFile {
     }
 }
 
-fn read_objects(document: &Value, level: u32) -> Vec<Object> {
-    let value = document.get("world").and_then(|w| w.get("levels")?.get(level.to_string()));
+fn read_list(document: &Value, level: &mut Level, list: List, context: Context) {
+    let levels = document.get("world").and_then(|world| world.get("levels"));
+    let value = levels.and_then(|levels| levels.get(level.index.to_string()));
     let issues = Issues::default();
-    let reader = value.and_then(|value| Reader::new(value, String::new(), &issues));
-    reader.map(|r| r.list("objects", Object::read)).unwrap_or_default()
+    let Some(r) = value.and_then(|value| Reader::new(value, String::new(), &issues)) else {
+        return;
+    };
+    match list {
+        List::Paths => level.paths = r.list("paths", Path::read),
+        List::Objects => level.objects = r.list("objects", Object::read),
+        List::Walls => level.walls = r.list("walls", |r| Wall::read(r, context)),
+    }
 }
 
 /// Version and size decide whether the map can be read at all.
@@ -292,7 +303,6 @@ impl World {
             "height",
             "next_node_id",
             "next_prefab_id",
-            "wall_shadow",
             "trace_image_visible",
         ]);
         if context.format < FORMAT {
@@ -311,6 +321,7 @@ impl World {
             width: context.width,
             height: context.height,
             object_shadow: r.or("object_shadow", true),
+            wall_shadow: r.or("wall_shadow", true),
             distortion,
             grid_color: grid_color.unwrap_or(Color { a: 0x7f, r: 0, g: 0, b: 0 }),
             grid_texture,

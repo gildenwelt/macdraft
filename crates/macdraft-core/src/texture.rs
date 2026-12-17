@@ -69,6 +69,12 @@ impl TextureRef {
         self.with_stem(|stem| format!("{stem}_end"))
     }
 
+    /// Whether the file is the end of another wall.
+    pub fn is_wall_end(&self) -> bool {
+        let stem = self.0.rsplit_once('.').map_or(&*self.0, |(stem, _)| stem);
+        stem.ends_with("_end")
+    }
+
     /// Wall belonging to a cave floor.
     pub fn cave_wall(&self) -> Option<Self> {
         self.with_stem(|stem| stem.replace("floor", "wall"))

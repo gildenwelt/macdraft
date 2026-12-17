@@ -2,9 +2,9 @@
 
 use std::path::PathBuf;
 
-use macdraft_core::edit::{Editor, Motion, Order};
+use macdraft_core::edit::{Editor, Motion, Order, Places, PointChange};
 use macdraft_core::library::Library;
-use macdraft_core::map::MapFile;
+use macdraft_core::map::{Element, List, MapFile, Place};
 use macdraft_core::variant::Vec2;
 use macdraft_core::{report, variant};
 use walkdir::WalkDir;
@@ -89,8 +89,8 @@ fn packs() {
 /// Changes every object in every way, and takes everything back. Nothing is written to disk.
 #[test]
 #[ignore = "needs real files, run make test-corpus"]
-fn every_object_can_be_edited() {
-    let (mut maps, mut objects) = (0, 0);
+fn every_element_can_be_edited() {
+    let (mut maps, mut elements) = (0, 0);
     for file in WalkDir::new(corpus("maps")).follow_links(true).sort_by_file_name() {
         let file = file.unwrap().into_path();
         if file.extension().is_none_or(|e| e != "dungeondraft_map") {
@@ -108,8 +108,27 @@ fn every_object_can_be_edited() {
         let mut history = Vec::new();
         let levels = map.world.levels.clone();
         for level in &levels {
-            let places: Vec<usize> = level.objects.iter().map(|object| object.at).collect();
-            objects += places.len();
+            let places: Places = level.elements().map(|element| element.place()).collect();
+            elements += places.len();
+            let lines: Places =
+                places.iter().copied().filter(|place| place.list != List::Objects).collect();
+            for place in lines {
+                let count = match level.element(place).unwrap() {
+                    Element::Path(path) => path.edit_points.len(),
+                    Element::Wall(wall) => wall.points.len(),
+                    Element::Object(_) => 0,
+                };
+                let to = Vec2::new(1234.5, 678.9);
+                for change in [
+                    PointChange::Move { at: count / 2, to },
+                    PointChange::Insert { at: count / 2 + 1, to },
+                    PointChange::Remove { at: 0 },
+                ] {
+                    let edit = Editor::new(&map, level.index).unwrap().change_point(place, &change);
+                    assert!(map.apply(&edit), "{name}");
+                    history.push(edit);
+                }
+            }
             for step in 0..8 {
                 let editor = Editor::new(&map, level.index).unwrap();
                 let half = &places[..places.len() / 2];
@@ -135,7 +154,7 @@ fn every_object_can_be_edited() {
         // A single object changes only its own lines.
         if let Some(level) = levels.iter().find(|level| !level.objects.is_empty()) {
             let editor = Editor::new(&map, level.index).unwrap();
-            let edit = editor.transform(&[level.objects[0].at], &motion);
+            let edit = editor.transform(&[Place::new(List::Objects, level.objects[0].at)], &motion);
             assert!(map.apply(&edit));
             let after = map.to_text();
             let changed = text.lines().zip(after.lines()).filter(|(a, b)| a != b).count();
@@ -143,6 +162,6 @@ fn every_object_can_be_edited() {
         }
         maps += 1;
     }
-    assert!(objects > 0, "no objects found");
-    eprintln!("{objects} objects on {maps} maps edited");
+    assert!(elements > 0, "nothing found");
+    eprintln!("{elements} elements on {maps} maps edited");
 }

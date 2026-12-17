@@ -95,6 +95,7 @@ Defaults: tolerance 0.04, saturation 0, redness 0.1, unless the pack overrides t
 Fades run over the first and last tenth of the length.
 They are calculated at the points of the strip and interpolated between them.
 `grow` and `shrink` taper the width to zero over one third of the points, at most 50 points, with an ease-in-out curve.
+The whole height of the texture is spread evenly over the width at each place, without kinks between the pieces of the strip.
 
 ### Walls
 

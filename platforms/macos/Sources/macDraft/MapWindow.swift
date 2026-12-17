@@ -93,12 +93,12 @@ struct MapWindow: View {
                     .help("Show the level with or without its light")
             }
             ToolbarItem {
-                Toggle("Objects", systemImage: "books.vertical", isOn: $model.showsLibrary)
-                    .help("Find objects and place them on the map")
+                Toggle("Library", systemImage: "books.vertical", isOn: $model.showsLibrary)
+                    .help("Find objects, paths and walls and place them on the map")
             }
             ToolbarItem {
                 Toggle("Selection", systemImage: "slider.horizontal.3", isOn: $model.showsSelection)
-                    .help("Show and change the selected objects")
+                    .help("Show and change what is selected")
             }
         }
         .inspector(isPresented: $model.showsInspector) {

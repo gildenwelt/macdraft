@@ -3,10 +3,10 @@
 use std::sync::Arc;
 
 use macdraft_ffi::{
-    back_up_map, Brush, ChangeObserver, ColorFilter, Composition, Core, ExportCheck,
-    ExportDefaults, ExportProgress, ExportSettings, ImageFormat, LevelFile, MapArea, MapContent,
-    MapSession, MissingOrigin, ObjectScope, ObjectTag, OpenError, PackFolder, SaveError,
-    SessionPhase,
+    back_up_map, Brush, ChangeObserver, ColorFilter, Composition, Core, ElementKind, ExportCheck,
+    ExportDefaults, ExportProgress, ExportSettings, Grip, ImageFormat, LevelFile, LineProperty,
+    MapArea, MapContent, MapSession, MissingOrigin, ObjectScope, ObjectTag, OpenError, PackFolder,
+    SaveError, SessionPhase, WallJoint,
 };
 use macdraft_fixtures as fixtures;
 
@@ -161,7 +161,7 @@ fn objects_are_found_and_placed() {
     let core = Core::new(1 << 30, None, Arc::new(Silent));
     let map = content(&fixtures::sample_map().to_string()).unwrap();
     let session = MapSession::new(core.clone(), map, None, Arc::new(Silent));
-    let objects = |scope| session.objects(scope, String::new(), None, None);
+    let objects = |scope| session.textures(ElementKind::Objects, scope, String::new(), None, None);
     assert_eq!(objects(ObjectScope::All).count(), 0, "the packs are not known yet");
     core.set_packs(vec![folder.path().to_string_lossy().into_owned()], Vec::new());
     let begin = std::time::Instant::now();
@@ -189,4 +189,24 @@ fn objects_are_found_and_placed() {
     assert!(session.place(150.0, 100.0, false));
     let text = String::from_utf8(session.text().unwrap()).unwrap();
     assert!(text.contains(r#""custom_color": "ff010203""#) && session.undo());
+    session.stop_placing();
+    assert_eq!(session.brush().texture, None);
+
+    session.start_placing(fixtures::texture("walls/brick.png"));
+    assert_eq!(session.brush().kind, ElementKind::Walls);
+    core.set_snaps(false);
+    session.place(100.0, 100.0, false);
+    session.place(200.0, 100.0, false);
+    session.place(200.0, 150.0, false);
+    session.remove_last_point();
+    assert!(session.is_drawing() && session.finish_line());
+    session.stop_placing();
+    assert!(!session.open_points(150.0, 100.0));
+    let chosen = session.chosen();
+    assert!(chosen.shows_points && chosen.walls == 1, "{chosen:?}");
+    assert_eq!(session.grip(100.0, 100.0), Grip::Point);
+    assert!(session.set_property(LineProperty::Joint { joint: WallJoint::Round }));
+    assert_eq!(session.chosen().joint, Some(WallJoint::Round));
+    session.close_points();
+    assert!(session.undo() && session.undo() && !session.chosen().shows_points);
 }

@@ -1,14 +1,16 @@
 # macDraft
 
 macDraft is a native macOS application for battle maps.
-It opens maps and asset packs in the formats of Dungeondraft, displays them, exports them as images and edits their objects.
+It opens maps and asset packs in the formats of Dungeondraft, displays them, exports them as images and edits their objects, paths and walls.
 Further editing tools follow.
 
-**Status:** version 0.1.0, milestone M5: display and export work, editing has begun with objects.
+**Status:** version 0.1.0, milestone M5: display and export work, objects, paths and walls can be edited.
 The app displays maps, exports them as PNG and WebP, manages packs and lists missing textures.
 For missing textures others can be chosen from the packs, and written into the map.
 Objects can be selected, moved, turned, scaled, mirrored, recoloured, duplicated and deleted.
 New ones are found in a library by words, pack and tag, and placed with the pointer.
+Paths and walls are edited in the same way, also point by point, and new ones are drawn.
+Doors and windows follow their wall.
 Maps are only written when you save, and the previous version stays next to the map as `.bak`.
 A second level can be shown below the current one, darkened and blurred, and camera filters change the colours.
 The command line tool inspects maps and packs and exports maps as well.

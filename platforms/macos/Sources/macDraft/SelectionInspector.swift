@@ -1,81 +1,186 @@
 import MacDraftCore
 import SwiftUI
 
-/// Shows and changes the chosen objects (REQ-018).
+/// Shows and changes the chosen objects, paths and walls (REQ-018, REQ-022).
 @MainActor
 struct SelectionInspector: View {
     @ObservedObject var model: MapModel
 
-    private var selection: ChosenObjects { model.selection }
+    @State private var showsTextures = false
+
+    init(model: MapModel) {
+        self.model = model
+    }
+
+    private var selection: ChosenElements { model.selection }
+    private var hasPaths: Bool { selection.paths > 0 }
+    private var hasWalls: Bool { selection.walls > 0 }
+    private var hasObjects: Bool { selection.count > selection.paths + selection.walls }
+
+    /// Only paths or only walls are chosen.
+    private var lineKind: ElementKind? {
+        if selection.count == selection.paths {
+            return .paths
+        }
+        return selection.count == selection.walls ? .walls : nil
+    }
 
     var body: some View {
         if selection.count == 0 {
             ContentUnavailableView(
-                "No object selected", systemImage: "cursorarrow",
-                description: Text("Click an object on the map, or drag a frame around several."))
+                "Nothing selected", systemImage: "cursorarrow",
+                description: Text(
+                    "Click an object, a path or a wall on the map, or drag a frame around several."))
         } else {
             Form {
-                Section {
-                    if let texture = selection.texture {
-                        Text(verbatim: texture.split(separator: "/").last.map(String.init) ?? "")
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .help(Text(verbatim: texture))
-                    } else {
-                        Text("\(Int(selection.count)) objects selected")
-                    }
-                }
+                titleSection
                 if let column = selection.column, let row = selection.row {
-                    Section {
-                        NumberField(title: "Column", value: column, digits: 3) { value in
-                            place(at: CellPosition(column: value, row: row))
-                        }
-                        NumberField(title: "Row", value: row, digits: 3) { value in
-                            place(at: CellPosition(column: column, row: value))
-                        }
-                        if let rotation = selection.rotation {
-                            NumberField(title: "Angle in degrees", value: rotation, digits: 1, step: 5) {
-                                value in
-                                place(rotation: value)
-                            }
-                        }
-                        if let scale = selection.scale {
-                            NumberField(title: "Size in percent", value: scale * 100, digits: 1, step: 5) {
-                                value in
-                                place(scale: max(value, 1) / 100)
-                            }
-                        }
-                    }
+                    placeSection(column: column, row: row)
                 }
-                Section {
-                    Picker("Layer", selection: layer) {
-                        if selection.layer == nil {
-                            Text("Various").tag(Int32?.none)
-                        }
-                        ForEach(model.layers, id: \.number) { layer in
-                            Text(verbatim: layerTitle(layer)).tag(Optional(layer.number))
-                        }
-                    }
-                    Toggle("Shadow", isOn: shadow)
-                    if selection.isColorable {
-                        ColorField(palette: model.palette, color: selection.color) { color in
-                            model.edit { $0.setColor(color: color) }
-                        }
-                    }
-                    HStack {
-                        Button("Bring to Front") { model.edit { $0.bringToFront() } }
-                        Button("Send to Back") { model.edit { $0.sendToBack() } }
-                    }
+                looksSection
+                if hasPaths {
+                    pathSection
                 }
-                Section {
-                    HStack {
-                        Button("Mirror") { model.edit { $0.mirrorChosen() } }
-                        Button("Duplicate") { model.edit { $0.duplicateChosen() } }
-                        Button("Delete", role: .destructive) { model.edit { $0.deleteChosen() } }
-                    }
+                if hasWalls {
+                    wallSection
+                }
+                if !selection.showsPoints && selection.count > selection.fixed {
+                    actionSection
                 }
             }
             .formStyle(.grouped)
+        }
+    }
+
+    private var titleSection: some View {
+        Section {
+            if selection.count > 1 {
+                Text("\(Int(selection.count)) elements selected")
+            }
+            if let texture = selection.texture {
+                Text(verbatim: texture.split(separator: "/").last.map(String.init) ?? "")
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(Text(verbatim: texture))
+            }
+            if let lineKind {
+                Button("Other Texture…") { showsTextures = true }
+                    .popover(isPresented: $showsTextures, arrowEdge: .leading) {
+                        LineTextures(model: model, kind: lineKind)
+                    }
+            }
+            if selection.showsPoints {
+                Text(
+                    "Drag a point to move it. Double-click the line to add one, Delete removes the chosen one."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                Button("Finish Points") {
+                    model.session.closePoints()
+                    model.focusMap?()
+                }
+            } else if lineKind != nil && selection.count == 1 && selection.fixed == 0 {
+                Text("Double-click it on the map to change its points.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if selection.fixed > 0 {
+                Text("Walls of buildings keep their place and shape. Only their looks can be changed.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func placeSection(column: Double, row: Double) -> some View {
+        Section {
+            NumberField(title: "Column", value: column, digits: 3) { value in
+                place(at: CellPosition(column: value, row: row))
+            }
+            NumberField(title: "Row", value: row, digits: 3) { value in
+                place(at: CellPosition(column: column, row: value))
+            }
+            if let rotation = selection.rotation {
+                NumberField(title: "Angle in degrees", value: rotation, digits: 1, step: 5) { value in
+                    place(rotation: value)
+                }
+            }
+            if let scale = selection.scale {
+                NumberField(title: "Size in percent", value: scale * 100, digits: 1, step: 5) { value in
+                    place(scale: max(value, 1) / 100)
+                }
+            }
+        }
+    }
+
+    private var looksSection: some View {
+        Section {
+            if hasObjects || hasPaths {
+                Picker("Layer", selection: layer) {
+                    if selection.layer == nil {
+                        Text("Various").tag(Int32?.none)
+                    }
+                    ForEach(model.layers, id: \.number) { layer in
+                        Text(verbatim: layerTitle(layer)).tag(Optional(layer.number))
+                    }
+                }
+            }
+            if hasObjects || hasWalls {
+                Toggle("Shadow", isOn: shadow)
+            }
+            if selection.isColorable {
+                ColorField(palette: model.palette, color: selection.color) { color in
+                    model.edit { $0.setColor(color: color) }
+                }
+            }
+            if hasPaths || selection.walls > selection.fixed {
+                Toggle("Closed", isOn: toggle(selection.closed) { .closed(on: $0) })
+            }
+        }
+    }
+
+    private var pathSection: some View {
+        Section {
+            // Several paths with different values start from a usual one.
+            NumberField(title: "Width in cells", value: selection.width ?? 1, digits: 2, step: 0.1) {
+                value in
+                setLine(.width(cells: value))
+            }
+            NumberField(
+                title: "Smoothness in percent", value: (selection.smoothness ?? 1) * 100, digits: 0,
+                step: 10
+            ) { value in
+                setLine(.smoothness(share: value / 100))
+            }
+            Toggle("Fade In at the Start", isOn: toggle(selection.fadeIn) { .fadeIn(on: $0) })
+            Toggle("Fade Out at the End", isOn: toggle(selection.fadeOut) { .fadeOut(on: $0) })
+            Toggle("Narrow at the Start", isOn: toggle(selection.grow) { .grow(on: $0) })
+            Toggle("Narrow at the End", isOn: toggle(selection.shrink) { .shrink(on: $0) })
+        }
+    }
+
+    private var wallSection: some View {
+        Section {
+            Picker("Corners", selection: joint) {
+                if selection.joint == nil {
+                    Text("Various").tag(WallJoint?.none)
+                }
+                jointOptions { Optional($0) }
+            }
+        }
+    }
+
+    private var actionSection: some View {
+        Section {
+            HStack {
+                Button("Bring to Front") { model.edit { $0.bringToFront() } }
+                Button("Send to Back") { model.edit { $0.sendToBack() } }
+            }
+            HStack {
+                Button("Mirror") { model.edit { $0.mirrorChosen() } }
+                Button("Duplicate") { model.edit { $0.duplicateChosen() } }
+                Button("Delete", role: .destructive) { model.edit { $0.deleteChosen() } }
+            }
         }
     }
 
@@ -95,9 +200,84 @@ struct SelectionInspector: View {
             set: { shadow in model.edit { $0.setShadow(shadow: shadow) } })
     }
 
+    private var joint: Binding<WallJoint?> {
+        Binding(
+            get: { selection.joint },
+            set: { joint in
+                if let joint {
+                    setLine(.joint(joint: joint))
+                }
+            })
+    }
+
+    private func toggle(_ value: Bool?, _ property: @escaping (Bool) -> LineProperty) -> Binding<Bool> {
+        Binding(get: { value ?? false }, set: { setLine(property($0)) })
+    }
+
+    private func setLine(_ property: LineProperty) {
+        model.edit { $0.setProperty(property: property) }
+    }
+
     private func place(
         at position: CellPosition? = nil, rotation: Double? = nil, scale: Double? = nil
     ) {
         model.edit { $0.placeChosen(at: position, rotation: rotation, scale: scale) }
+    }
+}
+
+/// Another texture for the chosen paths or walls.
+@MainActor
+private struct LineTextures: View {
+    @ObservedObject var model: MapModel
+    let kind: ElementKind
+
+    @State private var search = ""
+    @State private var found: TextureChoices?
+    @State private var shown: [TextureChoice] = []
+
+    init(model: MapModel, kind: ElementKind) {
+        self.model = model
+        self.kind = kind
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TextField("Search by name, folder or pack", text: $search)
+                .textFieldStyle(.roundedBorder)
+                .padding(12)
+            Divider()
+            if let found {
+                if shown.isEmpty {
+                    ContentUnavailableView(
+                        "No fitting textures", systemImage: "photo.on.rectangle.angled")
+                } else {
+                    let count = Int(found.count())
+                    TextureGrid(title: "\(count) textures", choices: found, shown: $shown) { choice in
+                        TextureTile(choice: choice, isChosen: choice.path == model.selection.texture) {
+                            model.edit { $0.setTexture(texture: choice.path) }
+                        }
+                    }
+                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .frame(width: 360, height: 460)
+        .task(id: search) { await load() }
+    }
+
+    private func load() async {
+        // Not for every letter.
+        if found != nil {
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        guard !Task.isCancelled else { return }
+        let (session, kind, words) = (model.session, self.kind, search)
+        let result = await Task.detached {
+            session.textures(kind: kind, scope: .all, search: words, pack: nil, tag: nil)
+        }.value
+        guard !Task.isCancelled else { return }
+        found = result
+        shown = result.part(start: 0, count: UInt64(textureGridPart))
     }
 }

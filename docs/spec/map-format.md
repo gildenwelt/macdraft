@@ -181,8 +181,9 @@ Same fields for anchored and free-standing portals: `position`, `rotation`, `sca
 
 - `direction` is the unit vector along the wall.
   The opening spans `position ± direction * radius`.
-- `point_index` is the wall segment.
+- `point_index` is the wall segment; many files leave it out (C).
   `wall_distance` is that index plus the fraction along the segment.
+- `rotation` is the angle of `direction`, or differs from it by half a turn (C).
 - `closed` means the portal blocks light.
 - For free-standing portals `wall_id` is the hex form of -1 (`ffffffff`).
 
@@ -239,6 +240,7 @@ The border texture is the file with `_tile` replaced by `_border`.
 | `loop` | Closed path |
 
 Paths with fewer than two points are ignored.
+In all analysed files `rotation` is 0 and `scale` is `1, 1`, and the first point is usually `0, 0` (C).
 
 ### 5.10 `objects`
 
