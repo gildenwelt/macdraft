@@ -6,6 +6,8 @@
 	<string>macDraft</string>
 	<key>CFBundleExecutable</key>
 	<string>macDraft</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>net.macdraft.app</string>
 	<key>CFBundlePackageType</key>
@@ -36,6 +38,8 @@
 		<dict>
 			<key>CFBundleTypeName</key>
 			<string>Battle Map</string>
+			<key>CFBundleTypeIconFile</key>
+			<string>MapIcon</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
@@ -53,6 +57,8 @@
 			<string>net.macdraft.dungeondraft-map</string>
 			<key>UTTypeDescription</key>
 			<string>Battle Map</string>
+			<key>UTTypeIconFile</key>
+			<string>MapIcon</string>
 			<key>UTTypeConformsTo</key>
 			<array>
 				<string>public.data</string>

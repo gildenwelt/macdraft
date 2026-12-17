@@ -3,6 +3,9 @@
 ## Acceptance criteria
 
 - Level, area (whole map or a crop snapped to cells), PPI, grid and lighting can be chosen.
+- A part of the map can be typed in or drawn on the map with the pointer.
+  It snaps to cells, everything else is darkened, and Escape cancels.
+  The dialog keeps its other entries meanwhile.
 - The presets 256, 128, 300, 70, 54 and 80 PPI are offered, others can be typed in.
 - Size in pixels is shown before the export.
 - Sizes beyond the texture limit of the graphics card work, for example 80 × 80 cells at 300 PPI.

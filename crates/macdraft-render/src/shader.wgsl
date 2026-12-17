@@ -75,14 +75,17 @@ fn grid_line(style: i32, uv: vec2f, pixel: vec2f) -> f32 {
 // position stays half an image pixel away from the border, at the size that is drawn.
 fn tile(in: Fragment, dx: vec2f, dy: vec2f) -> vec4f {
     let flags = i32(in.effect.w);
-    let side = f32(textureDimensions(image).x) / 4.0;
+    // Both numbers are the position of the tile plus 16 times the number of tiles.
+    let sheet = floor(in.effect.yz / 16.0);
+    let place = in.effect.yz - sheet * 16.0;
+    let side = f32(textureDimensions(image).x) / sheet.x;
     let step = max(length(dx), length(dy)) * side;
     let margin = min(0.5 * exp2(ceil(log2(max(step, 1.0)))) / side, 0.5);
-    let uv = (in.effect.yz + clamp(in.uv, vec2f(margin), vec2f(1.0 - margin))) / 4.0;
-    let texel = textureSampleGrad(image, image_sampler, uv, dx / 4.0, dy / 4.0);
+    let uv = (place + clamp(in.uv, vec2f(margin), vec2f(1.0 - margin))) / sheet;
+    let texel = textureSampleGrad(image, image_sampler, uv, dx / sheet, dy / sheet);
     var color = texel.rgb * in.color.rgb;
     if (flags & 1) != 0 {
-        let share = textureSampleGrad(share_image, image_sampler, uv, dx / 4.0, dy / 4.0);
+        let share = textureSampleGrad(share_image, image_sampler, uv, dx / sheet, dy / sheet);
         color = texel.rgb + share.r * in.color.rgb;
     }
     if (flags & 2) != 0 {
@@ -115,6 +118,92 @@ fn mesh_fragment(in: Fragment) -> @location(0) vec4f {
         default: {}
     }
     return vec4f(color.rgb * color.a, color.a);
+}
+
+// ---- Light ----
+
+// Strength of a generated light. `distance` is 0 in the middle and 1 at the edge.
+fn falloff(shape: i32, distance: f32) -> f32 {
+    let even = max(1.0 - distance, 0.0);
+    switch shape {
+        case 2: { return 0.62 * even + 0.38 * (1.0 - smoothstep(0.04, 0.25, distance)); }
+        case 3: {
+            let steps = 0.18 * (1.0 - smoothstep(0.1, 0.22, distance))
+                + 0.2 * (1.0 - smoothstep(0.5, 0.56, distance))
+                + 0.12 * (1.0 - smoothstep(0.79, 0.85, distance));
+            return 0.5 * even + steps;
+        }
+        default: { return even; }
+    }
+}
+
+@fragment
+fn light_fragment(in: Fragment) -> @location(0) vec4f {
+    let texel = textureSample(image, image_sampler, in.uv);
+    let shape = i32(in.effect.y);
+    if shape == 0 {
+        return vec4f(texel.rgb * texel.a * in.color.rgb, 0.0);
+    }
+    return vec4f(in.color.rgb * falloff(shape, length(in.uv - 0.5) * 2.0), 0.0);
+}
+
+// ---- Water ----
+
+struct Shore {
+    // Map position of the upper left corner of the distances, and map units per pixel.
+    origin: vec2f,
+    spacing: f32,
+    unused: f32,
+}
+
+@group(1) @binding(0) var<uniform> shore: Shore;
+@group(1) @binding(1) var distances: texture_2d<f32>;
+// The picture before the water was added.
+@group(1) @binding(2) var behind: texture_2d<f32>;
+
+// Distance to the shore in map units. Two channels together hold one number.
+fn shore_distance(at: vec2f) -> f32 {
+    let place = (at - shore.origin) / shore.spacing - 0.5;
+    let low = vec2i(floor(place));
+    let share = place - floor(place);
+    let limit = vec2i(textureDimensions(distances)) - 1;
+    var corners = array<f32, 4>();
+    for (var i = 0; i < 4; i++) {
+        let texel = textureLoad(distances, clamp(low + vec2i(i & 1, i >> 1u), vec2i(0), limit), 0);
+        corners[i] = (round(texel.r * 255.0) * 256.0 + round(texel.g * 255.0)) / 16.0;
+    }
+    return mix(mix(corners[0], corners[1], share.x), mix(corners[2], corners[3], share.x), share.y);
+}
+
+// Two channels of a colour in one number.
+fn unpack(value: f32) -> vec2f {
+    let high = floor(value / 256.0);
+    return vec2f(high, value - high * 256.0) / 255.0;
+}
+
+@fragment
+fn water_fragment(in: Fragment) -> @location(0) vec4f {
+    let at = in.uv;
+    let distance = shore_distance(at);
+    let pixel = fwidth(distance);
+    let deep = vec4f(unpack(in.effect.x), unpack(in.effect.y));
+    var color = mix(in.color, deep, clamp(min(distance, 1024.0) / max(in.effect.z, 1e-3), 0.0, 1.0));
+    // Dark ground makes the water dark as well. Where nothing is drawn, it counts as bright.
+    let ground = textureLoad(behind, vec2i(in.position.xy), 0);
+    let brightness = (ground.r + ground.g + ground.b) / 3.0 + 1.0 - ground.a;
+    color = vec4f(color.rgb * smoothstep(0.0, 0.5, brightness), color.a);
+    var result = vec4f(color.rgb * color.a, color.a);
+    if in.effect.w > 0.5 {
+        // A bright wave with a dark edge, 96 units from the shore, that comes and goes.
+        let sway = sin(at.x * 0.013 + at.y * 0.021) + sin(at.x * 0.031 - at.y * 0.017);
+        let wave = distance - 96.0 + 5.0 * sway;
+        let share = 0.5 + 0.25 * (sin(at.x * 0.009 - at.y * 0.012) + sin(at.x * 0.023 + at.y * 0.007));
+        let bright = 0.3 * share * band(wave, 3.0, pixel);
+        let dark = 0.15 * share * band(wave + 10.0, 5.0, pixel);
+        result = vec4f(vec3f(bright), bright) + result * (1.0 - bright);
+        result = vec4f(result.rgb * (1.0 - dark), dark + result.a * (1.0 - dark));
+    }
+    return result;
 }
 
 // ---- Terrain ----

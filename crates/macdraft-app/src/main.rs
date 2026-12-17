@@ -1,6 +1,7 @@
 //! Command line tool to inspect maps and packs (REQ-012).
 
 mod export;
+mod measure;
 mod output;
 
 use std::path::{Path, PathBuf};
@@ -43,6 +44,8 @@ enum MapCommand {
     },
     /// Draw a level of the map into a PNG or WebP file
     Export(export::Arguments),
+    /// Measure how long opening, moving and zooming take
+    Measure(measure::Arguments),
     /// Check that the map would be written back unchanged. The file is not modified
     Check { map: PathBuf },
 }
@@ -63,6 +66,7 @@ fn main() -> ExitCode {
     let outcome = match cli.command {
         Command::Map(MapCommand::Info { map, packs }) => map_info(&map, &packs, cli.json),
         Command::Map(MapCommand::Export(arguments)) => export::run(&arguments, cli.json),
+        Command::Map(MapCommand::Measure(arguments)) => measure::run(&arguments, cli.json),
         Command::Map(MapCommand::Check { map }) => map_check(&map, cli.json),
         Command::Pack(PackCommand::Info { pack }) => pack_info(&pack, cli.json),
         Command::Pack(PackCommand::List { folder }) => pack_list(&folder, cli.json),

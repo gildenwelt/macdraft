@@ -280,3 +280,91 @@ pub fn sample_pack() -> Vec<u8> {
     ]);
     pack(PACK, "2", &files)
 }
+
+/// Family name of [`font`].
+pub const FONT: &str = "Test Blocks";
+
+/// A font of 1000 units per size. A space is 250 units wide. An "I" is a block of 500 x 700 units,
+/// 600 wide in total; an "O" is the same with a hole of 300 x 500 units. An "X" is listed but has
+/// no outline. Lines reach from 800 above to 200 below the base line.
+pub fn font() -> Vec<u8> {
+    let be16 = |values: &[i32]| values.iter().flat_map(|v| (*v as i16).to_be_bytes()).collect();
+    let block = [(0, 0), (0, 700), (500, 700), (500, 0)];
+    // Runs the other way round.
+    let hole = [(100, 100), (400, 100), (400, 600), (100, 600)];
+    let glyph = |outlines: &[[(i32, i32); 4]]| -> Vec<u8> {
+        let mut bytes: Vec<u8> = be16(&[outlines.len() as i32, 0, 0, 500, 700]);
+        let ends = (1..=outlines.len() as i32).map(|i| i * 4 - 1);
+        bytes.extend::<Vec<u8>>(be16(&ends.chain([0]).collect::<Vec<_>>()));
+        bytes.extend(vec![1; outlines.len() * 4]);
+        for axis in [|p: (i32, i32)| p.0, |p: (i32, i32)| p.1] {
+            let mut last = 0;
+            for point in outlines.iter().flatten() {
+                bytes.extend::<Vec<u8>>(be16(&[axis(*point) - last]));
+                last = axis(*point);
+            }
+        }
+        bytes.resize(bytes.len().next_multiple_of(4), 0);
+        bytes
+    };
+    let glyphs = [Vec::new(), Vec::new(), glyph(&[block]), glyph(&[block, hole]), Vec::new()];
+    let mut offsets = vec![0_i32];
+    for glyph in &glyphs {
+        offsets.push(offsets[offsets.len() - 1] + glyph.len() as i32);
+    }
+    let count = glyphs.len() as i32;
+    // One range per character, each with the distance to its glyph, then the end mark.
+    let characters = [(' ', 1), ('I', 2), ('O', 3), ('X', 4)];
+    let codes: Vec<i32> = characters.iter().map(|(c, _)| *c as i32).chain([0xffff]).collect();
+    let steps: Vec<i32> =
+        characters.iter().map(|(c, glyph)| glyph - *c as i32).chain([1]).collect();
+    let ranges = codes.len() as i32;
+    let mut cmap = vec![0, 1, 3, 1, 0, 12, 4, 16 + 8 * ranges, 0, ranges * 2, 0, 0, 0];
+    cmap.extend(codes.iter().chain(&[0]).chain(&codes).chain(&steps));
+    cmap.extend(vec![0; codes.len()]);
+    let names = [(1, FONT), (2, "Regular"), (6, "TestBlocks")];
+    let encoded: Vec<Vec<u8>> =
+        names.iter().map(|(_, n)| n.encode_utf16().flat_map(u16::to_be_bytes).collect()).collect();
+    let count_of_names = names.len() as i32;
+    let mut name = vec![0, count_of_names, 6 + count_of_names * 12];
+    let mut at = 0;
+    for ((id, _), text) in names.iter().zip(&encoded) {
+        name.extend([3, 1, 0x409, *id, text.len() as i32, at]);
+        at += text.len() as i32;
+    }
+    let mut name: Vec<u8> = be16(&name);
+    name.extend(encoded.concat());
+    let longs: Vec<u8> = offsets.iter().flat_map(|o| o.to_be_bytes()).collect();
+    let mut hhea = vec![1, 0, 800, -200, 0, 600];
+    hhea.extend([0; 11]);
+    hhea.push(count);
+    let mut maxp = vec![1, 0, count];
+    maxp.extend([0; 13]);
+    let mut head = vec![1, 0, 1, 0, 0, 0, 0x5f0f, 0x3cf5, 0, 1000];
+    head.extend([0; 8]);
+    head.extend([0, 0, 500, 700, 0, 8, 2, 1, 0]);
+    let tables: [(&[u8; 4], Vec<u8>); 8] = [
+        (b"cmap", be16(&cmap)),
+        (b"glyf", glyphs.concat()),
+        (b"head", be16(&head)),
+        (b"hhea", be16(&hhea)),
+        (b"hmtx", be16(&[600, 0, 250, 0, 600, 0, 600, 0, 600, 0])),
+        (b"loca", longs),
+        (b"maxp", be16(&maxp)),
+        (b"name", name),
+    ];
+    let mut file: Vec<u8> = be16(&[1, 0, tables.len() as i32, 128, 3, 0]);
+    let mut offset = 12 + tables.len() * 16;
+    let mut data = Vec::new();
+    for (tag, table) in &tables {
+        file.extend(*tag);
+        for number in [0, offset as u32, table.len() as u32] {
+            file.extend(number.to_be_bytes());
+        }
+        data.extend(table);
+        data.resize(data.len().next_multiple_of(4), 0);
+        offset += table.len().next_multiple_of(4);
+    }
+    file.extend(data);
+    file
+}

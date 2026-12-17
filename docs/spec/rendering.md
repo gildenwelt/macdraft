@@ -2,8 +2,7 @@
 
 This document describes what a map looks like, independent of any implementation.
 Evidence levels as in [map-format.md](map-format.md).
-Everything marked D is verified against reference images before the milestone that implements it is accepted.
-Section 7 lists what has been compared so far.
+Section 7 lists what has been compared with the original and what has not.
 
 ## 1. Drawing order
 
@@ -38,6 +37,8 @@ Elements are sorted by layer number, then by kind, then by list order:
 On export the grid lies above the whole source level and is not lit.
 On screen it is lit.
 macDraft uses the export behaviour in both places, so the screen matches the exported image.
+Texts of a level below another one belong to its picture: they are darkened, blurred and covered with it.
+The original draws them above everything.
 
 ## 2. Sampling and colour
 
@@ -142,7 +143,6 @@ Rows 0 to 2 are full tiles.
 "Full" means all eight neighbours are present; 186 is the tile for four straight neighbours with at least one corner missing.
 Corners count only if both adjacent straight neighbours are present.
 Double smart tilesets repeat the layout in columns 4 to 7.
-macDraft does not evaluate the neighbours yet: it draws full tiles everywhere and reports the cells.
 If several tiles fit, the original picks one at random and does not store it, see [DEC-009](../decisions/009-deterministic-tile-variation.md).
 
 ### Patterns
@@ -155,23 +155,30 @@ Wear does not apply to patterns, not even to simple tilesets used as patterns.
 ### Caves and materials
 
 The outline follows from the bitmap: each group of four neighbouring points forms a cell whose shape depends on which points are set, with cuts at the middle of the edges.
+Grid cells measure 64 units for caves and 128 units for materials.
 Points are then moved by the distortion table, caves fully and materials by half.
 Adjacent cells are merged.
 
 - Caves: tiled floor with `ground_color`, times wear.
-  Walls run along the outline with `wall_color`, except where the entrance bitmap opens them or building floors cover them.
-  At entrances the floor fades out.
+  Walls run along the outline with `wall_color` and sharp corners, except where the entrance bitmap opens them or building floors cover them.
+  At entrances the floor fades out, by a quarter for each corner of a cell that is set in the entrance bitmap.
 - Materials: tiled texture with a border strip along the outline.
   `smooth` rounds the outline once.
 - Colours apply only to colourable cave textures.
 
+If the distortion table is too large to be calculated, outlines are drawn without it and the elements are reported.
+
 ### Water
 
-Colour runs from `shallow_color` at the shore to `deep_color` at `blend_distance` cells from it.
+Colour runs evenly from `shallow_color` at the shore to `deep_color` at `blend_distance` cells from it.
+Beyond four cells from the shore the colour no longer changes, even if `blend_distance` is greater.
 Alpha of both colours makes water transparent.
-The ground below is slightly distorted, and dark ground darkens the water.
-The original animates the distortion; macDraft draws one fixed state so that exports are reproducible.
-Unless disabled, the shore has a border line and a ripple line 96 units further in.
+Dark ground darkens the water: its colour is multiplied by a soft step from 0 at black to 1 at a ground brightness of one half.
+Where nothing lies below, the ground counts as bright.
+The ground itself is not distorted.
+Unless disabled, the shore has a border line 10 units wide and a ripple line 96 units further in.
+The original animates the ripple; macDraft draws one fixed state so that exports are reproducible.
+Procedure: [DEC-024](../decisions/024-water-by-shore-distance.md).
 
 ### Roofs
 
@@ -193,19 +200,37 @@ Narrow lines fill a quarter of the 8 units and thick lines half of them.
 ### Texts
 
 Drawn at four times `font_size` in map units.
-Missing fonts fall back to a system font and are reported.
+A text has one line and begins half a space to the right of its position.
+Its field is a space wider than the text and as high as ascent and descent of the font together.
+A box surrounds the field with a border of four times `box_border_width`.
+Rounded boxes have a corner radius of 256 units, or half the shorter side if that is less.
+Missing fonts fall back to a system font and are reported, see [DEC-023](../decisions/023-fonts-of-the-system.md).
 
 ## 4. Lighting
 
 The finished image of a level is multiplied by the sum of ambient light and all lights.
+Alpha of the ambient light has no effect.
 A light contributes colour times intensity times its image.
-The image covers `512 * range` units.
-Lights with `shadows` are blocked by walls (centre line), closed portals, and objects and paths with `block_light`.
+The image covers `512 * range` units and turns with `rotation`.
+Lights with `shadows` are blocked by:
+
+- walls, along their centre line, and cave walls
+- closed portals, as a box of 256 × 32 units for a radius of 128
+- objects with `block_light`, along the outline of their image
+- paths with `block_light`, along their centre line
+
+Open portals let light through.
+Walls are lit up to their centre line.
+Procedure: [DEC-022](../decisions/022-light-as-visible-area.md).
+
+Lighting can be switched off for each level, see [REQ-007](../requirements/007-grid-and-lighting.md).
 
 ## 5. Helper textures
 
 Wear, wall shadow, water border, ripple, outline and grid patterns are built-in assets of the original.
 macDraft generates its own replacements: see [DEC-004](../decisions/004-only-user-supplied-assets.md).
+The same applies to the light shapes `soft`, `point` and `fragments`: macDraft calculates round lights with an even, a pointed and a stepped falloff.
+A light whose image is missing is drawn as `soft`.
 The wear replacement is a uniform tone, the average of the default wear texture: 0.85 red, 0.83 green, 0.81 blue.
 It applies if the map names a wear texture, whichever it is.
 The brightness of walls therefore matches, but the fine stains are missing.
@@ -221,8 +246,19 @@ The brightness of walls therefore matches, but the fine stains are missing.
   Areas without content stay transparent.
 - WebP allows at most **16383 pixels** per side.
   The largest possible PPI is `floor(16383 / cells of the longer side)`, for example 204 for 80 cells and 195 for 84 cells.
-- Export composition, in this order: source level with its lighting, brightness and blur, overlay level with opacity and its own lighting, grid, texts, camera filter.
-- Camera filters: none; printer-friendly (brightened greyscale); sepia (tinted greyscale with darkened edges).
+- Composition, in this order: level below with its lighting, brightness and blur, upper level with opacity and its own lighting, grid, texts, camera filter.
+- Brightness multiplies the stored colours of the level below.
+  Its transparency does not change.
+- Blur: a normal distribution with a standard deviation of up to 1/32 cell.
+  It is the same part of the map at every PPI; in the original it depends on the PPI.
+  Colours from outside the map are never mixed in.
+- Opacity applies to the upper level as a whole, see [DEC-021](../decisions/021-fade-levels-as-a-whole.md).
+- Filters start from the root of the mean of red, green and blue.
+  Printer-friendly: twice this value as a grey, at most white.
+  Sepia: this value times (1, 0.77, 0.55).
+- Sepia darkens the edges.
+  The effect begins at a distance of 0.3 from the centre and is complete at 0.75, measured in shares of width and height of the whole image.
+  There blue and green lose most, and everything loses a fifth.
 
 ## 7. Comparison with the original
 
@@ -238,11 +274,13 @@ A pixel counts as different if a channel differs by more than 16 of 255.
 | Outline of floors and their average colour per map | Outline equal, colour mostly within 1 %, at most 8 % in single channels of dark floors with wear |
 | Arrangement of tiles in floors | Different, because the original does not store it |
 | Roof shading | Equal if the export was made with the settings stored in the map |
+| Level above another one with 50 % brightness | Below 0.1 % different pixels, brightness equal |
+| Blur, camera filters, opacity below 100 % | Not compared, no reference image available |
 | Grid | Not compared, no reference image available |
+| Caves, materials, water, lights, texts, edges of smart floors | Not compared, no reference image available |
 
 Known causes of larger differences:
 
-- Elements of M4 are not drawn.
 - The export contains a second level below or above the drawn one.
 - Floors are darker although the map names no wear texture.
   This was seen only in exports made shortly after the map was created; the original seems to apply its default wear until the map is opened again.

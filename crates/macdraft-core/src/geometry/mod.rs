@@ -2,13 +2,20 @@
 //! The rules are described in `docs/spec/rendering.md`, section 3.
 
 mod floor;
+mod outline;
+mod random;
 mod roof;
+mod shore;
 mod strip;
+mod visibility;
 mod wall;
 
-pub use floor::{floor_pieces, FloorPiece};
+pub use floor::{fill, floor_pieces, FloorPiece};
+pub use outline::{corners, cut_lines, cut_outlines, Bitmap, Fill, Offsets};
 pub use roof::{roof_shape, RoofFace, RoofShape};
+pub use shore::{shore_distance, ShoreDistance, MAX_DISTANCE};
 pub use strip::{strip, Strip, StripVertex};
+pub use visibility::visible_area;
 pub use wall::{wall_pieces, Opening};
 
 use crate::variant::Vec2;
@@ -37,6 +44,27 @@ impl Transform {
     }
 }
 
+/// The part of a line inside a rectangle, or nothing if it lies outside.
+pub fn clip(a: Vec2, b: Vec2, low: Vec2, high: Vec2) -> Option<(Vec2, Vec2)> {
+    let along = b - a;
+    let (mut start, mut end) = (0.0_f64, 1.0_f64);
+    for (from, step, low, high) in [(a.x, along.x, low.x, high.x), (a.y, along.y, low.y, high.y)] {
+        if step == 0.0 {
+            if from < low || from > high {
+                return None;
+            }
+            continue;
+        }
+        let (first, second) = ((low - from) / step, (high - from) / step);
+        start = start.max(first.min(second));
+        end = end.min(first.max(second));
+    }
+    let is_usable = start <= end && a.length().is_finite() && b.length().is_finite();
+    let start = if start == 0.0 { a } else { a + along * start };
+    let end = if end == 1.0 { b } else { a + along * end };
+    is_usable.then_some((start, end))
+}
+
 /// Smooths a line by cutting its corners. The number of rounds falls with the number of points.
 /// A line of two points gets a third one in its middle.
 pub fn smooth(points: &[Vec2], smoothness: f64, closed: bool) -> Vec<Vec2> {
@@ -47,6 +75,15 @@ pub fn smooth(points: &[Vec2], smoothness: f64, closed: bool) -> Vec<Vec2> {
         31..=100 => 2,
         _ => 1,
     };
+    cut_corners(points, smoothness, closed, rounds)
+}
+
+/// Cuts the corners of a closed outline once.
+pub fn smooth_once(outline: &[Vec2]) -> Vec<Vec2> {
+    cut_corners(outline, 1.0, true, 1)
+}
+
+fn cut_corners(points: &[Vec2], smoothness: f64, closed: bool, rounds: usize) -> Vec<Vec2> {
     let cut = 0.05 + 0.4 * (smoothness * 0.5).clamp(0.0, 1.0);
     let mut line = points.to_vec();
     if let [a, b] = *points {
@@ -64,6 +101,27 @@ pub fn smooth(points: &[Vec2], smoothness: f64, closed: bool) -> Vec<Vec2> {
         line = next;
     }
     line
+}
+
+/// Leaves out points of a closed outline that are closer than `tolerance` to the rest.
+pub fn simplify(outline: &[Vec2], tolerance: f64) -> Vec<Vec2> {
+    let Some(first) = outline.first() else { return Vec::new() };
+    let distance = |i: &usize| (outline[*i] - *first).length();
+    let far = (0..outline.len()).max_by(|a, b| distance(a).total_cmp(&distance(b))).unwrap_or(0);
+    let mut keep = vec![false; outline.len() + 1];
+    let at = |i: usize| outline[i % outline.len()];
+    // Two lines, from the first point to the one farthest away and back.
+    let mut open = vec![(0, far), (far, outline.len())];
+    while let Some((start, end)) = open.pop() {
+        (keep[start], keep[end]) = (true, true);
+        let (a, along) = (at(start), (at(end) - at(start)).normalized());
+        let height = |i: usize| along.cross(at(i) - a).abs();
+        let highest = (start + 1..end).max_by(|i, j| height(*i).total_cmp(&height(*j)));
+        if let Some(i) = highest.filter(|i| height(*i) > tolerance) {
+            open.extend([(start, i), (i, end)]);
+        }
+    }
+    outline.iter().zip(keep).filter(|(_, keep)| *keep).map(|(point, _)| *point).collect()
 }
 
 /// Widths along a line whose ends taper to nothing over a third of the points.
@@ -124,6 +182,15 @@ mod tests {
         assert!(!smoothed.contains(&points[1]));
         assert_eq!(smooth(&points, 1.0, true).len(), 3 * 16);
         assert_eq!(smooth(&points[..1], 1.0, false), []);
+    }
+
+    #[test]
+    fn simplified_outlines_keep_their_corners() {
+        let square = line(&[(0.0, 0.0), (50.0, 2.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)]);
+        let expected = line(&[(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)]);
+        assert_eq!(simplify(&square, 8.0), expected);
+        assert_eq!(simplify(&square, 1.0), square);
+        assert_eq!(simplify(&square[..1], 1.0), square[..1]);
     }
 
     #[test]

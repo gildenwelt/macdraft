@@ -7,10 +7,11 @@ struct MapWindow: View {
     @StateObject private var model: MapModel
     @ObservedObject private var library = PackLibrary.shared
     @State private var isChoosing = false
+    @State private var showsComposition = false
 
-    init(content: MapContent, name: String) {
+    init(content: MapContent, name: String, file: String?) {
         self.name = name
-        _model = StateObject(wrappedValue: MapModel(content: content))
+        _model = StateObject(wrappedValue: MapModel(content: content, file: file))
     }
 
     var body: some View {
@@ -36,6 +37,18 @@ struct MapWindow: View {
                 .padding(8)
                 Divider()
             }
+            if model.isChoosing {
+                HStack {
+                    Label(
+                        "Drag over the part of the map that you want to export.",
+                        systemImage: "crop")
+                    Spacer()
+                    Button("Cancel") { model.finishChoosing(nil) }
+                        .keyboardShortcut(.cancelAction)
+                }
+                .padding(8)
+                Divider()
+            }
             MapCanvas(model: model)
                 .overlay { message }
                 .overlay { mark }
@@ -54,12 +67,32 @@ struct MapWindow: View {
                 .help("Shown level")
             }
             ToolbarItem {
-                Button("Export", systemImage: "square.and.arrow.up") { model.showsExport = true }
+                Button("Level Underneath", systemImage: "square.3.layers.3d") {
+                    showsComposition = true
+                }
+                .help("Show another level underneath, or use a camera filter")
+                .popover(isPresented: $showsComposition, arrowEdge: .bottom) {
+                    Form {
+                        CompositionControls(
+                            model: model, level: model.level, below: $model.below,
+                            hasBelow: model.below != nil, composition: $model.composition)
+                    }
+                    .formStyle(.grouped)
+                    .frame(width: 400)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            ToolbarItem {
+                Button("Export", systemImage: "square.and.arrow.up") { model.startExport() }
                     .help("Save the map as an image")
             }
             ToolbarItem {
                 Toggle("Grid", systemImage: "grid", isOn: $model.grid)
                     .help("Show or hide the grid")
+            }
+            ToolbarItem {
+                Toggle("Light", systemImage: "lightbulb", isOn: $model.light)
+                    .help("Show the level with or without its light")
             }
         }
         .inspector(isPresented: $model.showsMissing) {
@@ -131,9 +164,17 @@ struct StatusBar: View {
                 }
                 .buttonStyle(.borderless)
             }
+            if model.replacedFontCount > 0 {
+                Button {
+                    model.showsMissing.toggle()
+                } label: {
+                    Label("\(model.replacedFontCount) fonts replaced", systemImage: "textformat")
+                }
+                .buttonStyle(.borderless)
+            }
             if !status.notDrawn.isEmpty {
                 let count = status.notDrawn.reduce(0) { $0 + Int($1.count) }
-                Notice(title: "\(count) elements not displayed", image: "eye.slash") {
+                Notice(title: "\(count) elements incomplete", image: "eye.slash") {
                     ForEach(status.notDrawn, id: \.kind) { element in
                         Text(verbatim: "\(Int(element.count)) × \(elementName(element.kind))")
                     }
@@ -144,6 +185,11 @@ struct StatusBar: View {
                     .help("The file contains things that macDraft does not know.")
             }
             Spacer()
+            if model.showsPerformance {
+                TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                    performance(model.session.performance())
+                }
+            }
             if status.isLoading {
                 ProgressView().controlSize(.mini)
             }
@@ -158,6 +204,15 @@ struct StatusBar: View {
         .lineLimit(1)
         .padding(.horizontal, 10)
         .frame(height: 26)
+    }
+
+    /// In milliseconds. At 60 pictures per second there are 16.7 for each.
+    private func performance(_ times: Performance) -> some View {
+        let opening = times.opening.map { String(format: "%.0f", $0) } ?? "–"
+        let mean = times.pictures > 0 ? String(format: "%.1f", times.mean) : "–"
+        let longest = times.pictures > 0 ? String(format: "%.1f", times.longest) : "–"
+        return Text("Opened in \(opening) ms, drawn in \(mean) ms, at most \(longest) ms")
+            .help("Opening counts from when the packs are known. Drawing covers the last two seconds.")
     }
 
     private static func number(_ value: Double) -> String {

@@ -3,8 +3,9 @@
 use std::sync::Arc;
 
 use macdraft_ffi::{
-    ChangeObserver, Core, ExportCheck, ExportProgress, ExportSettings, ImageFormat, MapContent,
-    MapSession, MissingOrigin, OpenError, SessionPhase,
+    ChangeObserver, ColorFilter, Composition, Core, ExportCheck, ExportDefaults, ExportProgress,
+    ExportSettings, ImageFormat, LevelFile, MapArea, MapContent, MapSession, MissingOrigin,
+    OpenError, PackFolder, SessionPhase,
 };
 use macdraft_fixtures as fixtures;
 
@@ -30,9 +31,9 @@ fn unusable_files_have_typed_errors() {
 
 #[test]
 fn a_session_describes_its_map() {
-    let core = Core::new(1 << 30, Arc::new(Silent));
+    let core = Core::new(1 << 30, None, Arc::new(Silent));
     let map = content(&fixtures::sample_map().to_string()).unwrap();
-    let session = MapSession::new(core, map, Arc::new(Silent));
+    let session = MapSession::new(core, map, None, Arc::new(Silent));
     let info = session.info();
     assert!(info.width > 0 && info.height > 0 && !info.levels.is_empty());
     assert_eq!(session.status().level, Some(info.levels[0].index));
@@ -45,25 +46,26 @@ fn a_session_describes_its_map() {
 fn maps_are_checked_and_exported() {
     let folder = tempfile::tempdir().unwrap();
     std::fs::write(folder.path().join("a.dungeondraft_pack"), fixtures::sample_pack()).unwrap();
-    let core = Core::new(1 << 30, Arc::new(Silent));
+    let core = Core::new(1 << 30, None, Arc::new(Silent));
     let mut map = fixtures::sample_map();
     map["world"]["levels"]["0"]["terrain"]["texture_1"] = "res://textures/terrain/any.png".into();
+    let levels = &mut map["world"]["levels"];
+    levels["1"] = fixtures::empty_map()["world"]["levels"]["0"].clone();
     let map = content(&map.to_string()).unwrap();
-    let session = MapSession::new(core.clone(), map, Arc::new(Silent));
+    let session = MapSession::new(core.clone(), map, None, Arc::new(Silent));
     let info = session.info();
     let settings = |format, ppi| ExportSettings {
-        level: info.levels[0].index,
+        composition: session.status().composition,
         grid: true,
         format,
         ppi,
-        x: 0,
-        y: 0,
-        width: info.width,
-        height: info.height,
+        area: MapArea { x: 0, y: 0, width: info.width, height: info.height },
     };
     let file = folder.path().join("map.png");
     let path = file.to_string_lossy().into_owned();
-    let start = |settings| session.export(settings, path.clone(), Arc::new(Silent));
+    let level = info.levels[0].index;
+    let files = || vec![LevelFile { level, below: Some(1), file: path.clone() }];
+    let start = |settings| session.export(settings, files(), Arc::new(Silent));
     assert!(start(settings(ImageFormat::Png, 16)).is_none(), "the packs are not known yet");
 
     core.set_packs(vec![folder.path().to_string_lossy().into_owned()], Vec::new());
@@ -73,6 +75,18 @@ fn maps_are_checked_and_exported() {
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     assert_eq!(core.packs().len(), 1);
+    session.set_below(Some(1));
+    session.set_composition(Composition {
+        brightness: 0.25,
+        blur: 7.0,
+        opacity: 0.5,
+        filter: ColorFilter::Sepia,
+        light: true,
+        light_below: false,
+    });
+    let status = session.status();
+    assert_eq!((status.below, status.composition.blur), (Some(1), 1.0));
+    assert!(matches!(status.composition.filter, ColorFilter::Sepia));
     let groups = session.missing();
     let built_in = groups.iter().find(|g| matches!(g.origin, MissingOrigin::BuiltIn));
     assert_eq!(built_in.unwrap().textures[0].places.len(), 1);
@@ -91,4 +105,23 @@ fn maps_are_checked_and_exported() {
     export.wait();
     assert!(matches!(export.progress(), ExportProgress::Finished));
     assert!(file.is_file());
+}
+
+#[test]
+fn settings_come_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().to_string_lossy().into_owned();
+    let open = || Core::new(1 << 30, Some(path.clone()), Arc::new(Silent));
+    let core = open();
+    assert!(core.has_new_settings());
+    let folders = vec![PackFolder { path: "/packs".into(), bookmark: Some("AA==".into()) }];
+    core.set_pack_folders(folders.clone());
+    core.set_preferred_packs([("a".into(), "/packs/a".into())].into());
+    let defaults = ExportDefaults { ppi: 70, lossless: true, ..core.export_defaults() };
+    core.set_export_defaults(defaults.clone());
+    core.save_settings();
+    let core = open();
+    assert!(!core.has_new_settings() && core.settings_problems().is_empty());
+    assert_eq!((core.pack_folders(), core.export_defaults()), (folders, defaults));
+    assert_eq!(core.preferred_packs()["a"], "/packs/a");
 }

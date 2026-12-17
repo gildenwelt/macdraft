@@ -2,15 +2,17 @@
 
 mod surface;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use macdraft_app::{ExportJob, ExportRequest, ExportState, Phase, Session, Workspace};
+use macdraft_app::{
+    ExportJob, ExportRequest, ExportState, LevelExport, Phase, Session, Settings, Workspace,
+};
 use macdraft_core::map::{MapError, MapFile, FORMAT};
 use macdraft_core::report::Origin;
 use macdraft_core::variant::Vec2;
-use macdraft_render::{Area, ExportError, ExportOptions, Format, Window};
+use macdraft_render::{Area, ExportError, ExportOptions, Filter, Format, Window};
 
 uniffi::setup_scaffolding!("macdraft");
 
@@ -101,17 +103,71 @@ pub enum ImageFormat {
     },
 }
 
-/// Area in cells.
-#[derive(uniffi::Record)]
-pub struct ExportSettings {
-    pub level: u32,
-    pub grid: bool,
-    pub format: ImageFormat,
-    pub ppi: u32,
+/// Part of a map in cells.
+#[derive(Clone, Copy, PartialEq, Debug, uniffi::Record)]
+pub struct MapArea {
     pub x: u32,
     pub y: u32,
     pub width: u32,
     pub height: u32,
+}
+
+impl From<Area> for MapArea {
+    fn from(Area { x, y, width, height }: Area) -> Self {
+        Self { x, y, width, height }
+    }
+}
+
+impl From<MapArea> for Area {
+    fn from(MapArea { x, y, width, height }: MapArea) -> Self {
+        Self { x, y, width, height }
+    }
+}
+
+/// A level and where its image goes.
+#[derive(uniffi::Record)]
+pub struct LevelFile {
+    pub level: u32,
+    /// The level that is visible below it.
+    pub below: Option<u32>,
+    pub file: String,
+}
+
+/// A folder with packs. Only the app knows what the bookmark means.
+#[derive(Clone, PartialEq, Debug, uniffi::Record)]
+pub struct PackFolder {
+    pub path: String,
+    pub bookmark: Option<String>,
+}
+
+/// What the export dialog starts with.
+#[derive(Clone, PartialEq, Debug, uniffi::Record)]
+pub struct ExportDefaults {
+    /// `png` or `webp`.
+    pub format: String,
+    pub ppi: u32,
+    pub quality: u8,
+    pub lossless: bool,
+}
+
+/// How fast a window is. Times are in milliseconds.
+#[derive(uniffi::Record)]
+pub struct Performance {
+    /// Until the first complete picture.
+    pub opening: Option<f64>,
+    /// Number of pictures in the last two seconds.
+    pub pictures: u32,
+    pub mean: f64,
+    pub longest: f64,
+}
+
+#[derive(uniffi::Record)]
+pub struct ExportSettings {
+    pub composition: Composition,
+    pub grid: bool,
+    pub format: ImageFormat,
+    pub ppi: u32,
+    pub area: MapArea,
 }
 
 #[derive(uniffi::Enum)]
@@ -171,6 +227,9 @@ pub struct SessionStatus {
     /// Grows when `missing` may have changed.
     pub revision: u64,
     pub level: Option<u32>,
+    /// The level that is visible below it.
+    pub below: Option<u32>,
+    pub composition: Composition,
     pub grid: bool,
     /// Screen pixels per map unit, 1 is the actual size.
     pub scale: f64,
@@ -178,6 +237,57 @@ pub struct SessionStatus {
     pub missing: Vec<String>,
     pub failed: Vec<String>,
     pub not_drawn: Vec<ElementCount>,
+    /// Names of fonts that are replaced by another one.
+    pub missing_fonts: Vec<String>,
+}
+
+/// Changes the colours of the whole picture.
+#[derive(Clone, Copy, uniffi::Enum)]
+pub enum ColorFilter {
+    None,
+    Printer,
+    Sepia,
+}
+
+/// How two levels are put together. The numbers are shares from 0 to 1.
+#[derive(Clone, Copy, uniffi::Record)]
+pub struct Composition {
+    /// Of the level below.
+    pub brightness: f64,
+    /// Of the level below.
+    pub blur: f64,
+    /// Of the current level.
+    pub opacity: f64,
+    pub filter: ColorFilter,
+    /// Whether the current level is lit.
+    pub light: bool,
+    /// Whether the level below is lit.
+    pub light_below: bool,
+}
+
+impl From<Composition> for macdraft_render::Composition {
+    fn from(composition: Composition) -> Self {
+        let Composition { brightness, blur, opacity, filter, light, light_below } = composition;
+        let filter = match filter {
+            ColorFilter::None => Filter::None,
+            ColorFilter::Printer => Filter::Printer,
+            ColorFilter::Sepia => Filter::Sepia,
+        };
+        Self { brightness, blur, opacity, filter, light, light_below }
+    }
+}
+
+impl From<macdraft_render::Composition> for Composition {
+    fn from(composition: macdraft_render::Composition) -> Self {
+        let macdraft_render::Composition { brightness, blur, opacity, filter, light, light_below } =
+            composition;
+        let filter = match filter {
+            Filter::None => ColorFilter::None,
+            Filter::Printer => ColorFilter::Printer,
+            Filter::Sepia => ColorFilter::Sepia,
+        };
+        Self { brightness, blur, opacity, filter, light, light_below }
+    }
 }
 
 /// A position in cells.
@@ -185,6 +295,18 @@ pub struct SessionStatus {
 pub struct CellPosition {
     pub column: f64,
     pub row: f64,
+}
+
+/// The folder of the settings, if the system knows a home folder.
+#[uniffi::export]
+pub fn settings_folder() -> Option<String> {
+    Some(Settings::default_folder()?.to_string_lossy().into_owned())
+}
+
+/// Different names for the images of several levels.
+#[uniffi::export]
+pub fn export_file_names(map: String, levels: Vec<String>, extension: String) -> Vec<String> {
+    macdraft_app::file_names(&map, &levels, &extension)
 }
 
 /// What all windows share.
@@ -195,10 +317,65 @@ pub struct Core {
 
 #[uniffi::export]
 impl Core {
-    /// `physical_memory` is the memory of the computer in bytes.
+    /// `physical_memory` is the memory of the computer in bytes. Without a folder the settings
+    /// last until the app quits.
     #[uniffi::constructor]
-    pub fn new(physical_memory: u64, observer: Arc<dyn ChangeObserver>) -> Arc<Self> {
-        Arc::new(Self { workspace: Workspace::new(physical_memory, move || observer.changed()) })
+    pub fn new(
+        physical_memory: u64,
+        settings_folder: Option<String>,
+        observer: Arc<dyn ChangeObserver>,
+    ) -> Arc<Self> {
+        let settings = Settings::open(settings_folder.map(PathBuf::from));
+        let workspace = Workspace::new(physical_memory, settings, move || observer.changed());
+        Arc::new(Self { workspace })
+    }
+
+    /// There were no settings when the app started.
+    pub fn has_new_settings(&self) -> bool {
+        self.workspace.settings().is_new()
+    }
+
+    /// Files with settings that cannot be read or written.
+    pub fn settings_problems(&self) -> Vec<String> {
+        self.workspace.settings().problems()
+    }
+
+    /// Writes changed settings now. Otherwise this happens a moment after a change.
+    pub fn save_settings(&self) {
+        self.workspace.settings().save();
+    }
+
+    pub fn pack_folders(&self) -> Vec<PackFolder> {
+        let folders = self.workspace.settings().pack_folders().into_iter();
+        folders.map(|f| PackFolder { path: f.path, bookmark: f.bookmark }).collect()
+    }
+
+    pub fn set_pack_folders(&self, folders: Vec<PackFolder>) {
+        let folders = folders.into_iter();
+        let folder =
+            |f: PackFolder| macdraft_app::PackFolder { path: f.path, bookmark: f.bookmark };
+        self.workspace.settings().set_pack_folders(folders.map(folder).collect());
+    }
+
+    /// Pack id to the file that the user has chosen for it.
+    pub fn preferred_packs(&self) -> HashMap<String, String> {
+        self.workspace.settings().preferred_packs().into_iter().collect()
+    }
+
+    pub fn set_preferred_packs(&self, preferred: HashMap<String, String>) {
+        self.workspace.settings().set_preferred_packs(preferred.into_iter().collect());
+    }
+
+    pub fn export_defaults(&self) -> ExportDefaults {
+        let macdraft_app::ExportDefaults { format, ppi, quality, lossless } =
+            self.workspace.settings().export();
+        ExportDefaults { format, ppi, quality, lossless }
+    }
+
+    pub fn set_export_defaults(&self, defaults: ExportDefaults) {
+        let ExportDefaults { format, ppi, quality, lossless } = defaults;
+        let defaults = macdraft_app::ExportDefaults { format, ppi, quality, lossless };
+        self.workspace.settings().set_export(defaults);
     }
 
     /// Searches the folders in the background. `preferred` are files that are used first for their
@@ -269,14 +446,17 @@ pub struct MapSession {
 
 #[uniffi::export]
 impl MapSession {
+    /// With the path of its file a map appears as it was left.
     #[uniffi::constructor]
     pub fn new(
         core: Arc<Core>,
         content: Arc<MapContent>,
+        file: Option<String>,
         observer: Arc<dyn ChangeObserver>,
     ) -> Arc<Self> {
         let workspace = core.workspace.clone();
-        let session = Session::new(&workspace, content.map.clone(), move || observer.changed());
+        let session =
+            Session::new(&workspace, content.map.clone(), file, move || observer.changed());
         Arc::new(Self { workspace, session })
     }
 
@@ -307,11 +487,14 @@ impl MapSession {
             },
             revision: status.revision,
             level: status.level,
+            below: status.below,
+            composition: status.composition.into(),
             grid: status.grid,
             scale: status.scale,
             is_loading: status.is_loading,
             missing: status.missing,
             failed: describe(status.failed),
+            missing_fonts: status.missing_fonts,
             not_drawn: counts
                 .map(|(kind, count)| ElementCount { kind, count: count as u64 })
                 .collect(),
@@ -402,7 +585,8 @@ impl MapSession {
         self.session.reveal(place.level, place.position.map(|p| Vec2::new(p.x, p.y)));
     }
 
-    /// Elements of a level that an export would leave out.
+    /// What an export of a level would show differently. The observer is called if the answer comes
+    /// later.
     pub fn not_drawn(&self, level: u32) -> Vec<ElementCount> {
         let counts = self.session.not_drawn(level).into_iter();
         counts.map(|(kind, count)| ElementCount { kind, count: count as u64 }).collect()
@@ -421,19 +605,22 @@ impl MapSession {
         }
     }
 
-    /// Starts an export in the background and replaces an existing file. Nothing while the packs
+    /// Starts an export in the background and replaces existing files. Nothing while the packs
     /// are still being searched.
     pub fn export(
         &self,
         settings: ExportSettings,
-        file: String,
+        levels: Vec<LevelFile>,
         observer: Arc<dyn ChangeObserver>,
     ) -> Option<Arc<MapExport>> {
         let request = ExportRequest {
-            level: settings.level,
+            levels: levels
+                .into_iter()
+                .map(|l| LevelExport { level: l.level, below: l.below, file: l.file.into() })
+                .collect(),
+            composition: settings.composition.into(),
             grid: settings.grid,
             options: options(&settings),
-            file: file.into(),
         };
         let job = self.session.export(request, move || observer.changed())?;
         Some(Arc::new(MapExport { job }))
@@ -441,6 +628,54 @@ impl MapSession {
 
     pub fn set_grid(&self, grid: bool) {
         self.session.set_grid(grid);
+    }
+
+    /// Lets the user choose a part of the map. Everything else is darkened.
+    pub fn start_choosing(&self, area: Option<MapArea>) {
+        self.session.start_choosing(area.map(Area::from));
+    }
+
+    pub fn stop_choosing(&self) {
+        self.session.stop_choosing();
+    }
+
+    /// The pointer was pressed.
+    pub fn begin_area(&self, x: f64, y: f64) {
+        self.session.begin_area(Vec2::new(x, y));
+    }
+
+    /// The pointer was moved. Returns the cells touched so far.
+    pub fn extend_area(&self, x: f64, y: f64) -> Option<MapArea> {
+        self.session.extend_area(Vec2::new(x, y)).map(MapArea::from)
+    }
+
+    /// Measures from now on how long pictures take, or stops it.
+    pub fn set_measuring(&self, is_measuring: bool) {
+        self.session.set_measuring(is_measuring);
+    }
+
+    pub fn performance(&self) -> Performance {
+        let performance = self.session.performance();
+        Performance {
+            opening: performance.opening,
+            pictures: performance.pictures as u32,
+            mean: performance.mean,
+            longest: performance.longest,
+        }
+    }
+
+    /// The level that was chosen to be visible below another one.
+    pub fn below(&self, level: u32) -> Option<u32> {
+        self.session.below(level)
+    }
+
+    /// Shows another level below the current one, or none.
+    pub fn set_below(&self, level: Option<u32>) {
+        self.session.set_below(level);
+    }
+
+    pub fn set_composition(&self, composition: Composition) {
+        self.session.set_composition(composition.into());
     }
 
     pub fn select_level(&self, index: u32) {
@@ -454,7 +689,7 @@ impl MapSession {
 }
 
 fn options(settings: &ExportSettings) -> ExportOptions {
-    let ExportSettings { ppi, x, y, width, height, .. } = *settings;
+    let ExportSettings { ppi, area, .. } = *settings;
     ExportOptions {
         format: match settings.format {
             ImageFormat::Png => Format::Png,
@@ -462,7 +697,7 @@ fn options(settings: &ExportSettings) -> ExportOptions {
             ImageFormat::Webp { quality: Some(quality) } => Format::Webp(quality),
         },
         ppi,
-        area: Area { x, y, width, height },
+        area: area.into(),
         // The dialog of the system has asked already.
         overwrite: true,
     }

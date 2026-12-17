@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use macdraft_core::scene::{Batch, Effect, ImageSizes as _};
+use macdraft_core::scene::{Assets as _, Batch, Effect};
 use macdraft_core::texture::TextureRef;
 use rayon::prelude::*;
 
@@ -24,8 +24,8 @@ enum Preparation {
     /// All recoloured objects of a pack share the same limits.
     Object,
     Pattern,
-    /// Only the used part of a tileset, and whether it is recoloured.
-    Tiles(bool),
+    /// Only the used part of a tileset with its columns and rows, and whether it is recoloured.
+    Tiles((u8, u8), bool),
 }
 
 impl Key {
@@ -33,7 +33,7 @@ impl Key {
         let preparation = match batch.effect {
             Effect::Recolor(_) => Preparation::Object,
             Effect::RecolorPattern => Preparation::Pattern,
-            Effect::Tile { recolor, .. } => Preparation::Tiles(recolor),
+            Effect::Tile { sheet, recolor, .. } => Preparation::Tiles(sheet, recolor),
             _ => Preparation::None,
         };
         Self { texture: batch.texture.clone(), preparation }
@@ -44,8 +44,12 @@ impl Key {
     }
 }
 
-/// Four tiles of 256 pixels.
-const TILESET_SIDE: u32 = 1024;
+const TILE_SIDE: u32 = 256;
+
+/// Size in pixels of the used part of a tileset.
+fn sheet_size((columns, rows): (u8, u8)) -> (u32, u32) {
+    (u32::from(columns) * TILE_SIDE, u32::from(rows) * TILE_SIDE)
+}
 
 /// A texture that is needed, and how often its size is halved before it is uploaded.
 #[derive(Debug, Clone)]
@@ -78,8 +82,8 @@ impl Request {
                 Ok(image) => image,
                 Err(problem) => {
                     let mut image = Pixels::placeholder();
-                    if let Effect::Tile { .. } = self.effect {
-                        image = image.window(TILESET_SIDE);
+                    if let Effect::Tile { sheet, .. } = self.effect {
+                        image = image.window(sheet_size(sheet));
                     }
                     let levels = [shrink(image), empty()];
                     return Decoded { levels, halvings: self.halvings, problem: Some(problem) };
@@ -87,9 +91,9 @@ impl Request {
             },
         };
         let is_recolored = match self.effect {
-            Effect::Tile { recolor, .. } => {
+            Effect::Tile { sheet, recolor, .. } => {
                 // Before shrinking, so that all sizes have the same borders between tiles.
-                image = image.window(TILESET_SIDE);
+                image = image.window(sheet_size(sheet));
                 recolor
             }
             Effect::Recolor(_) | Effect::RecolorPattern => true,
@@ -111,8 +115,8 @@ impl Request {
         let copies = match self.key.preparation {
             Preparation::None => 1,
             Preparation::Object | Preparation::Pattern => 2,
-            Preparation::Tiles(recolor) => {
-                (width, height) = (TILESET_SIDE, TILESET_SIDE);
+            Preparation::Tiles(sheet, recolor) => {
+                (width, height) = sheet_size(sheet);
                 1 + u64::from(recolor)
             }
         };

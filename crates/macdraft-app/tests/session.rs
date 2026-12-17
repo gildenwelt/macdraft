@@ -6,12 +6,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use macdraft_app::{
-    ExportJob, ExportRequest, ExportState, Output, Phase, Session, Status, Workspace,
+    ExportJob, ExportRequest, ExportState, LevelExport, Output, Phase, Session, Settings, Status,
+    Workspace,
 };
 use macdraft_core::map::MapFile;
 use macdraft_core::variant::Vec2;
 use macdraft_fixtures as fixtures;
-use macdraft_render::{Area, ExportOptions, Format, Frame, Presented};
+use macdraft_render::{Area, Composition, ExportOptions, Filter, Format, Frame, Presented};
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -42,12 +43,12 @@ impl Output for FakeWindow {
 }
 
 fn workspace() -> Workspace {
-    Workspace::new(1 << 30, || ())
+    Workspace::new(1 << 30, Settings::open(None), || ())
 }
 
 fn open(workspace: &Workspace, map: &Value) -> Session {
     let map = MapFile::from_bytes(map.to_string().as_bytes()).unwrap();
-    Session::new(workspace, Arc::new(map), || ())
+    Session::new(workspace, Arc::new(map), None, || ())
 }
 
 fn attach(session: &Session) -> Arc<Mutex<Picture>> {
@@ -274,8 +275,11 @@ fn export(session: &Session, file: PathBuf, ppi: u32) -> ExportJob {
     let info = session.info();
     let area = Area { x: 0, y: 0, width: info.width, height: info.height };
     let options = ExportOptions { format: Format::Png, ppi, area, overwrite: false };
-    let level = session.status().level.unwrap();
-    session.export(ExportRequest { level, grid: false, options, file }, || ()).unwrap()
+    let Status { level, below, composition, .. } = session.status();
+    let level = level.unwrap();
+    let levels = vec![LevelExport { level, below, file }];
+    let request = ExportRequest { levels, composition, grid: false, options };
+    session.export(request, || ()).unwrap()
 }
 
 #[test]
@@ -322,4 +326,249 @@ fn a_cancelled_export_leaves_no_file() {
     assert_eq!(job.state(), ExportState::Cancelled);
     assert_eq!(fs::read_dir(target.path()).unwrap().count(), 0);
     drop(folder);
+}
+
+#[test]
+fn each_level_has_its_own_level_below() {
+    let workspace = workspace();
+    let (_folder, folders) = pack_folder();
+    search(&workspace, &folders, Vec::new());
+    let session = open(&workspace, &two_levels());
+    let picture = attach(&session);
+    session.resize(300.0, 200.0, 1.0);
+    let pixels = |what: &str, below: Option<u32>| {
+        wait(&session, what, |s| is_settled(s) && s.below == below);
+        // The last picture may follow a moment later.
+        session.redraw();
+        std::thread::sleep(Duration::from_millis(100));
+        picture.lock().unwrap().pixels.clone()
+    };
+    session.select_level(1);
+    let alone = pixels("the level alone", None);
+    assert!(session.status().missing_fonts.is_empty());
+    // A level that was never visible is examined in the background.
+    assert!(session.not_drawn(0).is_empty());
+    let begin = std::time::Instant::now();
+    while session.not_drawn(0).get("replaced_fonts") != Some(&1) {
+        assert!(begin.elapsed().as_secs() < 60);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    session.set_below(Some(0));
+    let both = pixels("both levels", Some(0));
+    assert_eq!(session.status().level, Some(1));
+    assert_eq!(session.status().missing_fonts, ["Serif"], "both levels are reported");
+    assert!(session.not_drawn(1).is_empty());
+    let is_open = fixtures::empty_map()["world"]["levels"]["0"]["terrain"]["enabled"] == false;
+    assert_eq!(both != alone, is_open, "a level with ground hides the other one");
+    session.set_composition(Composition { opacity: 0.5, ..Default::default() });
+    assert!(pixels("a transparent level", Some(0)) != both);
+
+    // Impossible choices change nothing.
+    session.set_below(Some(1));
+    session.set_below(Some(99));
+    assert_eq!(session.status().below, Some(0));
+    session.select_level(0);
+    pixels("the other level", None);
+    for _ in 0..20 {
+        session.step_level(1);
+        session.step_level(-1);
+        session.set_below(Some(1));
+        session.set_below(None);
+    }
+    session.select_level(1);
+    assert!(pixels("the first choice", Some(0)) != both);
+    session.set_composition(Composition::default());
+    assert!(pixels("the usual numbers", Some(0)) == both);
+    session.set_below(None);
+    assert!(pixels("the level alone again", None) == alone);
+    session.set_below(Some(0));
+    let missing = wait(&session, "both again", is_settled).missing.len();
+    search(&workspace, &[], Vec::new());
+    wait(&session, "without packs", |s| is_settled(s) && s.missing.len() > missing);
+    assert_eq!(session.status().below, Some(0));
+}
+
+#[test]
+fn two_levels_are_exported_like_on_the_command_line() {
+    let workspace = workspace();
+    let (folder, folders) = pack_folder();
+    search(&workspace, &folders, Vec::new());
+    let session = open(&workspace, &two_levels());
+    let file = |name: &str| folder.path().join(name);
+    session.select_level(1);
+    session.set_below(Some(0));
+    let filter = Filter::Sepia;
+    session.set_composition(Composition {
+        brightness: 0.4,
+        blur: 0.5,
+        opacity: 0.7,
+        filter,
+        ..Default::default()
+    });
+    let job = export(&session, file("a.png"), 40);
+    job.wait();
+    assert_eq!(job.state(), ExportState::Finished);
+    fs::write(file("map.dungeondraft_map"), two_levels().to_string()).unwrap();
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_macdraft"));
+    command.args(["map", "export", "--ppi", "40", "--level", "1", "--below", "0"]);
+    command.args(["--brightness", "40", "--blur", "50", "--opacity", "70", "--filter", "sepia"]);
+    command.arg("--packs").arg(folder.path()).arg(file("map.dungeondraft_map"));
+    command.arg("-o").arg(file("b.png")).output().unwrap();
+    assert!(fs::read(file("a.png")).unwrap() == fs::read(file("b.png")).unwrap());
+}
+
+#[test]
+fn a_map_appears_as_it_was_left() {
+    let folder = tempfile::tempdir().unwrap();
+    let open = |levels: &Value| {
+        let settings = Settings::open(Some(folder.path().to_owned()));
+        let workspace = Workspace::new(1 << 30, settings, || ());
+        let map = MapFile::from_bytes(levels.to_string().as_bytes()).unwrap();
+        let session = Session::new(&workspace, Arc::new(map), Some("/a map".into()), || ());
+        (workspace, session)
+    };
+    let usual = Session::new(
+        &workspace(),
+        Arc::new(MapFile::from_bytes(two_levels().to_string().as_bytes()).unwrap()),
+        None,
+        || (),
+    );
+    usual.resize(400.0, 300.0, 2.0);
+    let (workspace, session) = open(&two_levels());
+    session.resize(400.0, 300.0, 2.0);
+    assert_eq!(session.status(), usual.status(), "nothing is known at first");
+
+    let composition = Composition { blur: 0.25, light: false, ..Default::default() };
+    session.select_level(1);
+    session.set_below(Some(0));
+    session.set_grid(true);
+    session.set_composition(composition);
+    session.zoom(3.0, Vec2::new(30.0, 40.0));
+    let middle = |session: &Session, x, y| session.cell(Vec2::new(x, y)).unwrap();
+    let (before, cell) = (session.status(), middle(&session, 200.0, 150.0));
+    drop(session);
+    workspace.settings().save();
+
+    let (_workspace, session) = open(&two_levels());
+    // Another size and another density, but the same place.
+    session.resize(100.0, 60.0, 1.0);
+    let after = session.status();
+    assert_eq!((after.level, after.below, after.grid), (Some(1), Some(0), true));
+    assert_eq!(after.composition, composition);
+    assert!((after.scale * 2.0 - before.scale).abs() < 1e-9);
+    let again = middle(&session, 50.0, 30.0);
+    assert!((again.x - cell.x).abs() < 1e-6 && (again.y - cell.y).abs() < 1e-6);
+
+    // The levels have changed meanwhile.
+    let (_workspace, session) = open(&fixtures::sample_map());
+    assert_eq!((session.status().level, session.status().below), (Some(0), None));
+
+    // Nonsense does no harm.
+    let nonsense = r#"{"/a map": {"level": 9, "place": {"x": 1e300, "y": -5, "scale": -1},
+        "below": {"0": 0, "1": 5}, "composition": {"blur": 1e99, "filter": "?"}}}"#;
+    fs::write(folder.path().join("maps.json"), nonsense).unwrap();
+    let (_workspace, session) = open(&two_levels());
+    session.resize(400.0, 300.0, 1.0);
+    let status = session.status();
+    assert!(status.level.is_some() && status.below.is_none() && status.scale > 0.0);
+    assert_eq!(status.composition.blur, 1.0);
+}
+
+#[test]
+fn a_part_of_the_map_is_chosen_with_the_pointer() {
+    let workspace = workspace();
+    workspace.set_packs(Vec::new(), Vec::new());
+    let session = open(&workspace, &fixtures::empty_map());
+    let picture = attach(&session);
+    let (width, height) = (session.info().width, session.info().height);
+    assert!(width >= 3 && height >= 2);
+    let side = 40.0;
+    session.resize(side * f64::from(width), side * f64::from(height), 1.0);
+    // The map is a little smaller than the window.
+    let at = |x: f64, y: f64| {
+        let corner = session.cell(Vec2::new(60.0, 60.0)).unwrap();
+        let cell = session.status().scale * 256.0;
+        Vec2::new(60.0 + (x - corner.x) * cell, 60.0 + (y - corner.y) * cell)
+    };
+    let choose = |from: (f64, f64), to: (f64, f64)| {
+        session.begin_area(at(from.0, from.1));
+        session.extend_area(at(to.0, to.1))
+    };
+    assert_eq!(choose((0.5, 0.5), (1.5, 1.5)), None, "nothing is being chosen");
+    let pixels = || {
+        std::thread::sleep(Duration::from_millis(50));
+        wait(&session, "a picture", is_settled);
+        session.redraw();
+        std::thread::sleep(Duration::from_millis(100));
+        picture.lock().unwrap().pixels.clone()
+    };
+    let plain = pixels();
+    let before = session.status();
+    session.start_choosing(None);
+    let area = |x, y, width, height| Some(Area { x, y, width, height });
+    for (from, to) in [((1.2, 0.3), (2.6, 1.1)), ((2.6, 1.1), (1.2, 0.3)), ((1.2, 1.1), (2.6, 0.3))]
+    {
+        assert_eq!(choose(from, to), area(1, 0, 2, 2));
+    }
+    assert_eq!(choose((1.5, 0.5), (1.5, 0.5)), area(1, 0, 1, 1));
+    assert_eq!(choose((-50.0, 0.5), (900.0, 0.6)), area(0, 0, width, 1));
+    assert_eq!(choose((-50.0, 0.5), (-9.0, 0.6)), None, "beside the map");
+    choose((0.5, 0.5), (0.6, 0.6));
+    assert_ne!(pixels(), plain);
+    session.stop_choosing();
+    assert!(pixels() == plain);
+    assert_eq!(session.status(), before);
+}
+
+#[test]
+fn several_levels_are_exported_at_once() {
+    let workspace = workspace();
+    let (folder, folders) = pack_folder();
+    search(&workspace, &folders, Vec::new());
+    let session = open(&workspace, &two_levels());
+    let file = |name: &str| folder.path().join(name);
+    let start = |levels: &[(u32, &str)], ppi| {
+        let levels = levels.iter();
+        let levels = levels.map(|(level, name)| LevelExport {
+            level: *level,
+            below: None,
+            file: file(name),
+        });
+        let info = session.info();
+        let area = Area { x: 0, y: 0, width: info.width, height: info.height };
+        let request = ExportRequest {
+            levels: levels.collect(),
+            composition: Default::default(),
+            grid: false,
+            options: ExportOptions { format: Format::Png, ppi, area, overwrite: true },
+        };
+        let job = session.export(request, || ()).unwrap();
+        job.wait();
+        job.state()
+    };
+    assert_eq!(start(&[(0, "0.png"), (1, "1.png")], 40), ExportState::Finished);
+    assert_eq!(start(&[(0, "only0.png")], 40), ExportState::Finished);
+    assert_eq!(start(&[(1, "only1.png")], 40), ExportState::Finished);
+    assert!(fs::read(file("0.png")).unwrap() == fs::read(file("only0.png")).unwrap());
+    assert!(fs::read(file("1.png")).unwrap() == fs::read(file("only1.png")).unwrap());
+    // What is finished stays, and the message names the file.
+    let state = start(&[(0, "kept.png"), (1, "gone/1.png"), (0, "never.png")], 40);
+    assert!(matches!(state, ExportState::Failed(text) if text.starts_with("1.png: ")));
+    assert!(file("kept.png").exists() && !file("never.png").exists());
+}
+
+#[test]
+fn a_window_measures_itself() {
+    let workspace = workspace();
+    workspace.set_packs(Vec::new(), Vec::new());
+    let session = open(&workspace, &fixtures::sample_map());
+    attach(&session);
+    session.resize(100.0, 80.0, 1.0);
+    wait(&session, "a picture", |_| session.performance().opening.is_some());
+    assert_eq!(session.performance().pictures, 0, "only if it is wanted");
+    session.set_measuring(true);
+    session.redraw();
+    wait(&session, "a measured picture", |_| session.performance().pictures > 0);
+    let found = session.performance();
+    assert!(found.opening.unwrap() > 0.0 && found.mean > 0.0 && found.longest >= found.mean);
 }

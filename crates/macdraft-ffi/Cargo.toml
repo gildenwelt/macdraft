@@ -30,4 +30,5 @@ wgpu = "31.0.1"
 
 [dev-dependencies]
 macdraft-fixtures = { workspace = true }
+serde_json = { workspace = true }
 tempfile = { workspace = true }

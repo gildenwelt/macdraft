@@ -5,6 +5,8 @@ use crate::images::Pixels;
 pub const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Smooths the edges of areas and strips.
 pub const SAMPLES: u32 = 4;
+/// Light may be stronger than 1.
+pub const LIGHT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GpuError {
@@ -23,6 +25,9 @@ pub struct Gpu {
     pub(crate) queue: wgpu::Queue,
     pub(crate) mesh: wgpu::RenderPipeline,
     pub(crate) terrain: wgpu::RenderPipeline,
+    pub(crate) water: wgpu::RenderPipeline,
+    /// Adds up light. Accepts the same textures as `mesh`.
+    pub(crate) light: wgpu::RenderPipeline,
     pub(crate) repeat: wgpu::Sampler,
     pub(crate) clamp: wgpu::Sampler,
     /// Without mipmaps, for terrain weights.
@@ -81,15 +86,17 @@ impl Gpu {
             attributes: &attributes,
         };
         let triangles = wgpu::PrimitiveTopology::TriangleList;
+        let strip = wgpu::PrimitiveTopology::TriangleStrip;
+        let vertices = [Some(vertices)];
+        let layout = mesh_layout(&device);
+        let pipeline = |name, vertex, buffers, topology, layout| {
+            pipeline(&device, &shader, (name, vertex), buffers, topology, layout)
+        };
         Ok(Self {
-            mesh: pipeline(&device, &shader, "mesh", &[Some(vertices)], triangles),
-            terrain: pipeline(
-                &device,
-                &shader,
-                "terrain",
-                &[],
-                wgpu::PrimitiveTopology::TriangleStrip,
-            ),
+            mesh: pipeline("mesh", "mesh", &vertices[..], triangles, Some(&layout)),
+            light: pipeline("light", "mesh", &vertices[..], triangles, Some(&layout)),
+            water: pipeline("water", "mesh", &vertices[..], triangles, None),
+            terrain: pipeline("terrain", "terrain", &[], strip, None),
             repeat: sampler(repeat, linear),
             clamp: sampler(clamp, linear),
             smooth: sampler(clamp, wgpu::MipmapFilterMode::Nearest),
@@ -144,25 +151,66 @@ impl Gpu {
     }
 }
 
+/// View, then image, sampler and shares for recolouring.
+fn mesh_layout(device: &wgpu::Device) -> wgpu::PipelineLayout {
+    let group = |entries: &[(wgpu::ShaderStages, wgpu::BindingType)]| {
+        let entries: Vec<_> = (0..)
+            .zip(entries)
+            .map(|(binding, (visibility, ty))| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: *visibility,
+                ty: *ty,
+                count: None,
+            })
+            .collect();
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &entries,
+        })
+    };
+    let view = wgpu::BindingType::Buffer {
+        ty: wgpu::BufferBindingType::Uniform,
+        has_dynamic_offset: false,
+        min_binding_size: None,
+    };
+    let image = wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        view_dimension: wgpu::TextureViewDimension::D2,
+        multisampled: false,
+    };
+    let sampler = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+    let fragment = wgpu::ShaderStages::FRAGMENT;
+    let views = group(&[(wgpu::ShaderStages::VERTEX_FRAGMENT, view)]);
+    let images = group(&[(fragment, image), (fragment, sampler), (fragment, image)]);
+    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: None,
+        bind_group_layouts: &[Some(&views), Some(&images)],
+        ..Default::default()
+    })
+}
+
 fn pipeline(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
-    name: &str,
+    (name, vertex): (&str, &str),
     buffers: &[Option<wgpu::VertexBufferLayout>],
     topology: wgpu::PrimitiveTopology,
+    layout: Option<&wgpu::PipelineLayout>,
 ) -> wgpu::RenderPipeline {
+    let is_light = name == "light";
     let add = |factor| wgpu::BlendComponent {
         src_factor: wgpu::BlendFactor::One,
         dst_factor: factor,
         operation: wgpu::BlendOperation::Add,
     };
-    let over = add(wgpu::BlendFactor::OneMinusSrcAlpha);
+    let over =
+        add(if is_light { wgpu::BlendFactor::One } else { wgpu::BlendFactor::OneMinusSrcAlpha });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(name),
-        layout: None,
+        layout,
         vertex: wgpu::VertexState {
             module: shader,
-            entry_point: Some(&format!("{name}_vertex")),
+            entry_point: Some(&format!("{vertex}_vertex")),
             compilation_options: Default::default(),
             buffers,
         },
@@ -174,7 +222,7 @@ fn pipeline(
             entry_point: Some(&format!("{name}_fragment")),
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
-                format: TARGET_FORMAT,
+                format: if is_light { LIGHT_FORMAT } else { TARGET_FORMAT },
                 blend: Some(wgpu::BlendState { color: over, alpha: over }),
                 write_mask: wgpu::ColorWrites::ALL,
             })],

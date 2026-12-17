@@ -93,11 +93,11 @@ fn map_export() {
         let start = ["map", "export", map, "--packs", "packs", "--ppi", "16", "-o", output];
         run(folder.path(), &[&start, more].concat())
     };
-    // The sample has elements that are not drawn yet, and its images are not readable.
+    // The sample has a font that does not exist, and its images are not readable.
     let (code, text) = export("a.png", &["--json"]);
     let report: Value = serde_json::from_str(&text).unwrap();
     assert_eq!((code, &report["width"], &report["height"]), (1, &48.into(), &32.into()));
-    assert_eq!(report["not_drawn"]["texts"], 1);
+    assert_eq!(report["missing_fonts"], serde_json::json!(["Serif"]));
     assert_eq!(report["not_drawn"].get("floors"), None);
     assert!(!report["failed"].as_object().unwrap().is_empty());
     assert!(fs::read(folder.path().join("a.png")).unwrap().starts_with(b"\x89PNG"));
@@ -105,14 +105,65 @@ fn map_export() {
     assert_eq!(export("a.png", &[]).0, 2, "the file exists");
     assert_eq!(export("a.png", &["--force", "--crop", "1,0,2,1", "--grid"]).0, 1);
     assert_eq!(export("a.webp", &["--lossless"]).0, 1);
+    let picture = || fs::read(folder.path().join("a.png")).unwrap();
+    assert_eq!(export("a.png", &["--force"]).0, 1);
+    let lit = picture();
+    assert_eq!(export("a.png", &["--force", "--no-light"]).0, 1);
+    assert_ne!(picture(), lit);
     for (output, more) in [
         ("b.jpg", [].as_slice()),
         ("b.png", &["--level", "7"]),
         ("b.png", &["--crop", "2,0,2,1"]),
         ("b.png", &["--crop", "1,2"]),
         ("b.png", &["--lossless"]),
+        ("b.png", &["--below", "7"]),
+        ("b.png", &["--below", "0"]),
+        ("b.png", &["--opacity", "50"]),
+        ("b.png", &["--filter", "red"]),
+        ("b.png", &["--no-light-below"]),
     ] {
         assert_eq!(export(output, more).0, 2, "{output} {more:?}");
         assert!(!folder.path().join(output).exists());
     }
+}
+
+#[test]
+fn all_levels_are_exported() {
+    let folder = folder();
+    let mut map = fixtures::sample_map();
+    let levels = &mut map["world"]["levels"];
+    levels["1"] = fixtures::empty_map()["world"]["levels"]["0"].clone();
+    levels["0"]["label"] = "Cellar".into();
+    levels["1"]["label"] = "Cellar".into();
+    fs::write(folder.path().join("Inn.dungeondraft_map"), map.to_string()).unwrap();
+    fs::create_dir(folder.path().join("images")).unwrap();
+    let export = |output: &str, more: &[&str]| {
+        let start = ["map", "export", "Inn.dungeondraft_map", "--packs", "packs", "--ppi", "16"];
+        run(folder.path(), &[&start, ["--all-levels", "-o", output].as_slice(), more].concat())
+    };
+    let (code, text) = export("images", &["--json"]);
+    let reports: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!((code, reports.as_array().unwrap().len()), (1, 2));
+    for name in ["Inn – Cellar.png", "Inn – Cellar 2.png"] {
+        assert!(folder.path().join("images").join(name).is_file(), "{name}");
+    }
+    assert_eq!(export("images", &[]).0, 2, "the files exist");
+    assert_eq!(export("images", &["--force"]).0, 1);
+    assert_eq!(export("images", &["--format", "webp"]).0, 1);
+    assert_eq!(export("images", &["--level", "1", "--force"]).0, 2);
+    assert_eq!(export("gone", &[]).0, 2);
+}
+
+#[test]
+fn map_measure() {
+    let folder = folder();
+    let start = ["map", "measure", "original.dungeondraft_map", "--packs", "packs", "--size"];
+    let measure = |more: &[&str]| run(folder.path(), &[start.as_slice(), more].concat());
+    let (code, text) = measure(&["80,60", "--json"]);
+    let report: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!((code, report["movements"].as_array().unwrap().len()), (0, 4));
+    assert!(report["opening"].as_f64().unwrap() > 0.0);
+    let (code, text) = measure(&["80,60"]);
+    assert!(code == 0 && text.contains("zooming in"), "{text}");
+    assert_eq!(measure(&["80"]).0, 2);
 }

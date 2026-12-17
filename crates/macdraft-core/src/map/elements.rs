@@ -77,6 +77,17 @@ impl BitGrid {
         Some(Self { width, height, bytes })
     }
 
+    /// Without any points.
+    pub fn empty() -> Self {
+        Self { width: 0, height: 0, bytes: Vec::new() }
+    }
+
+    /// `bytes` has one bit per point, row by row. Returns nothing if there are too few.
+    pub fn new(width: u32, height: u32, bytes: Vec<u8>) -> Option<Self> {
+        let is_complete = u64::from(width) * u64::from(height) <= bytes.len() as u64 * 8;
+        is_complete.then_some(Self { width, height, bytes })
+    }
+
     /// Points outside the grid are not set.
     pub fn get(&self, x: u32, y: u32) -> bool {
         if x >= self.width || y >= self.height {

@@ -12,7 +12,7 @@ struct PackSettings: View {
                 if library.folders.isEmpty {
                     Text("No folder chosen").foregroundStyle(.secondary)
                 }
-                ForEach(library.folders) { folder in
+                ForEach(library.folders, id: \.path) { folder in
                     HStack {
                         Image(systemName: "folder")
                         Text(folder.path).truncationMode(.middle).lineLimit(1)
@@ -35,6 +35,13 @@ struct PackSettings: View {
                     }
                 }
             }
+            if !library.settingsProblems.isEmpty {
+                Section("Settings That Cannot Be Read or Saved") {
+                    ForEach(library.settingsProblems, id: \.self) { problem in
+                        Text(verbatim: problem).textSelection(.enabled)
+                    }
+                }
+            }
             if !library.status.problems.isEmpty {
                 Section("Problems") {
                     ForEach(library.status.problems, id: \.self) { problem in
@@ -46,6 +53,7 @@ struct PackSettings: View {
         .formStyle(.grouped)
         .frame(width: 560, height: 360)
         .packFolderChooser(isPresented: $isChoosing)
+        .onAppear { library.checkSettings() }
     }
 }
 

@@ -6,6 +6,9 @@ It serves tests, comparisons and the processing of whole collections.
 ```
 macdraft map export <map> --packs <folder> -o <image.png|image.webp>
     [--level N] [--ppi 256] [--crop X,Y,W,H] [--grid] [--quality 90 | --lossless] [--force]
+    [--below N [--brightness 50] [--blur 0] [--opacity 100]] [--filter none|printer|sepia]
+    [--no-light] [--no-light-below]
+macdraft map export <map> --packs <folder> --all-levels [--format png|webp] -o <folder>
 ```
 
 ## Acceptance criteria
@@ -13,12 +16,17 @@ macdraft map export <map> --packs <folder> -o <image.png|image.webp>
 - The extension of the output file decides about the format.
 - Without `--level`, the level last edited is drawn.
   Without `--crop`, the whole map is drawn; the crop area is given in cells.
+- `--below` draws another level below, see [REQ-010](010-export-composition.md).
+  Brightness, blur and opacity are given in percent and need `--below`.
+- `--no-light` draws the level without lighting, `--no-light-below` does the same for the level below and needs `--below`.
+- `--all-levels` writes one image per level into an existing folder, see [REQ-015](015-export-several-levels.md).
+  With `--json` it prints a list.
 - An existing file is replaced only with `--force`.
 - The file appears only when it is complete.
   A failed export leaves nothing behind.
 - Impossible sizes are refused before drawing starts.
   For WebP the message names the highest possible PPI.
-- Missing textures, unreadable images and elements that macDraft cannot draw yet are listed.
+- Missing textures, unreadable images, replaced fonts and elements that macDraft cannot draw completely are listed.
 - The exit code is 0 if the image is complete, 1 if something is missing in it and 2 if no image was written.
 - `--json` prints the same information as JSON.
 

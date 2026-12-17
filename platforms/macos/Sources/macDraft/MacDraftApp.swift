@@ -8,7 +8,8 @@ struct MacDraftApp: App {
         DocumentGroup(viewing: MapDocument.self) { file in
             MapWindow(
                 content: file.document.content,
-                name: file.fileURL?.deletingPathExtension().lastPathComponent ?? "map")
+                name: file.fileURL?.deletingPathExtension().lastPathComponent ?? "map",
+                file: file.fileURL?.path)
         }
         .commands {
             MapCommands()

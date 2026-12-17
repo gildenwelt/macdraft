@@ -4,14 +4,18 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 
-use macdraft_core::scene::{Batch, Effect, GridStyle, ImageSizes as _, Scene, TerrainScene, CELL};
+use macdraft_core::scene::{
+    Assets as _, Batch, Effect, Falloff, GridStyle, Scene, ShoreDistance, Stage, TerrainScene, CELL,
+};
 use macdraft_core::texture::TextureRef;
 use macdraft_core::variant::Vec2;
 use rayon::prelude::*;
 use wgpu::util::DeviceExt;
 
+use crate::compose::{Composer, Composition, Filter, Layers, Place};
 use crate::gpu::{Gpu, GpuVertex, SAMPLES, TARGET_FORMAT};
 use crate::images::{Images, Pixels};
+use crate::selection::{Selection, SelectionPainter};
 use crate::textures::{Decoded, Key, Request, Textures};
 
 /// Stored colours around the map and below transparent parts of it.
@@ -50,6 +54,8 @@ pub struct Viewport {
     pub height: u32,
     /// Whether the grid is visible, if the scene has one.
     pub grid: bool,
+    /// The part of the map that the user is choosing.
+    pub selection: Option<Selection>,
 }
 
 /// A finished picture for a window, on the graphics card.
@@ -69,6 +75,13 @@ impl Frame<'_> {
         &self.target.resolved
     }
 
+    /// Waits until the graphics card has finished the picture.
+    pub fn finish(&self) -> Result<(), RenderError> {
+        let wait = wgpu::PollType::wait_indefinitely();
+        let result = self.renderer.gpu.device.poll(wait);
+        result.map(drop).map_err(|e| RenderError::Device(e.to_string()))
+    }
+
     /// Copies the picture into main memory, four bytes per pixel.
     pub fn read(&self) -> Result<Vec<u8>, RenderError> {
         self.renderer.read(self.target)
@@ -85,28 +98,43 @@ struct Target {
 
 impl Target {
     fn new(gpu: &Gpu, width: u32, height: u32) -> Self {
-        let image = |sample_count, usage| {
-            gpu.device.create_texture(&wgpu::TextureDescriptor {
-                label: None,
-                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count,
-                dimension: wgpu::TextureDimension::D2,
-                format: TARGET_FORMAT,
-                usage,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            })
-        };
-        let attachment = wgpu::TextureUsages::RENDER_ATTACHMENT;
-        let readable = wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING;
-        Self {
-            width,
-            height,
-            samples: image(SAMPLES, attachment),
-            resolved: image(1, attachment | readable),
-        }
+        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        let samples = image(gpu, width, height, SAMPLES, usage);
+        Self { width, height, samples, resolved: resolved_image(gpu, width, height) }
     }
+}
+
+fn resolved_image(gpu: &Gpu, width: u32, height: u32) -> wgpu::Texture {
+    let readable = wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING;
+    image(gpu, width, height, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | readable)
+}
+
+fn image(
+    gpu: &Gpu,
+    width: u32,
+    height: u32,
+    sample_count: u32,
+    usage: wgpu::TextureUsages,
+) -> wgpu::Texture {
+    gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count,
+        dimension: wgpu::TextureDimension::D2,
+        format: TARGET_FORMAT,
+        usage,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    })
+}
+
+/// Batches by the picture they belong to.
+#[derive(Default)]
+struct Parts {
+    level: Vec<usize>,
+    light: Vec<usize>,
+    overlay: Vec<usize>,
 }
 
 /// What a pass draws besides the batches.
@@ -114,10 +142,35 @@ impl Target {
 enum Surroundings {
     /// Nothing: the picture stays transparent.
     None,
+    /// Nothing, and only this part of the picture is used.
+    Part([u32; 4]),
     /// Background around the map and paper below it. The map covers this part of the picture,
     /// given as left, top, width and height.
     Window([u32; 4]),
 }
+
+/// One of the pictures that a level consists of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Picture {
+    Level,
+    Light,
+    Overlay,
+}
+
+/// A part of the work for one picture.
+struct Pass<'a> {
+    geometry: &'a Geometry,
+    batches: &'a [usize],
+    is_first: bool,
+    is_last: bool,
+    picture: Picture,
+    around: Surroundings,
+    into: &'a wgpu::Texture,
+}
+
+/// Position of a geometry in the list of the renderer.
+const ABOVE: usize = 0;
+const BELOW: usize = 1;
 
 /// Buffers made from a scene.
 struct Geometry {
@@ -126,9 +179,18 @@ struct Geometry {
     keys: Vec<Key>,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
+    /// Whether there is any light other than plain white.
+    is_lit: bool,
     /// Largest size of an image pixel in map units decides how finely it is loaded.
     detail: HashMap<TextureRef, f64>,
     terrain: Option<Terrain>,
+    water: Option<Water>,
+}
+
+/// Distances to the shore on the graphics card.
+struct Water {
+    uniform: wgpu::Buffer,
+    distances: wgpu::TextureView,
 }
 
 struct Terrain {
@@ -141,16 +203,33 @@ struct Terrain {
     group: Option<(Vec<Option<u64>>, wgpu::BindGroup)>,
 }
 
+/// The view, for each pipeline.
+struct ViewGroups {
+    mesh: wgpu::BindGroup,
+    light: wgpu::BindGroup,
+    water: wgpu::BindGroup,
+    terrain: wgpu::BindGroup,
+}
+
 type Arrival = (Key, Decoded);
 
 pub struct Renderer {
     gpu: Arc<Gpu>,
     images: Arc<Images>,
     options: RendererOptions,
-    geometry: Geometry,
+    /// The level and, if there is one, the level below it.
+    geometries: Vec<Geometry>,
+    composition: Composition,
+    /// Corners of the whole image in map units. Without them it is the map.
+    frame: Option<[Vec2; 2]>,
+    composer: Option<Composer>,
+    selection: Option<SelectionPainter>,
+    layers: Option<Layers>,
     view: wgpu::Buffer,
-    view_groups: [wgpu::BindGroup; 2],
+    view_groups: ViewGroups,
     target: Option<Target>,
+    /// The picture before water is added, if there is any.
+    behind: Option<wgpu::Texture>,
     textures: Textures,
     /// Textures being decoded in the background.
     pending: HashSet<Key>,
@@ -179,10 +258,21 @@ impl Renderer {
             })
         };
         Self {
-            view_groups: [view_group(&gpu.mesh), view_group(&gpu.terrain)],
-            geometry: Geometry::new(&gpu, scene, &images),
+            view_groups: ViewGroups {
+                mesh: view_group(&gpu.mesh),
+                light: view_group(&gpu.light),
+                water: view_group(&gpu.water),
+                terrain: view_group(&gpu.terrain),
+            },
+            geometries: vec![Geometry::new(&gpu, scene, &images)],
+            composition: Composition::default(),
+            frame: None,
+            composer: None,
+            selection: None,
+            layers: None,
             view,
             target: None,
+            behind: None,
             textures: Textures::new(gpu.clone(), options.budget),
             pending: HashSet::new(),
             arrivals: channel(),
@@ -200,7 +290,42 @@ impl Renderer {
 
     /// Replaces the scene with another one of the same map. Textures stay loaded.
     pub fn set_scene(&mut self, scene: Arc<Scene>) {
-        self.geometry = Geometry::new(&self.gpu, scene, &self.images);
+        if !Arc::ptr_eq(&self.geometries[ABOVE].scene, &scene) {
+            self.geometries[ABOVE] = Geometry::new(&self.gpu, scene, &self.images);
+        }
+    }
+
+    /// Sets the level that is visible below the other one.
+    pub fn set_below(&mut self, scene: Option<Arc<Scene>>) {
+        let known = self.geometries.get(BELOW).map(|geometry| &geometry.scene);
+        if known.map(Arc::as_ptr) == scene.as_ref().map(Arc::as_ptr) {
+            return;
+        }
+        self.geometries.truncate(BELOW);
+        self.geometries.extend(scene.map(|s| Geometry::new(&self.gpu, s, &self.images)));
+    }
+
+    pub fn set_composition(&mut self, composition: Composition) {
+        self.composition = composition.sanitized();
+    }
+
+    /// Sets the corners of the image of which `draw` returns pieces.
+    pub(crate) fn set_frame(&mut self, frame: [Vec2; 2]) {
+        self.frame = Some(frame);
+    }
+
+    /// Whether a picture needs more than one step.
+    fn is_composed(&self) -> bool {
+        self.geometries.len() > BELOW
+            || self.composition.filter != Filter::None
+            || self.is_lit(ABOVE)
+    }
+
+    /// Whether light changes the picture of a level.
+    fn is_lit(&self, level: usize) -> bool {
+        let Composition { light, light_below, .. } = self.composition;
+        let is_wanted = if level == ABOVE { light } else { light_below };
+        is_wanted && self.geometries.get(level).is_some_and(|geometry| geometry.is_lit)
     }
 
     pub fn set_budget(&mut self, budget: u64) {
@@ -219,7 +344,7 @@ impl Renderer {
 
     /// Size of the map in map units.
     pub fn map_size(&self) -> Vec2 {
-        self.geometry.scene.size
+        self.geometries[ABOVE].scene.size
     }
 
     pub fn tile(&self) -> u32 {
@@ -230,6 +355,25 @@ impl Renderer {
         if self.target.as_ref().is_none_or(|t| (t.width, t.height) != (width, height)) {
             self.target = None;
             self.target = Some(Target::new(&self.gpu, width, height));
+            self.behind = None;
+        }
+        if self.geometries.iter().all(|geometry| geometry.water.is_none()) {
+            self.behind = None;
+        } else if self.behind.is_none() {
+            self.behind = Some(resolved_image(&self.gpu, width, height));
+        }
+        if !self.is_composed() {
+            self.layers = None;
+            return;
+        }
+        let is_lit = self.is_lit(ABOVE) || self.is_lit(BELOW);
+        let wanted = (width, height, is_lit);
+        if self.layers.as_ref().is_none_or(|l| (l.width, l.height, l.light.is_some()) != wanted) {
+            self.layers = None;
+            self.layers = Some(Layers::new(&self.gpu, width, height, is_lit));
+        }
+        if self.composer.is_none() {
+            self.composer = Some(Composer::new(&self.gpu));
         }
     }
 
@@ -255,33 +399,143 @@ impl Renderer {
         [x, y]: [u32; 2],
         [width, height]: [u32; 2],
     ) -> Result<Vec<u8>, RenderError> {
-        let side = self.options.tile;
-        assert!(width <= side && height <= side, "the piece is larger than a tile");
-        self.resize(side, side);
+        let tile = self.options.tile;
+        assert!(width <= tile && height <= tile, "the piece is larger than a tile");
         let scale = f64::from(ppi) / CELL;
-        let origin = Vec2::new(f64::from(x), f64::from(y)) * (1.0 / scale);
+        // The blur needs the surroundings of the piece.
+        let has_below = self.geometries.len() > BELOW;
+        let margin = if has_below { self.composition.reach(scale) } else { 0 };
+        let side = tile + 2 * margin;
+        self.resize(side, side);
+        let start = Vec2::new(f64::from(x), f64::from(y)) - Vec2::new(1.0, 1.0) * f64::from(margin);
+        let origin = start * (1.0 / scale);
         self.set_view(origin, scale, side, side);
+        let size = Vec2::new(f64::from(width), f64::from(height));
+        let end = origin + (size + Vec2::new(2.0, 2.0) * f64::from(margin)) * (1.0 / scale);
 
         self.textures.begin();
-        let terrain: Vec<Request> = self.geometry.terrain_requests(scale).collect();
-        self.load(terrain);
-        self.bind_terrain();
-        let end = origin + Vec2::new(f64::from(width), f64::from(height)) * (1.0 / scale);
-        let visible = self.geometry.visible(origin, end, true);
-        let mut rest = &visible[..];
+        if !self.is_composed() {
+            let visible = self.geometries[ABOVE].visible(origin, end, |b| b.stage != Stage::Light);
+            self.draw_picture(ABOVE, &visible, scale, Picture::Level, |r| {
+                r.target().resolved.clone()
+            });
+        } else {
+            let mut has_overlay = false;
+            for level in (0..self.geometries.len()).rev() {
+                let visible = self.geometries[level]
+                    .visible(origin, end, |batch| level == ABOVE || !is_grid(batch));
+                let Parts { level: batches, light, overlay } = self.parts(level, &visible);
+                let into = |r: &Self| r.layers().level(level == BELOW).clone();
+                self.draw_picture(level, &batches, scale, Picture::Level, into);
+                has_overlay = !overlay.is_empty();
+                if has_overlay {
+                    let into = |r: &Self| r.layers().overlay.clone();
+                    self.draw_picture(level, &overlay, scale, Picture::Overlay, into);
+                }
+                if self.is_lit(level) {
+                    let into = |r: &Self| r.layers().light().resolved.clone();
+                    self.draw_picture(level, &light, scale, Picture::Light, into);
+                    self.light(level, has_overlay);
+                }
+            }
+            let map = self.map_size();
+            let pixel = |value: f64| value.clamp(0.0, f64::from(side)) as f32;
+            let place = Place {
+                map: [
+                    pixel(-origin.x * scale),
+                    pixel(-origin.y * scale),
+                    pixel((map.x - origin.x) * scale),
+                    pixel((map.y - origin.y) * scale),
+                ],
+                frame: self.frame_at(origin, scale),
+                scale,
+                surroundings: None,
+            };
+            self.compose(has_overlay, &place);
+        }
+        let pixels = self.read(self.target())?;
+        Ok(crop(pixels, side, margin, width, height))
+    }
+
+    /// Draws one of the pictures of a level, in as many steps as the memory requires.
+    fn draw_picture(
+        &mut self,
+        level: usize,
+        batches: &[usize],
+        scale: f64,
+        picture: Picture,
+        into: impl Fn(&Self) -> wgpu::Texture,
+    ) {
+        if picture == Picture::Level {
+            let requests: Vec<Request> = self.geometries[level].terrain_requests(scale).collect();
+            self.load(requests);
+            self.bind_terrain(level);
+        }
+        let mut rest = batches;
         let mut is_first = true;
         while is_first || !rest.is_empty() {
-            let count = self.prepare(rest, scale);
-            self.pass(&rest[..count], is_first, count == rest.len(), Surroundings::None);
+            let count = self.prepare(level, rest, scale);
+            self.pass(Pass {
+                geometry: &self.geometries[level],
+                batches: &rest[..count],
+                is_first,
+                is_last: count == rest.len(),
+                picture,
+                around: Surroundings::None,
+                into: &into(self),
+            });
             // Frees the memory of textures that were dropped.
             _ = self.gpu.device.poll(wgpu::PollType::wait_indefinitely());
             rest = &rest[count..];
             is_first = false;
         }
-        match &self.target {
-            Some(target) => self.read(target).map(|pixels| crop(pixels, side, width, height)),
-            None => Err(RenderError::Device("no image to draw into".into())),
+    }
+
+    fn target(&self) -> &Target {
+        self.target.as_ref().expect("resize creates it")
+    }
+
+    fn layers(&self) -> &Layers {
+        self.layers.as_ref().expect("resize creates them")
+    }
+
+    /// Position of the whole image in a picture: left, top, width and height in pixels.
+    fn frame_at(&self, origin: Vec2, scale: f64) -> [f32; 4] {
+        let [low, high] = self.frame.unwrap_or([Vec2::new(0.0, 0.0), self.map_size()]);
+        let (start, size) = ((low - origin) * scale, (high - low) * scale);
+        [start.x as f32, start.y as f32, size.x.max(1.0) as f32, size.y.max(1.0) as f32]
+    }
+
+    /// Divides batches by the picture they belong to.
+    fn parts(&self, level: usize, batches: &[usize]) -> Parts {
+        let is_lit = self.is_lit(level);
+        let mut parts = Parts::default();
+        for &index in batches {
+            match self.geometries[level].scene.batches[index].stage {
+                Stage::Level => parts.level.push(index),
+                Stage::Light if is_lit => parts.light.push(index),
+                Stage::Light => {}
+                // Without light there is no need for a picture of its own.
+                Stage::Overlay if level == BELOW && !is_lit => parts.level.push(index),
+                Stage::Overlay => parts.overlay.push(index),
+            }
         }
+        parts
+    }
+
+    /// Lets the light fall on a finished level. Texts of the level below become part of it.
+    fn light(&mut self, level: usize, has_overlay: bool) {
+        let composer = self.composer.as_ref().expect("resize creates it");
+        let layers = self.layers.as_mut().expect("resize creates them");
+        let is_below = level == BELOW;
+        composer.light(&self.gpu, layers, is_below, is_below && has_overlay);
+    }
+
+    fn compose(&self, has_overlay: bool, place: &Place) {
+        let composer = self.composer.as_ref().expect("resize creates it");
+        let used = (self.geometries.len() > BELOW, has_overlay);
+        let into = &self.target().resolved;
+        composer.run(&self.gpu, self.layers(), used, &self.composition, place, into);
     }
 
     /// Loads those textures that are not there or too coarse.
@@ -291,7 +545,7 @@ impl Renderer {
     }
 
     /// Loads textures for as many batches as fit into memory, at least for one.
-    fn prepare(&mut self, batches: &[usize], scale: f64) -> usize {
+    fn prepare(&mut self, level: usize, batches: &[usize], scale: f64) -> usize {
         self.textures.begin();
         let workers = rayon::current_num_threads().max(2);
         let mut ready = 0;
@@ -301,7 +555,7 @@ impl Renderer {
             let mut seen = HashSet::new();
             let mut upto = ready;
             for &batch in &batches[ready..] {
-                let request = self.geometry.request(batch, scale);
+                let request = self.geometries[level].request(batch, scale);
                 let loaded = self.textures.get(&request.key);
                 if loaded.is_none_or(|l| l.halvings > request.halvings)
                     && seen.insert(request.key.clone())
@@ -315,21 +569,21 @@ impl Renderer {
             }
             self.textures.load(&self.images, wanted);
             for &batch in &batches[ready..upto] {
-                self.textures.touch(&self.geometry.keys[batch]);
+                self.textures.touch(&self.geometries[level].keys[batch]);
             }
             ready = upto;
             if !self.textures.evict() {
                 break;
             }
         }
-        self.bind(&batches[..ready]);
+        self.bind(level, &batches[..ready]);
         ready
     }
 
-    fn bind(&mut self, batches: &[usize]) {
+    fn bind(&mut self, level: usize, batches: &[usize]) {
         for &batch in batches {
-            let repeat = self.geometry.scene.batches[batch].repeat;
-            self.textures.bind(&self.geometry.keys[batch], repeat);
+            let geometry = &self.geometries[level];
+            self.textures.bind(&geometry.keys[batch], geometry.scene.batches[batch].repeat);
         }
     }
 
@@ -347,23 +601,39 @@ impl Renderer {
         }
 
         // Nothing is visible outside the map.
-        let size = self.geometry.scene.size;
+        let size = self.geometries[ABOVE].scene.size;
         let end = origin + Vec2::new(f64::from(width), f64::from(height)) * (1.0 / scale);
         let (low, high) = (
             Vec2::new(origin.x.max(0.0), origin.y.max(0.0)),
             Vec2::new(end.x.min(size.x), end.y.min(size.y)),
         );
         let is_visible = low.x < high.x && low.y < high.y;
-        let visible = if is_visible { self.geometry.visible(low, high, grid) } else { Vec::new() };
+        let is_composed = self.is_composed();
+        let visible: Vec<Vec<usize>> = self
+            .geometries
+            .iter()
+            .enumerate()
+            .map(|(level, geometry)| match is_visible {
+                true => geometry.visible(low, high, |batch| match batch.effect {
+                    Effect::Grid(_) => grid && level == ABOVE,
+                    _ => batch.stage != Stage::Light || self.is_lit(level),
+                }),
+                false => Vec::new(),
+            })
+            .collect();
 
         self.textures.begin();
-        let mut requests: Vec<Request> = self.geometry.terrain_requests(scale).collect();
-        let mut seen: HashSet<Key> = requests.iter().map(|r| r.key.clone()).collect();
-        for &batch in &visible {
-            if !seen.contains(&self.geometry.keys[batch]) {
-                let request = self.geometry.request(batch, scale);
-                seen.insert(request.key.clone());
-                requests.push(request);
+        let mut requests: Vec<Request> = Vec::new();
+        let mut known: HashMap<Key, usize> = HashMap::new();
+        for (geometry, visible) in self.geometries.iter().zip(&visible) {
+            let batches = visible.iter().map(|&batch| geometry.request(batch, scale));
+            for request in geometry.terrain_requests(scale).chain(batches) {
+                // Both levels may need the same texture, the finer one is right for both.
+                let at = *known.entry(request.key.clone()).or_insert(requests.len());
+                match requests.get_mut(at) {
+                    Some(known) => known.halvings = known.halvings.min(request.halvings),
+                    None => requests.push(request),
+                }
             }
         }
         self.fit(&mut requests);
@@ -372,19 +642,61 @@ impl Renderer {
         let white = Request { key: Key::plain(None), effect: Effect::Plain, halvings: 0 };
         self.load(vec![white.clone()]);
         self.textures.bind(&white.key, false);
-        self.bind(&visible);
-        self.bind_terrain();
+        for (level, visible) in visible.iter().enumerate() {
+            self.bind(level, visible);
+            self.bind_terrain(level);
+        }
         let pixel = |value: f64, limit: u32| value.round().clamp(0.0, f64::from(limit)) as u32;
         let left = pixel((low.x - origin.x) * scale, width);
         let top = pixel((low.y - origin.y) * scale, height);
         let right = pixel((high.x - origin.x) * scale, width).max(left);
         let bottom = pixel((high.y - origin.y) * scale, height).max(top);
         let area = [left, top, right - left, bottom - top];
-        self.pass(&visible, true, true, Surroundings::Window(area));
+        let pass = |r: &Self, level: usize, batches: &[usize], picture, around, into: &_| {
+            let (is_first, is_last) = (true, true);
+            let geometry = &r.geometries[level];
+            r.pass(Pass { geometry, batches, is_first, is_last, picture, around, into });
+        };
+        if !is_composed {
+            let around = Surroundings::Window(area);
+            pass(self, ABOVE, &visible[ABOVE], Picture::Level, around, &self.target().resolved);
+        } else {
+            let around = Surroundings::Part(area);
+            let mut has_overlay = false;
+            for (level, visible) in visible.iter().enumerate().rev() {
+                let Parts { level: batches, light, overlay } = self.parts(level, visible);
+                let layers = self.layers();
+                let into = layers.level(level == BELOW);
+                pass(self, level, &batches, Picture::Level, around, into);
+                has_overlay = !overlay.is_empty();
+                if has_overlay {
+                    pass(self, level, &overlay, Picture::Overlay, around, &layers.overlay);
+                }
+                if self.is_lit(level) {
+                    pass(self, level, &light, Picture::Light, around, &layers.light().resolved);
+                    self.light(level, has_overlay);
+                }
+            }
+            let place = Place {
+                map: [left as f32, top as f32, right as f32, bottom as f32],
+                frame: self.frame_at(origin, scale),
+                scale,
+                surroundings: Some((BACKGROUND as f32, PAPER)),
+            };
+            self.compose(has_overlay, &place);
+        }
+        if let Some(Selection { corners: [start, end], line }) = viewport.selection {
+            let (start, end) = ((start - origin) * scale, (end - origin) * scale);
+            let round = |value: f64| value.round() as f32;
+            let area = [round(start.x), round(start.y), round(end.x), round(end.y)];
+            let map = [left as f32, top as f32, right as f32, bottom as f32];
+            let painter = self.selection.get_or_insert_with(|| SelectionPainter::new(&self.gpu));
+            let target = self.target.as_ref().expect("resize creates it");
+            painter.draw(&self.gpu, area, map, line as f32, &target.resolved);
+        }
         _ = self.gpu.device.poll(wgpu::PollType::Poll);
         let this: &Self = self;
-        let target = this.target.as_ref().expect("resize creates it");
-        Frame { renderer: this, target, is_complete }
+        Frame { renderer: this, target: this.target(), is_complete }
     }
 
     /// Makes textures coarser until all that are visible fit into memory together.
@@ -433,8 +745,8 @@ impl Renderer {
         is_complete
     }
 
-    fn bind_terrain(&mut self) {
-        let Some(terrain) = &mut self.geometry.terrain else { return };
+    fn bind_terrain(&mut self, level: usize) {
+        let Some(terrain) = &mut self.geometries[level].terrain else { return };
         let loaded: Vec<_> = terrain
             .keys
             .iter()
@@ -467,23 +779,50 @@ impl Renderer {
         terrain.group = Some((ids, group));
     }
 
-    fn pass(&self, batches: &[usize], is_first: bool, is_last: bool, around: Surroundings) {
-        let Some(target) = &self.target else { return };
+    fn pass(&self, pass: Pass) {
+        // Water needs the picture below it.
+        let is_water = |index: &usize| {
+            matches!(pass.geometry.scene.batches[*index].effect, Effect::Water { .. })
+        };
+        let first = pass.batches.iter().position(is_water);
+        let behind = self.behind.as_ref().filter(|_| pass.picture == Picture::Level);
+        let (Some(first), Some(behind)) = (first, behind) else { return self.part(&pass, None) };
+        let (before, after) = pass.batches.split_at(first);
+        self.part(&Pass { batches: before, is_last: false, ..pass }, Some(behind));
+        self.part(&Pass { batches: after, is_first: false, ..pass }, None);
+    }
+
+    /// `copy` receives the picture as it is after this part.
+    fn part(&self, pass: &Pass, copy: Option<&wgpu::Texture>) {
+        let Pass { geometry, batches, is_first, is_last, picture, around, into } = *pass;
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
-        let samples = target.samples.create_view(&Default::default());
-        let resolved = target.resolved.create_view(&Default::default());
-        let background = match around {
-            Surroundings::None => wgpu::Color::TRANSPARENT,
-            Surroundings::Window(_) => {
+        let samples = match picture {
+            Picture::Light => &self.layers().light().samples,
+            _ => &self.target().samples,
+        };
+        let samples = samples.create_view(&Default::default());
+        let resolved = copy.unwrap_or(into).create_view(&Default::default());
+        let background = match (picture, around) {
+            (Picture::Light, _) => {
+                let [r, g, b] = geometry.scene.ambient.map(f64::from);
+                wgpu::Color { r, g, b, a: 1.0 }
+            }
+            (_, Surroundings::None | Surroundings::Part(_)) => wgpu::Color::TRANSPARENT,
+            (_, Surroundings::Window(_)) => {
                 wgpu::Color { r: BACKGROUND, g: BACKGROUND, b: BACKGROUND, a: 1.0 }
             }
         };
+        let water = batches
+            .iter()
+            .any(|&i| matches!(geometry.scene.batches[i].effect, Effect::Water { .. }))
+            .then(|| self.water_group(geometry))
+            .flatten();
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &samples,
                     depth_slice: None,
-                    resolve_target: is_last.then_some(&resolved),
+                    resolve_target: (is_last || copy.is_some()).then_some(&resolved),
                     ops: wgpu::Operations {
                         load: if is_first {
                             wgpu::LoadOp::Clear(background)
@@ -495,38 +834,73 @@ impl Renderer {
                 })],
                 ..Default::default()
             });
-            let geometry = &self.geometry;
             let use_mesh = |pass: &mut wgpu::RenderPass| {
-                pass.set_pipeline(&self.gpu.mesh);
-                pass.set_bind_group(0, &self.view_groups[0], &[]);
+                let (pipeline, view) = match picture {
+                    Picture::Light => (&self.gpu.light, &self.view_groups.light),
+                    _ => (&self.gpu.mesh, &self.view_groups.mesh),
+                };
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, view, &[]);
                 pass.set_vertex_buffer(0, geometry.vertices.slice(..));
                 pass.set_index_buffer(geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
             };
+            if let Surroundings::Part([left, top, width, height]) = around {
+                pass.set_scissor_rect(left, top, width, height);
+            }
             if let Surroundings::Window([left, top, width, height]) = around {
                 pass.set_scissor_rect(left, top, width, height);
-                if let Some(white) = self.textures.binding(&Key::plain(None), false) {
+                let white = self.textures.binding(&Key::plain(None), false);
+                if let Some(white) = white.filter(|_| is_first) {
                     use_mesh(&mut pass);
                     pass.set_bind_group(1, white, &[]);
                     pass.draw_indexed(geometry.paper(), 0, 0..1);
                 }
             }
-            let terrain = geometry.terrain.as_ref().and_then(|t| t.group.as_ref());
-            if let Some((_, group)) = terrain.filter(|_| is_first) {
+            let group = geometry.terrain.as_ref().and_then(|t| t.group.as_ref());
+            if let Some((_, group)) = group.filter(|_| picture == Picture::Level && is_first) {
                 pass.set_pipeline(&self.gpu.terrain);
-                pass.set_bind_group(0, &self.view_groups[1], &[]);
+                pass.set_bind_group(0, &self.view_groups.terrain, &[]);
                 pass.set_bind_group(1, group, &[]);
                 pass.draw(0..4, 0..1);
             }
             use_mesh(&mut pass);
             for &index in batches {
                 let batch = &geometry.scene.batches[index];
-                if let Some(group) = self.textures.binding(&geometry.keys[index], batch.repeat) {
+                if let Effect::Water { .. } = batch.effect {
+                    let Some(group) = &water else { continue };
+                    pass.set_pipeline(&self.gpu.water);
+                    pass.set_bind_group(0, &self.view_groups.water, &[]);
+                    pass.set_bind_group(1, group, &[]);
+                    pass.draw_indexed(batch.indices.clone(), 0, 0..1);
+                    use_mesh(&mut pass);
+                } else if let Some(group) =
+                    self.textures.binding(&geometry.keys[index], batch.repeat)
+                {
                     pass.set_bind_group(1, group, &[]);
                     pass.draw_indexed(batch.indices.clone(), 0, 0..1);
                 }
             }
         }
         self.gpu.queue.submit([encoder.finish()]);
+    }
+
+    fn water_group(&self, geometry: &Geometry) -> Option<wgpu::BindGroup> {
+        let (water, behind) = (geometry.water.as_ref()?, self.behind.as_ref()?);
+        let behind = behind.create_view(&Default::default());
+        let resources = [
+            water.uniform.as_entire_binding(),
+            wgpu::BindingResource::TextureView(&water.distances),
+            wgpu::BindingResource::TextureView(&behind),
+        ];
+        let entries: Vec<_> = (0..)
+            .zip(resources)
+            .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
+            .collect();
+        Some(self.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.gpu.water.get_bind_group_layout(1),
+            entries: &entries,
+        }))
     }
 
     fn read(&self, frame: &Target) -> Result<Vec<u8>, RenderError> {
@@ -634,6 +1008,9 @@ impl Geometry {
             indices: buffer(bytemuck::cast_slice(&indices), wgpu::BufferUsages::INDEX),
             detail,
             terrain: scene.terrain.as_ref().map(|t| Terrain::new(gpu, t, scene.size, images)),
+            water: scene.shore.as_ref().map(|shore| Water::new(gpu, shore)),
+            is_lit: scene.ambient != [1.0; 3]
+                || scene.batches.iter().any(|batch| batch.stage == Stage::Light),
             scene,
         }
     }
@@ -645,10 +1022,10 @@ impl Geometry {
     }
 
     /// Batches that touch a part of the map.
-    fn visible(&self, low: Vec2, high: Vec2, grid: bool) -> Vec<usize> {
+    fn visible(&self, low: Vec2, high: Vec2, wanted: impl Fn(&Batch) -> bool) -> Vec<usize> {
         let is_visible = |(_, batch): &(usize, &Batch)| {
             let [start, end] = batch.bounds;
-            (grid || !matches!(batch.effect, Effect::Grid(_)))
+            wanted(batch)
                 && start.x <= high.x
                 && end.x >= low.x
                 && start.y <= high.y
@@ -681,6 +1058,22 @@ impl Geometry {
             effect: Effect::Plain,
             halvings: self.halvings(key, scale),
         })
+    }
+}
+
+impl Water {
+    fn new(gpu: &Gpu, shore: &ShoreDistance) -> Self {
+        let ShoreDistance { origin, spacing, width, height, pixels } = shore;
+        let uniform = [origin.x as f32, origin.y as f32, *spacing as f32, 0.0];
+        let pixels = Pixels { width: *width, height: *height, data: pixels.clone() };
+        Self {
+            uniform: gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents: bytemuck::cast_slice(&uniform),
+                usage: wgpu::BufferUsages::UNIFORM,
+            }),
+            distances: gpu.texture(&[pixels]).create_view(&Default::default()),
+        }
     }
 }
 
@@ -725,11 +1118,17 @@ impl Terrain {
     }
 }
 
-/// The upper left part of a square picture.
-fn crop(mut pixels: Vec<u8>, side: u32, width: u32, height: u32) -> Vec<u8> {
+fn is_grid(batch: &Batch) -> bool {
+    matches!(batch.effect, Effect::Grid(_))
+}
+
+/// A part of a square picture, with the same distance from the left and from the top.
+fn crop(mut pixels: Vec<u8>, side: u32, start: u32, width: u32, height: u32) -> Vec<u8> {
     let (stride, row) = (side as usize * 4, width as usize * 4);
+    let start = start as usize;
     for y in 0..height as usize {
-        pixels.copy_within(y * stride..y * stride + row, y * row);
+        let from = (start + y) * stride + start * 4;
+        pixels.copy_within(from..from + row, y * row);
     }
     pixels.truncate(row * height as usize);
     pixels
@@ -746,9 +1145,23 @@ fn effect(effect: &Effect) -> [f32; 4] {
         Effect::Plain => [0.0; 4],
         Effect::Silhouette => [1.0, 0.0, 0.0, 0.0],
         Effect::Recolor(_) | Effect::RecolorPattern => [2.0, 0.0, 0.0, 0.0],
-        Effect::Tile { column, row, recolor, worn } => {
+        Effect::Tile { column, row, sheet, recolor, worn } => {
             let flags = u8::from(*recolor) + 2 * u8::from(*worn);
-            [6.0, f32::from(*column), f32::from(*row), f32::from(flags)]
+            [6.0, f32::from(column + 16 * sheet.0), f32::from(row + 16 * sheet.1), f32::from(flags)]
+        }
+        Effect::Water { deep, blend, ripple } => {
+            let pack = |high: u8, low: u8| f32::from(high) * 256.0 + f32::from(low);
+            let ripple = f32::from(u8::from(*ripple));
+            [pack(deep.r, deep.g), pack(deep.b, deep.a), *blend as f32, ripple]
+        }
+        Effect::Light(falloff) => {
+            let number = match falloff {
+                Falloff::Image => 0.0,
+                Falloff::Soft => 1.0,
+                Falloff::Point => 2.0,
+                Falloff::Fragments => 3.0,
+            };
+            [0.0, number, 0.0, 0.0]
         }
         Effect::WallShadow => [3.0, 0.0, 0.0, 0.0],
         Effect::Outline => [4.0, 0.0, 0.0, 0.0],

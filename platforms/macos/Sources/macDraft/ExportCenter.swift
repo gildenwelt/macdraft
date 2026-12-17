@@ -13,11 +13,12 @@ final class ExportCenter: ObservableObject {
     var isRunning: Bool { exports.contains { $0.isRunning } }
 
     /// Returns whether the export has started.
-    func start(_ settings: ExportSettings, of session: MapSession, to file: URL) -> Bool {
+    func start(_ settings: ExportSettings, of session: MapSession, levels: [LevelFile]) -> Bool {
         let relay = Relay()
-        guard let export = session.export(settings: settings, file: file.path, observer: relay)
+        guard let export = session.export(settings: settings, levels: levels, observer: relay)
         else { return false }
-        exports.append(RunningExport(export: export, file: file, relay: relay))
+        exports.append(RunningExport(
+            export: export, files: levels.map { URL(fileURLWithPath: $0.file) }, relay: relay))
         return true
     }
 
@@ -39,13 +40,13 @@ final class ExportCenter: ObservableObject {
 @MainActor
 final class RunningExport: ObservableObject, Identifiable {
     let export: MapExport
-    let file: URL
+    let files: [URL]
     @Published private(set) var progress: ExportProgress
     private let relay: Relay
 
-    init(export: MapExport, file: URL, relay: Relay) {
+    init(export: MapExport, files: [URL], relay: Relay) {
         self.export = export
-        self.file = file
+        self.files = files
         self.relay = relay
         progress = export.progress()
         relay.action = { [weak self] in
@@ -79,7 +80,7 @@ private struct ExportRow: View {
 
     var body: some View {
         HStack {
-            Text(verbatim: export.file.lastPathComponent).lineLimit(1).truncationMode(.middle)
+            name.lineLimit(1).truncationMode(.middle)
             switch export.progress {
             case .running(let done, let total):
                 if total == 0 || done == total {
@@ -93,7 +94,7 @@ private struct ExportRow: View {
                 Label("Saved", systemImage: "checkmark.circle")
                 Spacer()
                 Button("Show in Finder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([export.file])
+                    NSWorkspace.shared.activateFileViewerSelecting(export.files)
                 }
                 dismiss
             case .cancelled:
@@ -111,6 +112,14 @@ private struct ExportRow: View {
         .padding(.vertical, 5)
     }
 
+    private var name: Text {
+        if export.files.count == 1 {
+            return Text(verbatim: export.files[0].lastPathComponent)
+        }
+        let folder = export.files.first?.deletingLastPathComponent().lastPathComponent ?? ""
+        return Text("\(export.files.count) images in \(folder)")
+    }
+
     private var dismiss: some View {
         Button("Dismiss", systemImage: "xmark") { ExportCenter.shared.dismiss(export) }
             .labelStyle(.iconOnly)
@@ -121,6 +130,10 @@ private struct ExportRow: View {
 /// Asks before running exports are lost.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillTerminate(_ notification: Notification) {
+        PackLibrary.shared.core.saveSettings()
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard ExportCenter.shared.isRunning else { return .terminateNow }
         let alert = NSAlert()

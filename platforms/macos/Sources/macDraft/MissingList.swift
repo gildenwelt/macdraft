@@ -1,7 +1,7 @@
 import MacDraftCore
 import SwiftUI
 
-/// Missing textures by pack. A click shows a place on the map, another click the next one (REQ-003).
+/// Missing textures by pack, and missing fonts. A click shows a place on the map, another click the next one (REQ-003).
 @MainActor
 struct MissingList: View {
     @ObservedObject var model: MapModel
@@ -15,6 +15,19 @@ struct MissingList: View {
                     ForEach(group.textures, id: \.path) { row($0) }
                 } header: {
                     header(group.origin)
+                }
+            }
+            if !model.status.missingFonts.isEmpty {
+                Section {
+                    ForEach(model.status.missingFonts, id: \.self) {
+                        Text(verbatim: $0).textSelection(.enabled)
+                    }
+                } header: {
+                    VStack(alignment: .leading) {
+                        Text("Replaced fonts")
+                        Text("Install them on your Mac and restart macDraft to see the texts as intended.")
+                            .font(.caption)
+                    }
                 }
             }
             if !model.status.failed.isEmpty {

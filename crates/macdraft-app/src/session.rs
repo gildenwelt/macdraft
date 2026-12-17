@@ -1,22 +1,24 @@
 //! One open map in one window. Drawing happens on a thread of its own. Input only changes the state
 //! and wakes that thread, so it always draws the newest view and never works off old ones.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use macdraft_core::library::Library;
 use macdraft_core::map::{MapFile, FORMAT};
 use macdraft_core::report::{self, MissingGroup};
-use macdraft_core::scene::{not_drawn, Scene, SceneOptions, CELL};
+use macdraft_core::scene::{Scene, SceneOptions, CELL};
 use macdraft_core::variant::Vec2;
 use macdraft_render::{
-    ExportError, ExportOptions, Frame, Images, Presented, Renderer, Viewport, Window,
+    Area, Composition, ExportError, ExportOptions, Frame, Images, Presented, Renderer, Selection,
+    Viewport, Window,
 };
 
 use crate::export_job::{ExportJob, ExportRequest, Material};
+use crate::settings::{MapState, Place};
 use crate::view::View;
 use crate::workspace::{lock, Observer, Workspace};
 
@@ -24,6 +26,11 @@ use crate::workspace::{lock, Observer, Workspace};
 const REVEAL_SCALE: f64 = 0.4;
 /// Time until the next attempt if the system was not ready for a picture.
 const RETRY: Duration = Duration::from_millis(30);
+
+/// Pictures of this time count for `Performance`.
+const MEASURED: Duration = Duration::from_secs(2);
+/// Width of the frame around a chosen area in points.
+const FRAME: f64 = 2.0;
 
 /// Where finished pictures go.
 pub trait Output: Send {
@@ -72,32 +79,76 @@ pub struct Status {
     /// Grows when `Session::missing` may have changed.
     pub revision: u64,
     pub level: Option<u32>,
+    /// The level that is visible below it.
+    pub below: Option<u32>,
+    pub composition: Composition,
     pub grid: bool,
     /// Pixels per map unit, 1 is the actual size.
     pub scale: f64,
     /// Finer textures are on their way.
     pub is_loading: bool,
-    /// Textures of the level drawn as placeholders.
+    /// Textures of the visible levels drawn as placeholders.
     pub missing: Vec<String>,
     /// Images that exist but cannot be read, with the reason.
     pub failed: BTreeMap<String, String>,
-    /// Elements of the level that cannot be drawn yet, by kind.
+    /// Elements of the visible levels that cannot be drawn completely, by kind.
     pub not_drawn: BTreeMap<String, usize>,
+    /// Fonts of the visible levels that are replaced by another one.
+    pub missing_fonts: Vec<String>,
+}
+
+/// How fast the window is (REQ-016). Times are in milliseconds.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Performance {
+    /// From opening the map, or from the end of the search for packs if that was later, to the
+    /// first complete picture.
+    pub opening: Option<f64>,
+    /// Pictures of the last two seconds, without waiting for the screen.
+    pub pictures: usize,
+    pub mean: f64,
+    pub longest: f64,
+}
+
+/// The user is choosing a part of the map.
+struct Choice {
+    /// Where the pointer was pressed, in map units.
+    start: Option<Vec2>,
+    area: Option<Area>,
 }
 
 struct Prepared {
     scene: Arc<Scene>,
+    below: Option<Arc<Scene>>,
     images: Arc<Images>,
 }
 
 struct State {
     status: Status,
     view: View,
+    /// What the window starts with once it is known.
+    start: Option<MapState>,
     /// Screen pixels per point, nothing before the window is known.
     density: Option<f64>,
+    choice: Option<Choice>,
+    /// Beginning of the work for the first picture.
+    began: Instant,
+    opening: Option<Duration>,
+    /// Whether the drawing thread measures. It then waits for the graphics card.
+    is_measuring: bool,
+    /// When pictures were finished and how long they took.
+    pictures: VecDeque<(Instant, Duration)>,
     images: Option<(Arc<Library>, Arc<Images>)>,
     /// Missing textures of the whole map, for the images above.
     missing: Arc<Vec<MissingGroup>>,
+    /// The choice of the level below for each level.
+    below: HashMap<u32, u32>,
+    /// The levels prepared last, for the images above. At most two.
+    scenes: Vec<(u32, Arc<Scene>)>,
+    /// Textures of the visible levels that no pack contains.
+    placeholders: BTreeSet<String>,
+    /// What an export of a level would show differently, by kind. Nothing while it is being found
+    /// out.
+    gaps: HashMap<u32, Option<BTreeMap<String, usize>>>,
     /// Counts the preparations, so that only the last one has an effect.
     preparation: u64,
     prepared: Option<Prepared>,
@@ -113,6 +164,8 @@ struct State {
 pub(crate) struct Shared {
     workspace: Workspace,
     map: Arc<MapFile>,
+    /// The map is remembered by the name of its file.
+    file: Option<String>,
     state: Mutex<State>,
     /// For the drawing thread.
     work: Condvar,
@@ -127,30 +180,55 @@ pub struct Session {
 }
 
 impl Session {
-    /// The observer is called when `status` has changed.
+    /// The observer is called when `status` has changed. With the name of its file a map appears as
+    /// it was left (REQ-014).
     pub fn new(
         workspace: &Workspace,
         map: Arc<MapFile>,
+        file: Option<String>,
         observer: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         let size = Vec2::new(f64::from(map.world.width), f64::from(map.world.height)) * CELL;
         let view = View::new(size);
+        let start = file.as_ref().and_then(|file| workspace.settings().map(file));
+        let exists = |index: &u32| map.world.levels.iter().any(|level| level.index == *index);
+        let current = map.current_level().map(|level| level.index);
+        let level = start.as_ref().and_then(|s| s.level).filter(exists).or(current);
+        let below: HashMap<u32, u32> = start
+            .iter()
+            .flat_map(|s| &s.below)
+            .map(|(a, b)| (*a, *b))
+            .filter(|(level, below)| level != below && exists(level) && exists(below))
+            .collect();
         let state = State {
             status: Status {
                 phase: Phase::WaitingForPacks,
                 revision: 0,
-                level: map.current_level().map(|level| level.index),
-                grid: false,
+                level,
+                below: level.and_then(|level| below.get(&level).copied()),
+                composition: start.clone().map(|s| s.composition.into()).unwrap_or_default(),
+                grid: start.as_ref().is_some_and(|s| s.grid),
                 scale: view.scale(),
                 is_loading: false,
                 missing: Vec::new(),
                 failed: BTreeMap::new(),
                 not_drawn: BTreeMap::new(),
+                missing_fonts: Vec::new(),
             },
             view,
+            start,
             density: None,
+            choice: None,
+            began: Instant::now(),
+            opening: None,
+            is_measuring: false,
+            pictures: VecDeque::new(),
             images: None,
             missing: Arc::default(),
+            below,
+            scenes: Vec::new(),
+            placeholders: BTreeSet::new(),
+            gaps: HashMap::new(),
             preparation: 0,
             prepared: None,
             attach: None,
@@ -163,6 +241,7 @@ impl Session {
         let shared = Arc::new(Shared {
             workspace: workspace.clone(),
             map,
+            file,
             state: Mutex::new(state),
             work: Condvar::new(),
             done: Condvar::new(),
@@ -239,7 +318,12 @@ impl Session {
             match before {
                 // The stored zoom counts map units per point.
                 None => {
-                    if let (Some(center), Some(zoom)) = (header.camera_position, header.camera_zoom)
+                    if let Some(start) = state.start.take() {
+                        if let Some(Place { x, y, scale }) = start.place {
+                            state.view.show(Vec2::new(x, y), scale * density);
+                        }
+                    } else if let (Some(center), Some(zoom)) =
+                        (header.camera_position, header.camera_zoom)
                     {
                         state.view.show(center, density / zoom);
                     }
@@ -280,6 +364,59 @@ impl Session {
         lock(&self.shared.state).view.cell(at)
     }
 
+    /// Darkens everything around an area, or around nothing, until `stop_choosing`.
+    pub fn start_choosing(&self, area: Option<Area>) {
+        self.shared.change(|state| state.choice = Some(Choice { start: None, area }));
+    }
+
+    pub fn stop_choosing(&self) {
+        self.shared.change(|state| state.choice = None);
+    }
+
+    /// The pointer was pressed at a point of the window to choose an area.
+    pub fn begin_area(&self, at: Vec2) {
+        self.shared.change(|state| {
+            let at = state.view.map_position(at);
+            if let Some(choice) = &mut state.choice {
+                *choice = Choice { start: Some(at), area: None };
+            }
+        });
+    }
+
+    /// The pointer was moved. Returns all cells touched since `begin_area`, if there are any.
+    pub fn extend_area(&self, at: Vec2) -> Option<Area> {
+        let world = &self.shared.map.world;
+        let mut area = None;
+        self.shared.change(|state| {
+            let at = state.view.map_position(at);
+            if let Some(Choice { start: Some(start), area: chosen }) = &mut state.choice {
+                area = cells(*start, at, (world.width, world.height));
+                *chosen = area;
+            }
+        });
+        area
+    }
+
+    /// Measuring costs a little, so it has to be wanted.
+    pub fn set_measuring(&self, is_measuring: bool) {
+        let mut state = lock(&self.shared.state);
+        state.is_measuring = is_measuring;
+        state.pictures.clear();
+    }
+
+    pub fn performance(&self) -> Performance {
+        let state = lock(&self.shared.state);
+        let milliseconds = |time: Duration| time.as_secs_f64() * 1000.0;
+        let recent = state.pictures.iter().filter(|(at, _)| at.elapsed() < MEASURED);
+        let times: Vec<f64> = recent.map(|(_, time)| milliseconds(*time)).collect();
+        Performance {
+            opening: state.opening.map(milliseconds),
+            pictures: times.len(),
+            mean: times.iter().sum::<f64>() / times.len().max(1) as f64,
+            longest: times.iter().copied().fold(0.0, f64::max),
+        }
+    }
+
     /// Missing textures of the whole map with the places where they are used (REQ-003).
     pub fn missing(&self) -> Arc<Vec<MissingGroup>> {
         lock(&self.shared.state).missing.clone()
@@ -296,16 +433,40 @@ impl Session {
         }
     }
 
-    /// Elements that will be missing in an export of a level.
+    /// What an export of a level would show differently: elements that are not complete, and
+    /// replaced fonts. For a level that was not visible yet, this is found out in the background;
+    /// the observer is called afterwards.
     pub fn not_drawn(&self, level: u32) -> BTreeMap<String, usize> {
-        let state = lock(&self.shared.state);
-        // The scene knows more than the file alone.
-        if state.status.level == Some(level) && state.status.phase == Phase::Ready {
-            return state.status.not_drawn.clone();
-        }
-        let level = self.shared.map.world.levels.iter().find(|l| l.index == level);
-        let counts = level.map(not_drawn).unwrap_or_default();
-        counts.into_iter().map(|(kind, count)| (kind.to_owned(), count)).collect()
+        let (library, images) = {
+            let mut state = lock(&self.shared.state);
+            if let Some(known) = state.gaps.get(&level) {
+                return known.clone().unwrap_or_default();
+            }
+            let Some(images) = state.images.clone() else { return BTreeMap::new() };
+            state.gaps.insert(level, None);
+            images
+        };
+        let shared = self.shared.clone();
+        std::thread::spawn(move || {
+            let build = || {
+                let level = shared.map.world.levels.iter().find(|l| l.index == level)?;
+                let options = SceneOptions { grid: false };
+                Some(gaps(&Scene::build(&shared.map, level, &library, &*images, options)))
+            };
+            let found = catch_unwind(AssertUnwindSafe(build)).ok().flatten();
+            {
+                let mut state = lock(&shared.state);
+                // New packs may have arrived meanwhile.
+                let is_current =
+                    state.images.as_ref().is_some_and(|(known, _)| Arc::ptr_eq(known, &library));
+                if !is_current {
+                    return;
+                }
+                state.gaps.insert(level, Some(found.unwrap_or_default()));
+            }
+            (shared.observer)();
+        });
+        BTreeMap::new()
     }
 
     /// Size in pixels of an exported image, or why it is not possible.
@@ -329,6 +490,36 @@ impl Session {
         self.shared.change(|state| state.status.grid = grid);
     }
 
+    /// The level that was chosen to be visible below another one.
+    pub fn below(&self, level: u32) -> Option<u32> {
+        lock(&self.shared.state).below.get(&level).copied()
+    }
+
+    /// Shows another level below the current one, or none. The choice belongs to the current level.
+    pub fn set_below(&self, below: Option<u32>) {
+        let levels = &self.shared.map.world.levels;
+        {
+            let mut state = lock(&self.shared.state);
+            let Some(current) = state.status.level else { return };
+            let is_possible =
+                |index: u32| index != current && levels.iter().any(|level| level.index == index);
+            if below == state.status.below || below.is_some_and(|index| !is_possible(index)) {
+                return;
+            }
+            match below {
+                Some(index) => state.below.insert(current, index),
+                None => state.below.remove(&current),
+            };
+            state.status.below = below;
+        }
+        self.shared.remember();
+        self.shared.prepare();
+    }
+
+    pub fn set_composition(&self, composition: Composition) {
+        self.shared.change(|state| state.status.composition = composition.sanitized());
+    }
+
     /// Draws again, for example because the window has become visible.
     pub fn redraw(&self) {
         self.shared.change(|_| ());
@@ -340,9 +531,11 @@ impl Session {
         }
         let is_new = {
             let mut state = lock(&self.shared.state);
+            state.status.below = state.below.get(&index).copied();
             state.status.level.replace(index) != Some(index)
         };
         if is_new {
+            self.shared.remember();
             self.shared.prepare();
         }
     }
@@ -381,9 +574,33 @@ impl Shared {
             state.status != before
         };
         self.work.notify_all();
+        self.remember();
         if is_changed {
             (self.observer)();
         }
+    }
+
+    /// Keeps what the window shows for the next time.
+    fn remember(&self) {
+        let Some(file) = &self.file else { return };
+        let map = {
+            let state = lock(&self.state);
+            // Without a window there is nothing to remember yet.
+            let Some(density) = state.density else { return };
+            let place = |(center, scale): (Vec2, f64)| Place {
+                x: center.x,
+                y: center.y,
+                scale: scale / density,
+            };
+            MapState {
+                level: state.status.level,
+                place: state.view.place().map(place),
+                grid: state.status.grid,
+                below: state.below.iter().map(|(level, below)| (*level, *below)).collect(),
+                composition: state.status.composition.into(),
+            }
+        };
+        self.workspace.settings().set_map(file, map);
     }
 
     /// Takes over the packs of the workspace, if there are new ones.
@@ -394,15 +611,20 @@ impl Shared {
             if state.images.as_ref().is_some_and(|(known, _)| Arc::ptr_eq(known, &library)) {
                 return;
             }
+            if state.images.is_none() {
+                state.began = Instant::now();
+            }
             let images = Arc::new(Images::new(self.map.clone(), library.clone()));
             state.images = Some((library, images));
+            state.scenes.clear();
+            state.gaps.clear();
         }
         self.prepare();
     }
 
     /// Builds the scene of the chosen level in the background.
     fn prepare(self: &Arc<Self>) {
-        let (preparation, level, library, images) = {
+        let (preparation, wanted, known, library, images) = {
             let mut state = lock(&self.state);
             let Some((library, images)) = state.images.clone() else { return };
             if matches!(state.status.phase, Phase::Failed(_)) {
@@ -410,7 +632,8 @@ impl Shared {
             }
             state.preparation += 1;
             state.status.phase = Phase::Preparing;
-            (state.preparation, state.status.level, library, images)
+            let wanted = (state.status.level, state.status.below);
+            (state.preparation, wanted, state.scenes.clone(), library, images)
         };
         (self.observer)();
         let shared = self.clone();
@@ -420,11 +643,18 @@ impl Shared {
                 report::describe(&shared.map, Some(&library)).missing.unwrap_or_default()
             }));
             let levels = &shared.map.world.levels;
-            let scene = catch_unwind(AssertUnwindSafe(|| {
-                let level = levels.iter().find(|l| Some(l.index) == level)?;
+            let build = |index: u32| {
+                if let Some((_, scene)) = known.iter().find(|(known, _)| *known == index) {
+                    return Some((index, scene.clone()));
+                }
+                let level = levels.iter().find(|level| level.index == index)?;
                 // The renderer can hide the grid without a new scene.
                 let options = SceneOptions { grid: true };
-                Some(Scene::build(&shared.map, level, &library, &*images, options))
+                let scene = Scene::build(&shared.map, level, &library, &*images, options);
+                Some((index, Arc::new(scene)))
+            };
+            let scenes = catch_unwind(AssertUnwindSafe(|| {
+                Some((build(wanted.0?)?, wanted.1.and_then(&build)))
             }));
             {
                 let mut state = lock(&shared.state);
@@ -433,17 +663,34 @@ impl Shared {
                 }
                 state.status.revision += 1;
                 state.missing = Arc::new(missing.unwrap_or_default());
-                match scene {
-                    Ok(Some(scene)) => {
+                match scenes {
+                    Ok(Some((above, below))) => {
                         let status = &mut state.status;
                         status.phase = Phase::Ready;
-                        let missing = scene.missing.iter().map(|t| t.path().to_owned());
-                        let failed = &status.failed;
-                        status.missing = missing.filter(|t| !failed.contains_key(t)).collect();
-                        let counts = scene.not_drawn.iter();
-                        status.not_drawn = counts.map(|(k, n)| ((*k).to_owned(), *n)).collect();
+                        let visible: Vec<_> =
+                            [Some(above.clone()), below.clone()].into_iter().flatten().collect();
+                        let mut missing = BTreeSet::new();
+                        let mut fonts = BTreeSet::new();
+                        status.not_drawn.clear();
+                        for (_, scene) in &visible {
+                            missing.extend(scene.missing.iter().map(|t| t.path().to_owned()));
+                            for (kind, count) in &scene.not_drawn {
+                                *status.not_drawn.entry((*kind).to_owned()).or_default() += count;
+                            }
+                        }
+                        for (_, scene) in &visible {
+                            fonts.extend(scene.missing_fonts.iter().cloned());
+                        }
+                        status.missing_fonts = fonts.into_iter().collect();
                         status.is_loading = true;
-                        state.prepared = Some(Prepared { scene: Arc::new(scene), images });
+                        for (index, scene) in &visible {
+                            state.gaps.insert(*index, Some(gaps(scene)));
+                        }
+                        state.placeholders = missing;
+                        state.list_missing();
+                        state.scenes = visible;
+                        let (scene, below) = (above.1, below.map(|(_, scene)| scene));
+                        state.prepared = Some(Prepared { scene, below, images });
                         state.redraw = true;
                     }
                     Ok(None) => state.status.phase = Phase::Failed("the map has no levels".into()),
@@ -487,7 +734,7 @@ impl Shared {
         let mut renderer: Option<(Arc<Images>, Renderer)> = None;
         let mut retry = false;
         loop {
-            let (prepared, viewport) = {
+            let (prepared, viewport, composition, is_measuring) = {
                 let mut state = lock(&self.state);
                 while !(state.close || state.detach || state.attach.is_some() || state.redraw) {
                     if retry {
@@ -516,16 +763,19 @@ impl Shared {
                     output = Some(new);
                 }
                 state.redraw = false;
-                (state.prepared.take(), state.viewport())
+                let composition = state.status.composition;
+                (state.prepared.take(), state.viewport(), composition, state.is_measuring)
             };
-            if let Some(Prepared { scene, images }) = prepared {
+            if let Some(Prepared { scene, below, images }) = prepared {
                 match &mut renderer {
                     Some((known, renderer)) if Arc::ptr_eq(known, &images) => {
                         renderer.set_scene(scene);
+                        renderer.set_below(below);
                     }
                     _ => {
                         let gpu = self.workspace.gpu()?;
                         let mut new = Renderer::new(gpu, scene, images.clone(), Default::default());
+                        new.set_below(below);
                         let shared = Arc::downgrade(self);
                         new.on_arrival(move || {
                             if let Some(shared) = shared.upgrade() {
@@ -536,32 +786,47 @@ impl Shared {
                     }
                 }
             }
+            if let Some((_, renderer)) = &mut renderer {
+                renderer.set_composition(composition);
+            }
             let (Some(output), Some((_, renderer)), Some(viewport)) =
                 (&mut output, &mut renderer, viewport)
             else {
                 continue;
             };
             renderer.set_budget(self.workspace.budget());
+            let start = Instant::now();
             let frame = renderer.show(&viewport);
             let is_complete = frame.is_complete;
+            if is_measuring {
+                frame.finish().map_err(|e| e.to_string())?;
+                let mut state = lock(&self.state);
+                state.pictures.retain(|(at, _)| at.elapsed() < MEASURED);
+                state.pictures.push_back((Instant::now(), start.elapsed()));
+            }
             retry = output.present(&frame) == Presented::Again;
             self.report(renderer, is_complete);
+            if is_complete {
+                let mut state = lock(&self.state);
+                let time = state.began.elapsed();
+                state.opening.get_or_insert(time);
+            }
         }
     }
 
     fn report(&self, renderer: &Renderer, is_complete: bool) {
         let is_changed = {
-            let status = &mut lock(&self.state).status;
+            let mut state = lock(&self.state);
+            let status = &mut state.status;
             let before = (status.is_loading, status.failed.len());
             // While a level is being prepared, the picture still shows the one before.
             status.is_loading = !is_complete || status.phase == Phase::Preparing;
             if status.failed.len() != renderer.failed().len() {
                 let failed = renderer.failed().iter();
                 status.failed = failed.map(|(t, e)| (t.path().to_owned(), e.clone())).collect();
-                let failed = &status.failed;
-                status.missing.retain(|path| !failed.contains_key(path));
+                state.list_missing();
             }
-            before != (status.is_loading, status.failed.len())
+            before != (state.status.is_loading, state.status.failed.len())
         };
         if is_changed {
             (self.observer)();
@@ -569,9 +834,33 @@ impl Shared {
     }
 }
 
+/// All cells touched by the rectangle between two points, as far as they lie on the map.
+fn cells(a: Vec2, b: Vec2, (width, height): (u32, u32)) -> Option<Area> {
+    let range = |a: f64, b: f64, limit: u32| {
+        let cell = |value: f64| (value / CELL).clamp(0.0, f64::from(limit));
+        let (low, high) = (cell(a.min(b)).floor() as u32, cell(a.max(b)).ceil() as u32);
+        (high > low).then_some((low, high - low))
+    };
+    let ((x, width), (y, height)) = (range(a.x, b.x, width)?, range(a.y, b.y, height)?);
+    Some(Area { x, y, width, height })
+}
+
+fn gaps(scene: &Scene) -> BTreeMap<String, usize> {
+    let elements = scene.not_drawn.iter().map(|(kind, count)| ((*kind).to_owned(), *count));
+    let fonts = scene.missing_fonts.len();
+    elements.chain((fonts > 0).then(|| ("replaced_fonts".to_owned(), fonts))).collect()
+}
+
 impl State {
+    /// Unreadable images have a list of their own.
+    fn list_missing(&mut self) {
+        let failed = &self.status.failed;
+        let missing = self.placeholders.iter().filter(|path| !failed.contains_key(*path));
+        self.status.missing = missing.cloned().collect();
+    }
+
     fn viewport(&self) -> Option<Viewport> {
-        self.density?;
+        let density = self.density?;
         let (scale, window, origin) = (self.view.scale(), self.view.window(), self.view.origin());
         // On whole pixels images stay sharp at their actual size.
         let snap = |value: f64| (value * scale).round() / scale;
@@ -581,6 +870,17 @@ impl State {
             width: window.x.round() as u32,
             height: window.y.round() as u32,
             grid: self.status.grid,
+            selection: self.choice.as_ref().map(|choice| {
+                let Area { x, y, width, height } =
+                    choice.area.unwrap_or(Area { x: 0, y: 0, width: 0, height: 0 });
+                let corner = |x: u32, y: u32| Vec2::new(f64::from(x), f64::from(y)) * CELL;
+                // Without an area the frame lies far away.
+                let shift = choice.area.map_or(Vec2::new(-1e6, -1e6), |_| Vec2::default());
+                Selection {
+                    corners: [corner(x, y) + shift, corner(x + width, y + height) + shift],
+                    line: (FRAME * density).round().max(1.0),
+                }
+            }),
         })
     }
 }

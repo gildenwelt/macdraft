@@ -1,14 +1,20 @@
 //! Draws maps with wgpu (DEC-002) and exports them as images (DEC-007).
 
+mod compose;
 mod export;
+mod fonts;
 mod gpu;
 mod images;
 mod renderer;
+mod selection;
 mod textures;
 mod window;
 
+pub use compose::{Composition, Filter};
 pub use export::{export, Area, ExportError, ExportOptions, Format, Progress};
+pub use fonts::Fonts;
 pub use gpu::{Gpu, GpuError};
 pub use images::{thumbnail, ImageError, Images};
 pub use renderer::{Frame, RenderError, Renderer, RendererOptions, Viewport};
+pub use selection::Selection;
 pub use window::{Presented, Window};

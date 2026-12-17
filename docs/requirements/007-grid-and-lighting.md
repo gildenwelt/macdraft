@@ -2,7 +2,10 @@
 
 ## Acceptance criteria
 
-- Grid (shortcut G) and lighting can be switched independently.
+- Grid (shortcut G) and lighting (shortcut L) can be switched independently, in the menu and in the toolbar.
+- Lighting is on by default.
+  Without it a level appears with full brightness.
+- The level below has a switch of its own, see [REQ-010](010-export-composition.md).
 - Grid colour and style come from the map.
 - The state applies per window and is the default for the next export.
 

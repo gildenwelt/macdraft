@@ -47,6 +47,26 @@ pub fn floor_pieces(
     Some(pieces)
 }
 
+/// Divides a shape whose holes run in the opposite direction, like a letter, into triangles. The
+/// largest outline decides which direction that is.
+pub fn fill(outlines: &[Vec<Vec2>]) -> (Vec<Vec2>, Vec<u32>) {
+    let largest = outlines.iter().map(|o| area(o)).max_by(|a, b| a.abs().total_cmp(&b.abs()));
+    let turned: Vec<Vec<Vec2>>;
+    let outlines = if largest.is_some_and(|area| area < 0.0) {
+        turned = outlines.iter().map(|o| o.iter().rev().copied().collect()).collect();
+        &turned
+    } else {
+        outlines
+    };
+    let (mut points, mut indices) = (Vec::new(), Vec::new());
+    for group in groups(outlines) {
+        let first = points.len() as u32;
+        indices.extend(triangulate_with_holes(&group).into_iter().map(|i| i + first));
+        points.extend(group.into_iter().flatten());
+    }
+    (points, indices)
+}
+
 /// Outlines of areas, each followed by those of its holes. Holes run in the opposite direction and
 /// belong to the smallest area around them.
 fn groups(outlines: &[Vec<Vec2>]) -> Vec<Vec<&[Vec2]>> {

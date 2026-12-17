@@ -1,16 +1,17 @@
-//! `macdraft map export` (REQ-013).
+//! `macdraft map export` (REQ-013, REQ-015).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{IsTerminal, Write as _};
 use std::ops::ControlFlow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use clap::Args;
+use clap::{Args, ValueEnum};
+use macdraft_app::file_names;
 use macdraft_core::library::Library;
 use macdraft_core::map::{Level, MapFile};
 use macdraft_core::scene::{Scene, SceneOptions};
-use macdraft_render::{Area, ExportOptions, Format, Gpu, Images, Renderer};
+use macdraft_render::{Area, Composition, ExportOptions, Filter, Format, Gpu, Images, Renderer};
 use serde::Serialize;
 
 use crate::{output, Outcome};
@@ -18,7 +19,7 @@ use crate::{output, Outcome};
 #[derive(Args)]
 pub struct Arguments {
     map: PathBuf,
-    /// Image file to write, with the extension png or webp
+    /// Image file to write, with the extension png or webp. With --all-levels an existing folder
     #[arg(short, long)]
     output: PathBuf,
     /// Folder with packs. Can be given more than once
@@ -27,6 +28,36 @@ pub struct Arguments {
     /// Number of the level, as shown by `map info`. Without it, the level last edited
     #[arg(long, allow_negative_numbers = true)]
     level: Option<u32>,
+    /// Write one image for each level
+    #[arg(long, conflicts_with_all = ["level", "below"])]
+    all_levels: bool,
+    /// Type of the images with --all-levels
+    #[arg(long, value_enum, requires = "all_levels", default_value_t = FileType::Png)]
+    format: FileType,
+    /// Number of another level that is visible below it
+    #[arg(long, value_name = "LEVEL")]
+    below: Option<u32>,
+    /// Brightness of the level below in percent
+    #[arg(long, value_name = "PERCENT", requires = "below", default_value_t = 50,
+        value_parser = clap::value_parser!(u8).range(0..=100))]
+    brightness: u8,
+    /// Blur of the level below in percent
+    #[arg(long, value_name = "PERCENT", requires = "below", default_value_t = 0,
+        value_parser = clap::value_parser!(u8).range(0..=100))]
+    blur: u8,
+    /// Opacity of the upper level in percent
+    #[arg(long, value_name = "PERCENT", requires = "below", default_value_t = 100,
+        value_parser = clap::value_parser!(u8).range(0..=100))]
+    opacity: u8,
+    /// Change of all colours
+    #[arg(long, value_enum, default_value_t = ColorFilter::None)]
+    filter: ColorFilter,
+    /// Ignore the lights and the ambient light
+    #[arg(long)]
+    no_light: bool,
+    /// Ignore those of the level below
+    #[arg(long, requires = "below")]
+    no_light_below: bool,
     /// Pixels per cell
     #[arg(long, default_value_t = 256, value_parser = clap::value_parser!(u32).range(1..=1024))]
     ppi: u32,
@@ -47,6 +78,21 @@ pub struct Arguments {
     force: bool,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum FileType {
+    Png,
+    Webp,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ColorFilter {
+    None,
+    /// Bright shades of grey
+    Printer,
+    /// Brown shades with darker edges
+    Sepia,
+}
+
 fn parse_area(text: &str) -> Result<Area, String> {
     let numbers: Result<Vec<u32>, _> = text.split(',').map(|part| part.trim().parse()).collect();
     match numbers.as_deref() {
@@ -59,19 +105,33 @@ fn parse_area(text: &str) -> Result<Area, String> {
 struct Report {
     file: String,
     level: u32,
+    below: Option<u32>,
     width: u32,
     height: u32,
     device: String,
-    /// Elements that are missing in the image, by kind.
+    #[serde(flatten)]
+    gaps: Gaps,
+}
+
+/// What is missing in an image.
+#[derive(Default, Serialize)]
+struct Gaps {
+    /// Elements that are missing or incomplete in the image, by kind.
     not_drawn: BTreeMap<&'static str, usize>,
     /// Textures drawn as placeholders.
     missing: Vec<String>,
+    /// Fonts replaced by another one.
+    missing_fonts: BTreeSet<String>,
     /// Images that exist but cannot be read.
     failed: BTreeMap<String, String>,
 }
 
 pub fn run(arguments: &Arguments, json: bool) -> Outcome {
-    let extension = arguments.output.extension().unwrap_or_default().to_ascii_lowercase();
+    let extension = match arguments.format {
+        FileType::Png if arguments.all_levels => "png".into(),
+        FileType::Webp if arguments.all_levels => "webp".into(),
+        _ => arguments.output.extension().unwrap_or_default().to_ascii_lowercase(),
+    };
     let format = match extension.to_str() {
         Some("png") if arguments.lossless => return Err("--lossless is only for WebP".into()),
         Some("png") => Format::Png,
@@ -80,7 +140,33 @@ pub fn run(arguments: &Arguments, json: bool) -> Outcome {
         _ => return Err("the output file must end in .png or .webp".into()),
     };
     let map = Arc::new(MapFile::open(&arguments.map).map_err(|e| e.to_string())?);
-    let level = level(&map, arguments.level)?;
+    let (levels, files) = if arguments.all_levels {
+        if !arguments.output.is_dir() {
+            return Err(format!("{} is not a folder", arguments.output.display()));
+        }
+        let levels: Vec<&Level> = map.world.levels.iter().collect();
+        let title = |level: &&Level| match level.label.as_str() {
+            "" => format!("Level {}", level.index),
+            label => label.to_owned(),
+        };
+        let titles: Vec<String> = levels.iter().map(title).collect();
+        let name = arguments.map.file_stem().unwrap_or_default().to_string_lossy();
+        let names = file_names(&name, &titles, &extension.to_string_lossy());
+        let files: Vec<PathBuf> = names.iter().map(|n| arguments.output.join(n)).collect();
+        if let Some(file) = files.iter().find(|file| !arguments.force && file.exists()) {
+            return Err(format!("{} already exists", file.display()));
+        }
+        (levels, files)
+    } else {
+        (vec![level(&map, arguments.level)?], vec![arguments.output.clone()])
+    };
+    let below = match arguments.below {
+        Some(index) if index == levels[0].index => {
+            return Err("--below must name another level".into());
+        }
+        Some(index) => Some(self::level(&map, Some(index))?),
+        None => None,
+    };
     let (width, height) = (map.world.width, map.world.height);
     let options = ExportOptions {
         format,
@@ -96,10 +182,59 @@ pub fn run(arguments: &Arguments, json: bool) -> Outcome {
         eprintln!("warning: {line}");
     }
     let images = Arc::new(Images::new(map.clone(), library.clone()));
-    let options_for_scene = SceneOptions { grid: arguments.grid };
-    let scene = Arc::new(Scene::build(&map, level, &library, &*images, options_for_scene));
+    let build = |level: &Level, grid| {
+        Arc::new(Scene::build(&map, level, &library, &*images, SceneOptions { grid }))
+    };
+    let below = below.map(|level| build(level, false));
     let gpu = Arc::new(Gpu::new().map_err(|e| e.to_string())?);
-    let mut renderer = Renderer::new(gpu.clone(), scene.clone(), images, Default::default());
+    let share = |percent: u8| f64::from(percent) / 100.0;
+    let composition = Composition {
+        brightness: share(arguments.brightness),
+        blur: share(arguments.blur),
+        opacity: share(arguments.opacity),
+        filter: match arguments.filter {
+            ColorFilter::None => Filter::None,
+            ColorFilter::Printer => Filter::Printer,
+            ColorFilter::Sepia => Filter::Sepia,
+        },
+        light: !arguments.no_light,
+        light_below: !arguments.no_light_below,
+    };
+    let mut renderer: Option<Renderer> = None;
+    let mut reports = Vec::new();
+    for (level, file) in levels.into_iter().zip(&files) {
+        let scene = build(level, arguments.grid);
+        let renderer = match &mut renderer {
+            Some(renderer) => {
+                renderer.set_scene(scene.clone());
+                renderer
+            }
+            None => {
+                let (gpu, images) = (gpu.clone(), images.clone());
+                renderer.insert(Renderer::new(gpu, scene.clone(), images, Default::default()))
+            }
+        };
+        renderer.set_below(below.clone());
+        renderer.set_composition(composition);
+        draw(renderer, &options, file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let scenes = [Some(&*scene), below.as_deref()];
+        let (width, height) = (wide, high);
+        let (level, below) = (level.index, arguments.below);
+        let device = gpu.name.clone();
+        let gaps = Gaps::new(renderer, scenes.into_iter().flatten());
+        let file = file.display().to_string();
+        reports.push(Report { file, level, below, width, height, device, gaps });
+    }
+    let is_complete = reports.iter().all(|report| report.gaps.is_empty());
+    if arguments.all_levels {
+        output::print(json, &reports, |reports| reports.iter().map(describe).collect())?;
+    } else {
+        output::print(json, &reports[0], describe)?;
+    }
+    Ok(!is_complete)
+}
+
+fn draw(renderer: &mut Renderer, options: &ExportOptions, file: &Path) -> Result<(), String> {
     let shows_progress = std::io::stderr().is_terminal();
     let mut progress = |done, total| {
         if shows_progress {
@@ -108,35 +243,39 @@ pub fn run(arguments: &Arguments, json: bool) -> Outcome {
         }
         ControlFlow::Continue(())
     };
-    let result = macdraft_render::export(&mut renderer, &options, &arguments.output, &mut progress);
+    let result = macdraft_render::export(renderer, options, file, &mut progress);
     if shows_progress {
         eprintln!();
     }
-    result.map_err(|e| e.to_string())?;
-
-    let failed: BTreeMap<String, String> = renderer
-        .failed()
-        .iter()
-        .map(|(texture, reason)| (texture.path().to_owned(), reason.clone()))
-        .collect();
-    let missing = scene.missing.iter().filter(|t| !renderer.failed().contains_key(t));
-    let report = Report {
-        file: arguments.output.display().to_string(),
-        level: level.index,
-        width: wide,
-        height: high,
-        device: gpu.name.clone(),
-        missing: missing.map(|t| t.path().to_owned()).collect(),
-        not_drawn: scene.not_drawn.clone(),
-        failed,
-    };
-    output::print(json, &report, describe)?;
-    let is_complete =
-        report.missing.is_empty() && report.not_drawn.is_empty() && report.failed.is_empty();
-    Ok(!is_complete)
+    result.map_err(|e| e.to_string())
 }
 
-fn level(map: &MapFile, wanted: Option<u32>) -> Result<&Level, String> {
+impl Gaps {
+    fn new<'a>(renderer: &Renderer, scenes: impl Iterator<Item = &'a Scene>) -> Self {
+        let failed = renderer.failed();
+        let mut missing = BTreeSet::new();
+        let mut gaps = Self::default();
+        for scene in scenes {
+            missing.extend(scene.missing.iter().filter(|texture| !failed.contains_key(texture)));
+            gaps.missing_fonts.extend(scene.missing_fonts.iter().cloned());
+            for (kind, count) in &scene.not_drawn {
+                *gaps.not_drawn.entry(*kind).or_default() += count;
+            }
+        }
+        gaps.missing = missing.into_iter().map(|t| t.path().to_owned()).collect();
+        gaps.failed = failed.iter().map(|(t, e)| (t.path().to_owned(), e.clone())).collect();
+        gaps
+    }
+
+    fn is_empty(&self) -> bool {
+        self.missing.is_empty()
+            && self.missing_fonts.is_empty()
+            && self.not_drawn.is_empty()
+            && self.failed.is_empty()
+    }
+}
+
+pub fn level(map: &MapFile, wanted: Option<u32>) -> Result<&Level, String> {
     let Some(index) = wanted else {
         return map.current_level().ok_or_else(|| "the map has no levels".into());
     };
@@ -152,18 +291,22 @@ fn describe(report: &Report) -> String {
         "{}: level {}, {} x {} pixels",
         report.file, report.level, report.width, report.height
     )];
-    if !report.not_drawn.is_empty() {
-        lines.push("Not drawn yet:".into());
-        let kinds = report.not_drawn.iter();
+    if !report.gaps.not_drawn.is_empty() {
+        lines.push("Not drawn completely:".into());
+        let kinds = report.gaps.not_drawn.iter();
         lines.extend(kinds.map(|(kind, count)| format!("  {count:>6} {}", kind.replace('_', " "))));
     }
-    if !report.missing.is_empty() {
-        lines.push(format!("Placeholders: {}", report.missing.len()));
-        lines.extend(report.missing.iter().map(|path| format!("  {path}")));
+    if !report.gaps.missing.is_empty() {
+        lines.push(format!("Placeholders: {}", report.gaps.missing.len()));
+        lines.extend(report.gaps.missing.iter().map(|path| format!("  {path}")));
     }
-    if !report.failed.is_empty() {
-        lines.push(format!("Unreadable images: {}", report.failed.len()));
-        lines.extend(report.failed.iter().map(|(path, reason)| format!("  {path}: {reason}")));
+    if !report.gaps.missing_fonts.is_empty() {
+        lines.push(format!("Replaced fonts: {}", report.gaps.missing_fonts.len()));
+        lines.extend(report.gaps.missing_fonts.iter().map(|name| format!("  {name}")));
+    }
+    if !report.gaps.failed.is_empty() {
+        lines.push(format!("Unreadable images: {}", report.gaps.failed.len()));
+        lines.extend(report.gaps.failed.iter().map(|(path, reason)| format!("  {path}: {reason}")));
     }
     lines.join("\n") + "\n"
 }

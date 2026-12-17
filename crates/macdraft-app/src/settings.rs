@@ -1,0 +1,505 @@
+//! Settings of the user and the last view of each map, as JSON files in one folder (REQ-014,
+//! DEC-025). Changes are written a moment later, so that moving a map does not write all the time.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use macdraft_render::{Composition, Filter};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+
+use crate::workspace::lock;
+
+const SETTINGS: &str = "settings.json";
+const MAPS: &str = "maps.json";
+/// Larger files are not from this program.
+const MAX_FILE: u64 = 16 << 20;
+/// Of more maps the ones used last are kept.
+const MAX_MAPS: usize = 500;
+/// Time between a change and writing it.
+const DELAY: Duration = Duration::from_secs(1);
+
+/// A folder with packs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackFolder {
+    pub path: String,
+    /// Finds the folder after it was moved. Its meaning is known to the app only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bookmark: Option<String>,
+}
+
+/// What the export dialog starts with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExportDefaults {
+    /// `png` or `webp`.
+    pub format: String,
+    pub ppi: u32,
+    pub quality: u8,
+    pub lossless: bool,
+}
+
+impl Default for ExportDefaults {
+    fn default() -> Self {
+        Self { format: "png".into(), ppi: 256, quality: 90, lossless: false }
+    }
+}
+
+/// Where a window looks at.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    /// Map position in the middle of the window.
+    pub x: f64,
+    pub y: f64,
+    /// Points per map unit, the same on every screen.
+    pub scale: f64,
+}
+
+/// How a map was left.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MapState {
+    pub level: Option<u32>,
+    /// Nothing if the whole map was visible.
+    pub place: Option<Place>,
+    pub grid: bool,
+    /// The level below, for each level.
+    pub below: BTreeMap<u32, u32>,
+    pub composition: StoredComposition,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StoredComposition {
+    brightness: f64,
+    blur: f64,
+    opacity: f64,
+    filter: String,
+    light: bool,
+    light_below: bool,
+}
+
+impl Default for StoredComposition {
+    fn default() -> Self {
+        Composition::default().into()
+    }
+}
+
+impl From<Composition> for StoredComposition {
+    fn from(composition: Composition) -> Self {
+        let Composition { brightness, blur, opacity, filter, light, light_below } = composition;
+        let filter = match filter {
+            Filter::None => "none",
+            Filter::Printer => "printer",
+            Filter::Sepia => "sepia",
+        };
+        Self { brightness, blur, opacity, filter: filter.into(), light, light_below }
+    }
+}
+
+impl From<StoredComposition> for Composition {
+    fn from(stored: StoredComposition) -> Self {
+        let StoredComposition { brightness, blur, opacity, filter, light, light_below } = stored;
+        let filter = match filter.as_str() {
+            "printer" => Filter::Printer,
+            "sepia" => Filter::Sepia,
+            _ => Filter::None,
+        };
+        Self { brightness, blur, opacity, filter, light, light_below }.sanitized()
+    }
+}
+
+#[derive(Default)]
+struct State {
+    folders: Vec<PackFolder>,
+    preferred: BTreeMap<String, String>,
+    export: ExportDefaults,
+    maps: HashMap<String, MapState>,
+    /// Values that the files do not have yet, by key.
+    changed: Map<String, Value>,
+    changed_maps: Map<String, Value>,
+    is_scheduled: bool,
+    is_new: bool,
+    problems: BTreeMap<&'static str, String>,
+}
+
+struct Inner {
+    /// Without a folder nothing is kept.
+    folder: Option<PathBuf>,
+    state: Mutex<State>,
+    /// Held while files are written.
+    writing: Mutex<()>,
+}
+
+#[derive(Clone)]
+pub struct Settings {
+    inner: Arc<Inner>,
+}
+
+impl Settings {
+    /// `$XDG_CONFIG_HOME/macdraft`, usually `~/.config/macdraft`.
+    pub fn default_folder() -> Option<PathBuf> {
+        let absolute = |name| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
+        let base = absolute("XDG_CONFIG_HOME").or_else(|| Some(absolute("HOME")?.join(".config")));
+        Some(base?.join("macdraft"))
+    }
+
+    /// Reads the files of a folder. It is created with the first change. Without a folder the
+    /// settings last until the program ends.
+    pub fn open(folder: Option<PathBuf>) -> Self {
+        let mut state = State { is_new: true, ..State::default() };
+        if let Some(folder) = &folder {
+            match read(&folder.join(SETTINGS)) {
+                Ok(values) => {
+                    state.is_new = values.is_none();
+                    let mut values = values.unwrap_or_default();
+                    let mut wrong = Vec::new();
+                    take(&mut values, "pack_folders", &mut state.folders, &mut wrong);
+                    take(&mut values, "preferred_packs", &mut state.preferred, &mut wrong);
+                    take(&mut values, "export", &mut state.export, &mut wrong);
+                    if !wrong.is_empty() {
+                        let text = format!("{SETTINGS}: {} cannot be used", wrong.join(", "));
+                        state.problems.insert(SETTINGS, text);
+                    }
+                }
+                Err(problem) => {
+                    state.is_new = false;
+                    state.problems.insert(SETTINGS, problem);
+                }
+            }
+            match read(&folder.join(MAPS)) {
+                Ok(values) => {
+                    // A single unusable entry only loses the view of this map.
+                    let entries = values.unwrap_or_default().into_iter();
+                    let usable = entries.filter_map(|(map, v)| Some((map, from_value(v)?)));
+                    state.maps = usable.collect();
+                }
+                Err(problem) => {
+                    state.problems.insert(MAPS, problem);
+                }
+            }
+        }
+        let (state, writing) = (Mutex::new(state), Mutex::new(()));
+        Self { inner: Arc::new(Inner { folder, state, writing }) }
+    }
+
+    /// There were no settings before.
+    pub fn is_new(&self) -> bool {
+        lock(&self.inner.state).is_new
+    }
+
+    /// Files that cannot be read or written.
+    pub fn problems(&self) -> Vec<String> {
+        lock(&self.inner.state).problems.values().cloned().collect()
+    }
+
+    pub fn pack_folders(&self) -> Vec<PackFolder> {
+        lock(&self.inner.state).folders.clone()
+    }
+
+    pub fn set_pack_folders(&self, folders: Vec<PackFolder>) {
+        self.change(|state| {
+            state.changed.insert("pack_folders".into(), json!(folders));
+            state.folders = folders;
+        });
+    }
+
+    /// Pack id to the file that the user has chosen for it.
+    pub fn preferred_packs(&self) -> BTreeMap<String, String> {
+        lock(&self.inner.state).preferred.clone()
+    }
+
+    pub fn set_preferred_packs(&self, preferred: BTreeMap<String, String>) {
+        self.change(|state| {
+            state.changed.insert("preferred_packs".into(), json!(preferred));
+            state.preferred = preferred;
+        });
+    }
+
+    pub fn export(&self) -> ExportDefaults {
+        lock(&self.inner.state).export.clone()
+    }
+
+    pub fn set_export(&self, export: ExportDefaults) {
+        if self.export() != export {
+            self.change(|state| {
+                state.changed.insert("export".into(), json!(export));
+                state.export = export;
+            });
+        }
+    }
+
+    pub fn map(&self, file: &str) -> Option<MapState> {
+        lock(&self.inner.state).maps.get(file).cloned()
+    }
+
+    pub fn set_map(&self, file: &str, map: MapState) {
+        if lock(&self.inner.state).maps.get(file) == Some(&map) {
+            return;
+        }
+        self.change(|state| {
+            let mut value = json!(map);
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+            value["used"] = now.as_secs().into();
+            state.changed_maps.insert(file.to_owned(), value);
+            state.maps.insert(file.to_owned(), map);
+        });
+    }
+
+    fn change(&self, change: impl FnOnce(&mut State)) {
+        let is_first = {
+            let mut state = lock(&self.inner.state);
+            change(&mut state);
+            !std::mem::replace(&mut state.is_scheduled, true)
+        };
+        if is_first && self.inner.folder.is_some() {
+            let settings = self.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(DELAY);
+                settings.save();
+            });
+        }
+    }
+
+    /// Writes all changes at once.
+    pub fn save(&self) {
+        let Some(folder) = &self.inner.folder else { return };
+        let _writing = lock(&self.inner.writing);
+        let (changed, changed_maps) = {
+            let mut state = lock(&self.inner.state);
+            state.is_scheduled = false;
+            (std::mem::take(&mut state.changed), std::mem::take(&mut state.changed_maps))
+        };
+        for (name, changed, limit) in
+            [(SETTINGS, changed, usize::MAX), (MAPS, changed_maps, MAX_MAPS)]
+        {
+            if changed.is_empty() {
+                continue;
+            }
+            let result = update(folder, name, changed.clone(), limit);
+            let mut state = lock(&self.inner.state);
+            match result {
+                Ok(()) => _ = state.problems.remove(name),
+                Err(problem) => {
+                    state.problems.insert(name, problem);
+                    // The next change tries again. Newer values win.
+                    let waiting =
+                        if name == MAPS { &mut state.changed_maps } else { &mut state.changed };
+                    let newer = std::mem::replace(waiting, changed);
+                    waiting.extend(newer);
+                }
+            }
+        }
+    }
+}
+
+fn from_value<T: DeserializeOwned>(value: Value) -> Option<T> {
+    serde_json::from_value(value).ok()
+}
+
+/// Takes over a value if it is there. The names of unusable ones are collected.
+fn take<T: DeserializeOwned>(
+    values: &mut Map<String, Value>,
+    key: &'static str,
+    into: &mut T,
+    wrong: &mut Vec<&'static str>,
+) {
+    if let Some(value) = values.remove(key) {
+        match from_value(value) {
+            Some(value) => *into = value,
+            None => wrong.push(key),
+        }
+    }
+}
+
+/// The values of a file, nothing if it does not exist. A damaged file is put aside.
+fn read(path: &Path) -> Result<Option<Map<String, Value>>, String> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    let failed = |e: std::io::Error| format!("{}: {e}", path.display());
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if matches!(error.kind(), NotFound | NotADirectory) => return Ok(None),
+        Err(error) => return Err(failed(error)),
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX_FILE + 1).read_to_end(&mut bytes).map_err(failed)?;
+    if bytes.len() as u64 <= MAX_FILE {
+        if let Ok(values) = serde_json::from_slice(&bytes) {
+            return Ok(Some(values));
+        }
+    }
+    let aside = path.with_extension("damaged.json");
+    fs::rename(path, &aside).map_err(failed)?;
+    Err(format!("{} was damaged and is now {}", path.display(), aside.display()))
+}
+
+/// Changes single values of a file and keeps all others, also those that another version or the
+/// user has added meanwhile.
+fn update(
+    folder: &Path,
+    name: &str,
+    changed: Map<String, Value>,
+    limit: usize,
+) -> Result<(), String> {
+    let path = folder.join(name);
+    let failed = |e: std::io::Error| format!("{}: {e}", path.display());
+    fs::create_dir_all(folder).map_err(failed)?;
+    // Whoever keeps the file elsewhere and links to it wants the link to survive.
+    let path = fs::canonicalize(&path).unwrap_or(path.clone());
+    let mut values = match read(&path) {
+        Ok(values) => values.unwrap_or_default(),
+        // It was put aside, unless it is still there.
+        Err(problem) if path.exists() => return Err(problem),
+        Err(_) => Map::new(),
+    };
+    values.extend(changed);
+    if values.len() > limit {
+        let used = |value: &Value| value["used"].as_u64().unwrap_or(0);
+        let mut times: Vec<u64> = values.values().map(used).collect();
+        times.sort_unstable_by(|a, b| b.cmp(a));
+        let oldest = times[limit - 1];
+        values.retain(|_, value| used(value) >= oldest);
+        // Many of the same second.
+        let surplus = values.len() - limit;
+        let same = values.iter().filter(|(_, v)| used(v) == oldest).map(|(k, _)| k.clone());
+        for key in same.take(surplus).collect::<Vec<_>>() {
+            values.remove(&key);
+        }
+    }
+    let mut text = serde_json::to_string_pretty(&values).map_err(|e| e.to_string())?;
+    text.push('\n');
+    let into = path.parent().unwrap_or(folder);
+    let mut file =
+        tempfile::Builder::new().prefix(".macdraft-").tempfile_in(into).map_err(failed)?;
+    file.write_all(text.as_bytes()).map_err(failed)?;
+    file.persist(&path).map(drop).map_err(|e| failed(e.error))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder() -> (tempfile::TempDir, PathBuf) {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("config/macdraft");
+        (folder, path)
+    }
+
+    fn state(level: u32) -> MapState {
+        let place = Some(Place { x: 1.5, y: -2.0, scale: 0.25 });
+        let composition = Composition { blur: 0.5, filter: Filter::Sepia, ..Default::default() };
+        let below = [(level, 7)].into();
+        MapState { level: Some(level), place, grid: true, below, composition: composition.into() }
+    }
+
+    #[test]
+    fn everything_is_found_again() {
+        let (_folder, path) = folder();
+        let settings = Settings::open(Some(path.clone()));
+        assert!(settings.is_new() && settings.problems().is_empty());
+        assert!(!path.exists(), "nothing is written without a change");
+        let folders = vec![PackFolder { path: "/a ü".into(), bookmark: Some("AA==".into()) }];
+        settings.set_pack_folders(folders.clone());
+        settings.set_preferred_packs([("id".into(), "/file".into())].into());
+        let export = ExportDefaults { format: "webp".into(), ppi: 70, quality: 5, lossless: true };
+        settings.set_export(export.clone());
+        settings.set_map("/map", state(3));
+        settings.save();
+
+        let again = Settings::open(Some(path));
+        assert!(!again.is_new() && again.problems().is_empty());
+        assert_eq!(again.pack_folders(), folders);
+        assert_eq!(again.preferred_packs()["id"], "/file");
+        assert_eq!(again.export(), export);
+        assert_eq!(again.map("/map"), Some(state(3)));
+        assert_eq!(again.map("/other"), None);
+    }
+
+    #[test]
+    fn changes_are_written_by_themselves() {
+        let (_folder, path) = folder();
+        Settings::open(Some(path.clone())).set_map("/map", state(1));
+        let start = std::time::Instant::now();
+        while Settings::open(Some(path.clone())).map("/map").is_none() {
+            assert!(start.elapsed() < Duration::from_secs(30));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn unknown_values_survive() {
+        let (_folder, path) = folder();
+        fs::create_dir_all(&path).unwrap();
+        let file = path.join(SETTINGS);
+        fs::write(&file, r#"{"future": [1], "export": {"ppi": 70}, "pack_folders": 5}"#).unwrap();
+        let settings = Settings::open(Some(path));
+        assert_eq!(settings.export(), ExportDefaults { ppi: 70, ..Default::default() });
+        assert!(settings.problems()[0].contains("pack_folders"));
+        settings.set_export(ExportDefaults::default());
+        settings.save();
+        let written: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+        assert_eq!((&written["future"][0], &written["pack_folders"]), (&json!(1), &json!(5)));
+        assert_eq!(written["export"]["ppi"], 256);
+    }
+
+    #[test]
+    fn damaged_files_are_put_aside() {
+        let (_folder, path) = folder();
+        fs::create_dir_all(&path).unwrap();
+        for name in [SETTINGS, MAPS] {
+            fs::write(path.join(name), "{broken").unwrap();
+        }
+        let settings = Settings::open(Some(path.clone()));
+        assert_eq!(settings.problems().len(), 2);
+        assert!(!settings.is_new() && settings.pack_folders().is_empty());
+        assert_eq!(fs::read(path.join("settings.damaged.json")).unwrap(), b"{broken");
+        settings.set_map("/map", state(1));
+        settings.save();
+        assert_eq!(Settings::open(Some(path)).map("/map"), Some(state(1)));
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_used_is_reported() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("file");
+        fs::write(&file, "").unwrap();
+        let settings = Settings::open(Some(file.join("macdraft")));
+        settings.set_export(ExportDefaults { ppi: 1, ..Default::default() });
+        settings.save();
+        assert!(!settings.problems().is_empty());
+        // As soon as it works, nothing is lost.
+        fs::remove_file(&file).unwrap();
+        settings.save();
+        assert!(settings.problems().is_empty());
+        assert_eq!(Settings::open(Some(file.join("macdraft"))).export().ppi, 1);
+
+        let nowhere = Settings::open(None);
+        nowhere.set_map("/map", state(2));
+        nowhere.save();
+        assert_eq!(nowhere.map("/map"), Some(state(2)));
+    }
+
+    #[test]
+    fn only_the_latest_maps_are_kept() {
+        let (_folder, path) = folder();
+        fs::create_dir_all(&path).unwrap();
+        let old: Map<String, Value> =
+            (0..MAX_MAPS).map(|i| (format!("/{i}"), json!({"used": i, "level": 1}))).collect();
+        fs::write(path.join(MAPS), json!(old).to_string()).unwrap();
+        let settings = Settings::open(Some(path.clone()));
+        settings.set_map("/new", state(1));
+        settings.set_map("/newer", state(2));
+        settings.save();
+        let again = Settings::open(Some(path));
+        assert_eq!(lock(&again.inner.state).maps.len(), MAX_MAPS);
+        assert!(again.map("/new").is_some() && again.map("/newer").is_some());
+        assert!(
+            again.map("/0").is_none() && again.map("/1").is_none() && again.map("/2").is_some()
+        );
+    }
+}

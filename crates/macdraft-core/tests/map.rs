@@ -1,5 +1,10 @@
+use std::sync::Arc;
+
 use macdraft_core::json;
+use macdraft_core::library::Library;
 use macdraft_core::map::*;
+use macdraft_core::scene::{Assets, Scene, SceneOptions, Stage, TextShape};
+use macdraft_core::texture::TextureRef;
 use macdraft_core::variant::Vec2;
 use macdraft_fixtures::{self as fixtures, byte_list};
 use proptest::prelude::*;
@@ -183,6 +188,51 @@ fn pointers(value: &Value, path: String, out: &mut Vec<String>) {
     out.push(path);
 }
 
+/// Every image is a square with the same outline, every character a triangle.
+struct Anything;
+
+impl Assets for Anything {
+    fn size(&self, _: &TextureRef) -> Option<(u32, u32)> {
+        Some((64, 64))
+    }
+
+    fn outlines(&self, _: &TextureRef) -> Arc<Vec<Vec<Vec2>>> {
+        let corners = [(0.0, 0.0), (64.0, 0.0), (64.0, 64.0)];
+        Arc::new(vec![corners.map(|(x, y)| Vec2::new(x, y)).to_vec()])
+    }
+
+    fn text(&self, _: &str, text: &str) -> TextShape {
+        let letter = [(0.0, 0.0), (1.0, 0.0), (0.0, -1.0)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+        TextShape {
+            outlines: vec![vec![letter]; text.len()],
+            width: 1.0,
+            ascent: 1.0,
+            ..TextShape::default()
+        }
+    }
+}
+
+#[test]
+fn every_element_is_part_of_the_scene() {
+    let map = read(&fixtures::sample_map());
+    let options = SceneOptions { grid: true };
+    let scene = Scene::build(&map, &map.world.levels[0], &Library::default(), &Anything, options);
+    assert!(scene.not_drawn.is_empty(), "{:?}", scene.not_drawn);
+    assert!(scene.shore.is_some());
+    let stages: Vec<Stage> = scene.batches.iter().map(|batch| batch.stage).collect();
+    assert!(stages.is_sorted() && stages.contains(&Stage::Light));
+}
+
+#[test]
+fn unusable_random_tables_are_reported() {
+    let mut map = fixtures::sample_map();
+    map["world"]["msi"]["offset_map_size"] = json!(2_000_000_000);
+    let map = read(&map);
+    let level = &map.world.levels[0];
+    let scene = Scene::build(&map, level, &Library::default(), &Anything, Default::default());
+    assert_eq!(scene.not_drawn, [("irregular_outlines", 2)].into());
+}
+
 proptest! {
     #[test]
     fn replaced_values_never_panic(index: prop::sample::Index, choice in 0..8usize) {
@@ -197,6 +247,12 @@ proptest! {
         if let Ok(read) = MapFile::from_bytes(text.as_bytes()) {
             prop_assert_eq!(read.to_text(), text);
             let _ = macdraft_core::report::describe(&read, Some(&Default::default()));
+            for level in &read.world.levels {
+                let options = SceneOptions { grid: true };
+                let scene = Scene::build(&read, level, &Library::default(), &Anything, options);
+                let count = scene.vertices.len() as u32;
+                prop_assert!(scene.indices.iter().all(|index| *index < count));
+            }
         }
     }
 

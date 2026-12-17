@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Commands for the map in the front window (REQ-005 to REQ-007).
@@ -6,8 +7,11 @@ struct MapCommands: Commands {
     @FocusedObject private var model: MapModel?
 
     var body: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button("About macDraft") { showAbout() }
+        }
         CommandGroup(after: .importExport) {
-            Button("Export Image…") { model?.showsExport = true }
+            Button("Export Image…") { model?.startExport() }
                 .keyboardShortcut("e")
                 .disabled(model == nil)
         }
@@ -27,14 +31,46 @@ struct MapCommands: Commands {
                     isOn: Binding(get: { model?.grid ?? false }, set: { model?.grid = $0 })
                 )
                 .keyboardShortcut("g", modifiers: [])
+                Toggle(
+                    "Light",
+                    isOn: Binding(get: { model?.light ?? false }, set: { model?.light = $0 })
+                )
+                .keyboardShortcut("l", modifiers: [])
+                Toggle(
+                    "Show Level Underneath",
+                    isOn: Binding(
+                        get: { model?.showsBelow ?? false }, set: { model?.showsBelow = $0 })
+                )
+                .keyboardShortcut("b", modifiers: [])
+                .disabled((model?.info.levels.count ?? 0) < 2)
                 Divider()
                 Button("Level Above") { model?.session.stepLevel(by: -1) }
                     .keyboardShortcut(.pageUp, modifiers: [])
                 Button("Level Below") { model?.session.stepLevel(by: 1) }
                     .keyboardShortcut(.pageDown, modifiers: [])
                 Divider()
+                Toggle(
+                    "Show Performance",
+                    isOn: Binding(
+                        get: { model?.showsPerformance ?? false },
+                        set: { model?.showsPerformance = $0 })
+                )
+                Divider()
             }
             .disabled(model == nil)
         }
+    }
+
+    /// The usual window, with the licences of everything that is built in.
+    private func showAbout() {
+        let file = Bundle.main.url(forResource: "licenses", withExtension: "txt")
+        let text = file.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+            .foregroundColor: NSColor.labelColor,
+        ]
+        let credits = NSAttributedString(string: text, attributes: attributes)
+        NSApplication.shared.orderFrontStandardAboutPanel(options: [.credits: credits])
+        NSApplication.shared.activate()
     }
 }

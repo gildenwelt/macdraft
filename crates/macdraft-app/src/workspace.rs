@@ -11,6 +11,7 @@ use macdraft_core::pack::Pack;
 use macdraft_render::{thumbnail, Gpu};
 
 use crate::session::Shared;
+use crate::settings::Settings;
 
 /// A panic elsewhere does not make the data useless: it is only ever replaced as a whole.
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -63,6 +64,7 @@ struct Packs {
 pub(crate) struct Inner {
     gpu: OnceLock<Result<Arc<Gpu>, String>>,
     memory: u64,
+    settings: Settings,
     packs: Mutex<Packs>,
     observer: Observer,
     sessions: Mutex<Vec<Weak<Shared>>>,
@@ -77,10 +79,15 @@ pub struct Workspace {
 impl Workspace {
     /// `physical_memory` is the memory of the computer in bytes. The observer is called when
     /// `pack_status` has changed.
-    pub fn new(physical_memory: u64, observer: impl Fn() + Send + Sync + 'static) -> Self {
+    pub fn new(
+        physical_memory: u64,
+        settings: Settings,
+        observer: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
         let inner = Arc::new(Inner {
             gpu: OnceLock::new(),
             memory: (physical_memory / 4).min(4 << 30),
+            settings,
             packs: Mutex::default(),
             observer: Arc::new(observer),
             sessions: Mutex::default(),
@@ -91,6 +98,10 @@ impl Workspace {
         let early = workspace.clone();
         std::thread::spawn(move || early.gpu().is_ok());
         workspace
+    }
+
+    pub fn settings(&self) -> &Settings {
+        &self.inner.settings
     }
 
     pub fn gpu(&self) -> Result<Arc<Gpu>, String> {

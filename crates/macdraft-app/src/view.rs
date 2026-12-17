@@ -41,6 +41,11 @@ impl View {
         self.window
     }
 
+    /// The middle of the window and the scale, or nothing if the whole map is fitted to the window.
+    pub fn place(&self) -> Option<(Vec2, f64)> {
+        (!self.is_fitted).then_some((self.center, self.scale))
+    }
+
     /// Map position of the upper left corner.
     pub fn origin(&self) -> Vec2 {
         self.center - self.window * (0.5 / self.scale)

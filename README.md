@@ -4,10 +4,13 @@ macDraft is a native macOS application for battle maps.
 It opens maps and asset packs in the formats of Dungeondraft, displays them and exports them as images.
 Editing follows later.
 
-**Status:** milestone M3, the first usable version for macOS.
+**Status:** version 0.1.0, milestone M4: display and export work, editing does not exist yet.
 The app displays maps, exports them as PNG and WebP, manages packs and lists missing textures.
+A second level can be shown below the current one, darkened and blurred, and camera filters change the colours.
 The command line tool inspects maps and packs and exports maps as well.
-Caves, materials, water, lights and texts are not drawn yet; the export lists what is missing.
+Light can be switched on and off.
+Caves, materials, water, lights and texts are drawn from analysed behaviour and have not been compared with the original.
+Texts use the fonts installed on the computer; missing ones are replaced and listed.
 See the [roadmap](docs/spec/roadmap.md).
 
 ## Goals
@@ -25,8 +28,12 @@ On Linux, export and renderer tests need a Vulkan driver; the software driver of
 make build         # build everything
 make test          # tests with synthetic data
 make test-corpus MACDRAFT_CORPUS=<folder>   # tests with your own files in maps/ and packs/
+make icons         # draw the icons again
+make licenses      # list the licences again, after a change of dependencies
+make sample-map    # write a synthetic map with all elements to dist/sample
 target/release/macdraft map info <map> --packs <folder>
 target/release/macdraft map export <map> --packs <folder> -o <image.png>
+target/release/macdraft map measure <map> --packs <folder>
 ```
 
 The app needs a Mac with Apple silicon, macOS 14 and Xcode:
@@ -39,6 +46,9 @@ make run           # build and start it
 To work on the app in Xcode, run `make framework` once and open `platforms/macos/Package.swift`.
 
 `make help` lists all targets.
+Changes are listed in the [changelog](CHANGELOG.md).
+
+Settings lie in `~/.config/macdraft`.
 
 ## Structure
 

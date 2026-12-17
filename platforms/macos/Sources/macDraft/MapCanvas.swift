@@ -24,6 +24,8 @@ final class CanvasView: NSView {
     private let metalLayer = CAMetalLayer()
     private var isConnected = false
     private var isSpaceDown = false
+    /// Where the pointer was pressed to choose a part of the map.
+    private var dragStart: CGPoint?
     private var observers: [NSObjectProtocol] = []
 
     private var session: MapSession { model.session }
@@ -143,6 +145,9 @@ final class CanvasView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         updatePointer(event)
+        if model.isChoosing && !isSpaceDown {
+            NSCursor.crosshair.set()
+        }
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -176,18 +181,58 @@ final class CanvasView: NSView {
         window?.makeFirstResponder(self)
         if isSpaceDown {
             NSCursor.closedHand.set()
+        } else if model.isChoosing {
+            let at = pixel(event)
+            dragStart = event.locationInWindow
+            session.beginArea(x: at.x, y: at.y)
         }
     }
 
     override func mouseDragged(with event: NSEvent) {
         if isSpaceDown {
             drag(event)
+        } else if dragStart != nil {
+            let at = pixel(event)
+            _ = session.extendArea(x: at.x, y: at.y)
+            updatePointer(event)
         }
     }
 
     override func mouseUp(with event: NSEvent) {
         if isSpaceDown {
             NSCursor.openHand.set()
+        }
+        guard let start = dragStart else { return }
+        dragStart = nil
+        guard model.isChoosing else { return }
+        let end = event.locationInWindow
+        // A click without moving is no choice.
+        guard hypot(end.x - start.x, end.y - start.y) > 3 else { return }
+        let at = pixel(event)
+        if let area = session.extendArea(x: at.x, y: at.y) {
+            NSCursor.arrow.set()
+            model.finishChoosing(area)
+        }
+    }
+
+    /// Without a call to `super`, which would look for a context menu.
+    override func rightMouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+    }
+
+    override func rightMouseDragged(with event: NSEvent) {
+        NSCursor.closedHand.set()
+        drag(event)
+        updatePointer(event)
+    }
+
+    override func rightMouseUp(with event: NSEvent) {
+        if isSpaceDown {
+            NSCursor.openHand.set()
+        } else if model.isChoosing {
+            NSCursor.crosshair.set()
+        } else {
+            NSCursor.arrow.set()
         }
     }
 

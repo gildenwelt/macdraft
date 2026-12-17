@@ -3,17 +3,21 @@
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use base64::Engine;
 use image::{ImageReader, Limits};
+use macdraft_core::geometry::{self, Bitmap};
 use macdraft_core::library::Library;
-use macdraft_core::map::MapFile;
+use macdraft_core::map::{BitGrid, MapFile};
 use macdraft_core::pack::PackError;
 use macdraft_core::report;
-use macdraft_core::scene::{Effect, ImageSizes};
+use macdraft_core::scene::{Assets, Effect, TextShape};
 use macdraft_core::texture::{Source, TextureRef};
+use macdraft_core::variant::Vec2;
 use rayon::prelude::*;
+
+use crate::fonts::Fonts;
 
 /// Images come from untrusted files: larger ones are refused before they are decoded.
 const MAX_SIDE: u32 = 16384;
@@ -68,11 +72,28 @@ pub struct Images {
     map: Arc<MapFile>,
     library: Arc<Library>,
     sizes: Mutex<HashMap<TextureRef, Option<(u32, u32)>>>,
+    outlines: Mutex<HashMap<TextureRef, Arc<Outlines>>>,
+    /// Searched when the first text is drawn.
+    fonts: OnceLock<Arc<Fonts>>,
 }
+
+type Outlines = Vec<Vec<Vec2>>;
+
+/// Images are shrunk to this side before their outlines are followed.
+const OUTLINE_SIDE: u32 = 1024;
+/// How far outlines may be from the image, in its pixels.
+const OUTLINE_TOLERANCE: f64 = 1.5;
 
 impl Images {
     pub fn new(map: Arc<MapFile>, library: Arc<Library>) -> Self {
-        Self { map, library, sizes: Mutex::default() }
+        let (sizes, outlines) = Default::default();
+        Self { map, library, sizes, outlines, fonts: OnceLock::new() }
+    }
+
+    /// Uses other fonts than those of the system.
+    pub fn with_fonts(mut self, fonts: Arc<Fonts>) -> Self {
+        self.fonts = OnceLock::from(fonts);
+        self
     }
 
     fn bytes(&self, texture: &TextureRef) -> Result<Vec<u8>, ImageError> {
@@ -122,7 +143,7 @@ impl Images {
     }
 }
 
-impl ImageSizes for Images {
+impl Assets for Images {
     fn size(&self, texture: &TextureRef) -> Option<(u32, u32)> {
         let lock = || self.sizes.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(size) = lock().get(texture) {
@@ -132,6 +153,48 @@ impl ImageSizes for Images {
         lock().insert(texture.clone(), size);
         size
     }
+
+    fn outlines(&self, texture: &TextureRef) -> Arc<Outlines> {
+        let lock = || self.outlines.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(outlines) = lock().get(texture) {
+            return outlines.clone();
+        }
+        let outlines = self.decode(texture).map(outlines_of).unwrap_or_default();
+        let outlines = Arc::new(outlines);
+        lock().insert(texture.clone(), outlines.clone());
+        outlines
+    }
+
+    fn text(&self, font: &str, text: &str) -> TextShape {
+        self.fonts.get_or_init(Fonts::system).shape(font, text)
+    }
+}
+
+/// Outlines of the parts with at least half opacity.
+fn outlines_of(mut image: Pixels) -> Outlines {
+    let mut scale = 1.0;
+    while image.width.max(image.height) > OUTLINE_SIDE {
+        image = image.halved();
+        scale *= 2.0;
+    }
+    // One empty point around the image closes all outlines.
+    let (width, height) = (image.width + 2, image.height + 2);
+    let mut bits = vec![0; (width as usize * height as usize).div_ceil(8)];
+    for (i, pixel) in image.data.chunks_exact(4).enumerate() {
+        if pixel[3] > 127 {
+            let (x, y) = (i % image.width as usize + 1, i / image.width as usize + 1);
+            let bit = y * width as usize + x;
+            bits[bit / 8] |= 1 << (bit % 8);
+        }
+    }
+    let Some(grid) = BitGrid::new(width, height, bits) else { return Vec::new() };
+    let bitmap = Bitmap { grid: &grid, cell: scale, offsets: None, strength: 0.0 };
+    let middle = Vec2::new(0.5, 0.5) * scale;
+    let outlines = bitmap.outlines().into_iter().map(|outline| {
+        let outline = outline.into_iter().map(|point| point + middle).collect::<Vec<_>>();
+        geometry::simplify(&outline, OUTLINE_TOLERANCE)
+    });
+    outlines.filter(|outline| outline.len() > 2).collect()
 }
 
 fn check((width, height): (u32, u32)) -> Result<(u32, u32), ImageError> {
@@ -172,18 +235,18 @@ impl Pixels {
     }
 
     /// The upper left part of an image. A smaller image is repeated.
-    pub fn window(self, side: u32) -> Self {
-        if self.width == side && self.height == side {
+    pub fn window(self, (width, height): (u32, u32)) -> Self {
+        if (self.width, self.height) == (width, height) {
             return self;
         }
-        let mut data = Vec::with_capacity(side as usize * side as usize * 4);
+        let mut data = Vec::with_capacity(width as usize * height as usize * 4);
         let stride = self.width as usize * 4;
-        for y in 0..side {
+        for y in 0..height {
             let row = &self.data[(y % self.height) as usize * stride..][..stride];
-            let part = row.iter().cycle().take(side as usize * 4);
+            let part = row.iter().cycle().take(width as usize * 4);
             data.extend(part);
         }
-        Self { width: side, height: side, data }
+        Self { width, height, data }
     }
 
     /// Half the width and height. Transparent pixels do not influence the colour of the others.
@@ -315,5 +378,24 @@ mod tests {
         assert!(thumbnail(b"no image", 99).is_err());
         let damaged = file(100, 40);
         assert!(thumbnail(&damaged[..damaged.len() / 2], 99).is_err());
+    }
+
+    #[test]
+    fn outlines_of_round_images_are_round() {
+        let pixel = |i: u32| {
+            let distance = (f64::from(i % 256) - 127.5).hypot(f64::from(i / 256) - 127.5);
+            [0, 0, 0, if distance < 100.0 { 255 } else { 0 }]
+        };
+        let data = (0..256 * 256).flat_map(pixel).collect();
+        let outlines = outlines_of(Pixels { width: 256, height: 256, data });
+        assert_eq!(outlines.len(), 1);
+        let line = &outlines[0];
+        assert!((12..200).contains(&line.len()), "{}", line.len());
+        for (a, b) in line.iter().zip(line.iter().cycle().skip(1)) {
+            for point in [*a, a.lerp(*b, 0.5)] {
+                let distance = (point - Vec2::new(128.0, 128.0)).length();
+                assert!((distance - 100.0).abs() < 2.5, "{distance}");
+            }
+        }
     }
 }

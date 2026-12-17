@@ -37,9 +37,12 @@ It is built in two steps:
 ### M4 Complete display
 
 Edges of smart floors, caves, materials, water, lights, texts, several levels: REQ-006, rest of REQ-007, REQ-010.
-Version 1 is finished.
+Also: remembered settings (REQ-014), export of several levels (REQ-015), measuring (REQ-016), app icon, list of licences.
+With it all functions planned for version 1 exist.
+The version number stays at 0.1.0 until the maintainer is satisfied with them.
 
-- The test map of each element type matches its reference image as in M2.
+- Each element type is covered by tests with synthetic maps.
+  The comparison with reference images is open, because none are available, see [open questions](open-questions.md).
 - REQ-011 reports nothing for maps of the corpus.
 
 ## Version 2: editing

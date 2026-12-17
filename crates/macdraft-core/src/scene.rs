@@ -2,10 +2,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+use std::sync::Arc;
 
+mod areas;
+mod light;
+mod text;
+
+pub use text::TextShape;
+
+pub use crate::geometry::ShoreDistance;
 use crate::geometry::{self, FloorPiece, Opening, RoofShape, Strip, Transform};
 use crate::library::Library;
-use crate::map::{Joint, Level, MapFile, Path, Pattern, Placement, Portal, Wall, WallKind};
+use crate::map::{Joint, Level, MapFile, Path, Pattern, Placement, Portal, Tiles, Wall, WallKind};
 use crate::pack::ColorOverrides;
 use crate::report;
 use crate::texture::TextureRef;
@@ -24,7 +32,9 @@ pub const WEAR: [f32; 3] = [0.846, 0.828, 0.807];
 
 /// Layers of elements that have no layer of their own.
 mod layer {
+    pub const CAVES: i32 = -300;
     pub const FLOORS: i32 = -200;
+    pub const WATER: i32 = 0;
     pub const LOW_WALLS: i32 = 599;
     pub const FREE_PORTALS: i32 = 500;
     pub const WALLS: i32 = 600;
@@ -34,6 +44,9 @@ mod layer {
 /// Order of elements on the same layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
+    Material,
+    Water,
+    Shore,
     Floor,
     Pattern,
     Path,
@@ -43,10 +56,16 @@ enum Kind {
     Roof,
 }
 
-/// Tells the size of an image without decoding it.
-pub trait ImageSizes {
+/// Tells what the scene needs to know about images and fonts.
+pub trait Assets {
     /// Width and height, or nothing if the image is missing or unusable.
     fn size(&self, texture: &TextureRef) -> Option<(u32, u32)>;
+
+    /// Simplified outlines of the opaque parts of an image, in its pixels.
+    fn outlines(&self, texture: &TextureRef) -> Arc<Vec<Vec<Vec2>>>;
+
+    /// The outlines of a text in a font, or in another one if it is missing.
+    fn text(&self, font: &str, text: &str) -> TextShape;
 }
 
 /// How the colour of a pixel follows from texture and vertex.
@@ -60,11 +79,13 @@ pub enum Effect {
     Recolor(ColorOverrides),
     /// The vertex colour replaces reddish pixels of a pattern, with a soft transition.
     RecolorPattern,
-    /// One of the four by four tiles in the upper left 1024 pixels of a tileset. The texture
+    /// One of the tiles of 256 pixels in the upper left corner of a tileset. The texture
     /// coordinates run from 0 to 1 within the tile.
     Tile {
         column: u8,
         row: u8,
+        /// Columns and rows of tiles that are used.
+        sheet: (u8, u8),
         /// The vertex colour replaces reddish pixels as for patterns.
         recolor: bool,
         /// Wear applies to the result.
@@ -76,6 +97,42 @@ pub enum Effect {
     Outline,
     /// Generated: grid line.
     Grid(GridStyle),
+    /// Generated from the distance to the shore. The vertex colour is that at the shore, the
+    /// texture coordinates are the position on the map.
+    Water {
+        deep: Color,
+        /// Distance from the shore to the deep colour in map units.
+        blend: f64,
+        /// Whether a faint wave runs along the shore.
+        ripple: bool,
+    },
+    /// The vertex colour is the strength of the light, the texture coordinates run from 0 to 1
+    /// across its image.
+    Light(Falloff),
+}
+
+/// How a light becomes weaker with the distance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Falloff {
+    /// As in the texture.
+    Image,
+    /// Evenly.
+    Soft,
+    /// With a bright core.
+    Point,
+    /// In steps.
+    Fragments,
+}
+
+/// What a batch is part of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Stage {
+    /// The picture of the level.
+    Level,
+    /// The light that falls on it. Colours are added up.
+    Light,
+    /// What lies above and is not lit: grid and texts.
+    Overlay,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +154,7 @@ pub struct Vertex {
 /// Triangles that share a texture and an effect.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Batch {
+    pub stage: Stage,
     /// Nothing means a plain white area.
     pub texture: Option<TextureRef>,
     pub repeat: bool,
@@ -128,10 +186,16 @@ pub struct Scene {
     pub indices: Vec<u32>,
     /// In drawing order.
     pub batches: Vec<Batch>,
-    /// Elements of the level that cannot be drawn yet, by kind (REQ-011).
+    /// Light without any lamp: red, green, blue.
+    pub ambient: [f32; 3],
+    /// For the effect [`Effect::Water`].
+    pub shore: Option<ShoreDistance>,
+    /// Elements of the level that cannot be drawn completely, by kind (REQ-011).
     pub not_drawn: BTreeMap<&'static str, usize>,
     /// Textures that are replaced by a placeholder.
     pub missing: BTreeSet<TextureRef>,
+    /// Fonts that are replaced by another one.
+    pub missing_fonts: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -141,6 +205,7 @@ pub struct SceneOptions {
 
 /// Geometry of one batch before sorting.
 struct Part {
+    stage: Stage,
     layer: i32,
     kind: Kind,
     texture: Option<TextureRef>,
@@ -156,16 +221,18 @@ impl Scene {
         map: &MapFile,
         level: &Level,
         library: &Library,
-        sizes: &dyn ImageSizes,
+        assets: &dyn Assets,
         options: SceneOptions,
     ) -> Self {
         let mut builder = Builder {
             map,
             library,
-            sizes,
+            assets,
             parts: Vec::new(),
+            cave_edges: Vec::new(),
             missing: BTreeSet::new(),
-            not_drawn: not_drawn(level),
+            missing_fonts: BTreeSet::new(),
+            not_drawn: BTreeMap::new(),
         };
         let (columns, rows) = (map.world.width, map.world.height);
         let size = Vec2::new(f64::from(columns), f64::from(rows)) * CELL;
@@ -183,27 +250,37 @@ impl Scene {
                 weight_size,
             }
         });
+        builder.bitmaps(level);
         builder.floors(level);
+        let shore = builder.water(&level.water, size);
         level.patterns.iter().for_each(|p| builder.pattern(p));
         level.paths.iter().for_each(|p| builder.path(p));
         level.objects.iter().for_each(|o| builder.object(o));
         level.portals.iter().for_each(|p| builder.portal(p, layer::FREE_PORTALS, Kind::Portal));
         level.walls.iter().for_each(|w| builder.wall(w));
         builder.roofs(level);
+        builder.lights(level);
+        if level.texts_visible {
+            builder.texts(&level.texts);
+        }
+        if options.grid {
+            builder.parts.push(grid(map, size));
+        }
 
+        let [red, green, blue, _] = rgba(level.ambient_light);
         let mut scene = Self {
             size,
             terrain,
             not_drawn: builder.not_drawn,
+            ambient: [red, green, blue],
+            shore,
             missing: builder.missing,
+            missing_fonts: builder.missing_fonts,
             ..Self::default()
         };
         // Stable: elements of the same kind keep their order.
-        builder.parts.sort_by_key(|part| (part.layer, part.kind));
+        builder.parts.sort_by_key(|part| (part.stage, part.layer, part.kind));
         builder.parts.into_iter().for_each(|part| scene.push(part));
-        if options.grid {
-            scene.push(grid(map, size));
-        }
         scene
     }
 
@@ -211,7 +288,7 @@ impl Scene {
         if part.indices.is_empty() {
             return;
         }
-        let Part { texture, repeat, effect, pixel_size, vertices, indices, .. } = part;
+        let Part { stage, texture, repeat, effect, pixel_size, vertices, indices, .. } = part;
         let mut bounds = [
             Vec2::new(f64::INFINITY, f64::INFINITY),
             Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
@@ -225,26 +302,52 @@ impl Scene {
         self.vertices.extend(vertices);
         self.indices.extend(indices.into_iter().map(|i| i + first));
         let indices = start..self.indices.len() as u32;
-        self.batches.push(Batch { texture, repeat, effect, indices, bounds, pixel_size });
+        self.batches.push(Batch { stage, texture, repeat, effect, indices, bounds, pixel_size });
     }
-}
-
-/// Kinds of elements the renderer does not support yet.
-pub fn not_drawn(level: &Level) -> BTreeMap<&'static str, usize> {
-    let is_tinted = Color { a: 255, ..level.ambient_light } != Color::WHITE;
-    let counts = [
-        ("caves", usize::from(level.cave.as_ref().is_some_and(|c| !c.bitmap.is_empty()))),
-        ("water", level.water.count()),
-        ("materials", level.materials.iter().filter(|m| !m.bitmap.is_empty()).count()),
-        ("lights", level.lights.len()),
-        ("ambient_light", usize::from(is_tinted)),
-        ("texts", if level.texts_visible { level.texts.len() } else { 0 }),
-    ];
-    counts.into_iter().filter(|(_, count)| *count > 0).collect()
 }
 
 fn is_smart(tileset: &TextureRef) -> bool {
     ["/tilesets/smart/", "/tilesets/smart_double/"].iter().any(|p| tileset.path().contains(p))
+}
+
+/// Number of the tileset in a cell, or -1.
+fn number(tiles: &Tiles, columns: u32, column: u32, row: u32) -> i32 {
+    let at = row as usize * columns as usize + column as usize;
+    tiles.cells.get(at).copied().unwrap_or(-1)
+}
+
+/// Column and row of the tile that fits the neighbours of a cell. They are given as steps to the
+/// right and down.
+fn smart_tile(is_same: impl Fn(i32, i32) -> bool, noise: u64) -> (u8, u8) {
+    let pick = |tiles: &[(u8, u8)]| tiles[(noise % tiles.len() as u64) as usize];
+    let [up, left, right, down] = [(0, -1), (-1, 0), (1, 0), (0, 1)].map(|(x, y)| is_same(x, y));
+    match (up, left, right, down) {
+        // No tile has borders on all sides.
+        (false, false, false, false) => ((noise % 4) as u8, (noise / 4 % 3) as u8),
+        (true, true, true, true) => {
+            let is_full = [(-1, -1), (1, -1), (-1, 1), (1, 1)].iter().all(|(x, y)| is_same(*x, *y));
+            let full = (noise % 15) as u8;
+            if is_full {
+                (full % 4, full / 4)
+            } else {
+                (3, 3)
+            }
+        }
+        (false, false, true, true) => (0, 4),
+        (false, true, true, false) => pick(&[(1, 4), (2, 7)]),
+        (false, true, true, true) => (2, 4),
+        (false, true, false, true) => (3, 4),
+        (true, false, true, true) => (0, 5),
+        (false, true, false, false) => (1, 5),
+        (true, false, false, false) => (2, 5),
+        (true, false, false, true) => pick(&[(3, 5), (0, 6)]),
+        (false, false, false, true) => (1, 6),
+        (false, false, true, false) => (2, 6),
+        (true, true, false, true) => (3, 6),
+        (true, false, true, false) => (0, 7),
+        (true, true, true, false) => (1, 7),
+        (true, true, false, false) => (3, 7),
+    }
 }
 
 /// The same number for the same cell of a map, otherwise without any pattern (DEC-009).
@@ -283,9 +386,12 @@ fn transform(placement: &Placement) -> Transform {
 struct Builder<'a> {
     map: &'a MapFile,
     library: &'a Library,
-    sizes: &'a dyn ImageSizes,
+    assets: &'a dyn Assets,
     parts: Vec<Part>,
+    /// Cave walls, which cast shadows like others.
+    cave_edges: Vec<(Vec2, Vec2)>,
     missing: BTreeSet<TextureRef>,
+    missing_fonts: BTreeSet<String>,
     not_drawn: BTreeMap<&'static str, usize>,
 }
 
@@ -311,7 +417,7 @@ impl Builder<'_> {
 
     /// Size of an image. Missing images are noted.
     fn size(&mut self, texture: &TextureRef) -> Option<Vec2> {
-        let size = self.sizes.size(texture);
+        let size = self.assets.size(texture);
         if size.is_none() {
             self.missing.insert(texture.clone());
         }
@@ -326,6 +432,7 @@ impl Builder<'_> {
         effect: Effect,
     ) -> &mut Part {
         self.parts.push(Part {
+            stage: Stage::Level,
             layer,
             kind,
             texture,
@@ -428,7 +535,7 @@ impl Builder<'_> {
         let world = &self.map.world;
         let (columns, seed) = (world.width, world.distortion.as_ref().map_or(0, |d| d.seed));
         let at = |column: u32, row: u32| row as usize * columns as usize + column as usize;
-        let number = |column, row| tiles.cells.get(at(column, row)).copied().unwrap_or(-1);
+        let number = |column, row| number(tiles, columns, column, row);
         let outlines = &level.shapes.polygons;
         let pieces = geometry::floor_pieces(outlines, CELL, (columns, world.height), |x, y| {
             number(x, y) != -1
@@ -439,7 +546,7 @@ impl Builder<'_> {
         };
         // Cells whose number has no texture.
         let mut unknown = BTreeSet::new();
-        let mut groups: BTreeMap<(i32, u8), Vec<FloorPiece>> = BTreeMap::new();
+        let mut groups: BTreeMap<(i32, u8, u8), Vec<FloorPiece>> = BTreeMap::new();
         for piece in pieces {
             let (column, row) = (piece.column, piece.row);
             let number = number(column, row);
@@ -447,25 +554,31 @@ impl Builder<'_> {
                 unknown.insert((column, row));
                 continue;
             };
-            // Smart tilesets have full tiles only in the upper three rows.
-            let count = if is_smart(texture) { 12 } else { 16 };
-            let tile = (noise(column, row, seed) % count) as u8;
-            groups.entry((number, tile)).or_default().push(piece);
+            let noise = noise(column, row, seed);
+            let (tile_column, tile_row) = if is_smart(texture) {
+                let is_same = |dx: i32, dy: i32| {
+                    let (x, y) = (column.checked_add_signed(dx), row.checked_add_signed(dy));
+                    let inside = x.zip(y).filter(|(x, _)| *x < columns);
+                    inside.is_some_and(|(x, y)| self::number(tiles, columns, x, y) == number)
+                };
+                smart_tile(is_same, noise)
+            } else {
+                ((noise % 4) as u8, (noise / 4 % 4) as u8)
+            };
+            groups.entry((number, tile_column, tile_row)).or_default().push(piece);
         }
         if !unknown.is_empty() {
             self.not_drawn.insert("floors", unknown.len());
         }
-        let mut inexact = BTreeSet::new();
-        for ((number, tile), pieces) in groups {
+        for ((number, column, row), pieces) in groups {
             let texture = &tiles.lookup[&number];
-            if self.size(texture).is_some() && is_smart(texture) {
-                inexact.extend(pieces.iter().map(|piece| (piece.column, piece.row)));
-            }
+            _ = self.size(texture);
             let pack = report::resolve(self.map, self.library, texture).ok();
             let tileset = pack.and_then(|p| p.tilesets.get(texture.path()));
             let effect = Effect::Tile {
-                column: tile % 4,
-                row: tile / 4,
+                column,
+                row,
+                sheet: if is_smart(texture) { (4, 8) } else { (4, 4) },
                 recolor: tileset.is_some_and(|t| t.custom_color),
                 worn: self.map.world.building_wear.is_some(),
             };
@@ -483,9 +596,6 @@ impl Builder<'_> {
                 let uv = |point: Vec2| point * (1.0 / CELL) - corner;
                 part.vertices.extend(points.iter().map(|p| vertex(*p, uv(*p), color)));
             }
-        }
-        if !inexact.is_empty() {
-            self.not_drawn.insert("edges_of_smart_floors", inexact.len());
         }
     }
 
@@ -586,7 +696,7 @@ impl Builder<'_> {
         }
         // Not every wall has an image for its ends.
         let end = texture.wall_end().filter(|_| !is_cave && !closed);
-        let end = end.and_then(|end| self.sizes.size(&end).map(|size| (end, size)));
+        let end = end.and_then(|end| self.assets.size(&end).map(|size| (end, size)));
         for (strip, piece) in strips(size.y).iter().zip(&pieces) {
             let style = style(Effect::Plain, Some(texture.clone()), self.worn(wall.color), size.x);
             self.strip((own, Kind::Wall), strip, Transform::IDENTITY, style, |_| 1.0);
@@ -681,8 +791,9 @@ fn grid(map: &MapFile, size: Vec2) -> Part {
         _ => GridStyle::Dots,
     };
     let mut part = Part {
-        layer: i32::MAX,
-        kind: Kind::Roof,
+        stage: Stage::Overlay,
+        layer: 0,
+        kind: Kind::Floor,
         texture: None,
         repeat: true,
         effect: Effect::Grid(style),

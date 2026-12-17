@@ -6,6 +6,7 @@ use std::ops::ControlFlow;
 use std::path::Path;
 
 use macdraft_core::scene::CELL;
+use macdraft_core::variant::Vec2;
 use tempfile::NamedTempFile;
 
 use crate::renderer::{RenderError, Renderer};
@@ -44,6 +45,8 @@ pub struct ExportOptions {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ExportError {
+    #[error("the map has no such level")]
+    Level,
     #[error("the area is empty or outside the map")]
     Area,
     #[error(
@@ -153,6 +156,9 @@ pub fn export(
             let encoded = encoder.encode_advanced(&config).map_err(|_| ExportError::Webp)?;
             // Encoding a large image takes a while.
             let side = renderer.tile();
+            let Area { x, y, width: columns, height: rows } = options.area;
+            let corner = |x: u32, y: u32| Vec2::new(f64::from(x), f64::from(y)) * CELL;
+            renderer.set_frame([corner(x, y), corner(x + columns, y + rows)]);
             let total = width.div_ceil(side) * height.div_ceil(side);
             check(progress(total, total))?;
             file.write_all(&encoded)?;
