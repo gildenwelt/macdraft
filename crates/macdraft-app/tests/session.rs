@@ -6,12 +6,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use macdraft_app::{
-    back_up, backup_file, Brush, ExportJob, ExportRequest, ExportState, Grip, LevelExport, Output,
-    Phase, Scope, Session, Settings, Status, Workspace,
+    back_up, backup_file, Brush, ExportJob, ExportRequest, ExportState, Grip, Kind, LevelExport,
+    Output, Phase, Scope, Session, Settings, Status, Workspace,
 };
 use macdraft_core::edit::Order;
-use macdraft_core::edit::{LineStyle, Property};
-use macdraft_core::map::{List, MapFile};
+use macdraft_core::edit::{LineStyle, PortalProperty, Property};
+use macdraft_core::map::MapFile;
 use macdraft_core::texture::TextureRef;
 use macdraft_core::variant::{Color, Vec2};
 use macdraft_fixtures as fixtures;
@@ -903,13 +903,13 @@ fn new_objects_are_placed_with_the_pointer() {
     fs::write(folder.path().join("b.dungeondraft_pack"), pack).unwrap();
     workspace.set_packs(vec![folder.path().to_owned()], Vec::new());
     let start = Instant::now();
-    while session.textures(List::Objects, Scope::All, "", None, None).textures.len() < 3 {
+    while session.textures(Kind::Objects, Scope::All, "", None, None).textures.len() < 3 {
         assert!(start.elapsed() < Duration::from_secs(60));
         std::thread::sleep(Duration::from_millis(2));
     }
     wait(&session, "a picture", is_settled);
     let names = |scope| {
-        let found = session.textures(List::Objects, scope, "", None, None).textures;
+        let found = session.textures(Kind::Objects, scope, "", None, None).textures;
         let name = |t: &TextureRef| t.path().rsplit('/').next().unwrap().to_owned();
         found.iter().map(|choice| name(&choice.texture)).collect::<Vec<_>>()
     };
@@ -1032,7 +1032,7 @@ fn drawable() -> (TempDir, Workspace, Session, Arc<Mutex<Picture>>) {
     fs::write(folder.path().join("b.dungeondraft_pack"), pack).unwrap();
     workspace.set_packs(vec![folder.path().to_owned()], Vec::new());
     let start = Instant::now();
-    while session.textures(List::Walls, Scope::All, "", None, None).textures.is_empty() {
+    while session.textures(Kind::Walls, Scope::All, "", None, None).textures.is_empty() {
         assert!(start.elapsed() < Duration::from_secs(60));
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -1052,7 +1052,7 @@ fn walls_are_drawn_point_by_point() {
     let (_folder, workspace, session, picture) = drawable();
     let original = session.text().unwrap();
     session.start_placing(line_texture("walls/stone.png"));
-    assert_eq!(session.brush().list(), List::Walls);
+    assert_eq!(session.brush().kind(), Kind::Walls);
     session.hover(Some(at(0.0, 32.0)), false);
     assert!(!session.finish_line() && !session.remove_last_point(), "nothing is drawn yet");
     assert!(!session.place(at(0.0, 32.0), false));
@@ -1077,9 +1077,9 @@ fn walls_are_drawn_point_by_point() {
     assert!(session.text().unwrap().contains("PoolVector2Array( 0, 128, 480, 128 )"));
     session.hover(None, false);
     red_at(&session, &picture, &[(32, 32), (96, 32)]);
-    let recent = session.textures(List::Walls, Scope::Recent, "", None, None);
+    let recent = session.textures(Kind::Walls, Scope::Recent, "", None, None);
     assert_eq!(recent.textures.len(), 1);
-    assert_eq!(session.textures(List::Paths, Scope::Recent, "", None, None).textures.len(), 0);
+    assert_eq!(session.textures(Kind::Paths, Scope::Recent, "", None, None).textures.len(), 0);
 
     // The same texture stays. A click on the first point closes the line.
     workspace.settings().set_snaps(true);
@@ -1164,4 +1164,73 @@ fn points_of_paths_are_changed() {
     session.choose_all();
     assert!(session.delete_chosen());
     red_at(&session, &picture, &[]);
+}
+
+#[test]
+fn doors_are_placed_moved_and_changed() {
+    let (folder, workspace, session, _picture) = drawable();
+    workspace.settings().set_snaps(false);
+    let blue = image([0, 0, 250]);
+    let files = [("textures/portals/door.png", blue.as_slice())];
+    fs::write(folder.path().join("c.dungeondraft_pack"), fixtures::pack("Doors", "1", &files))
+        .unwrap();
+    workspace.set_packs(vec![folder.path().to_owned()], Vec::new());
+    let start = Instant::now();
+    while session.textures(Kind::Portals, Scope::All, "", None, None).textures.is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    wait(&session, "a picture", is_settled);
+    session.start_placing(line_texture("walls/stone.png"));
+    session.place(at(0.0, 32.0), false);
+    session.place(at(190.0, 32.0), false);
+    assert!(session.finish_line());
+    session.cancel_editing();
+    session.cancel_editing();
+    let original = session.text().unwrap();
+
+    // Doors go into walls, as wide as their image.
+    let door = TextureRef::new("res://packs/Doors/textures/portals/door.png");
+    session.start_placing(door.clone());
+    assert_eq!(session.brush().kind(), Kind::Portals);
+    assert!(!session.place(at(50.0, 60.0), false), "too far from the wall");
+    assert!(session.place(at(50.0, 34.0), false));
+    let text = session.text().unwrap();
+    assert!(text.contains(r#""radius": 32"#) && text.contains(r#""wall_distance": 0.263158"#));
+    assert!(!session.place(at(52.0, 34.0), false), "doors do not overlap");
+    assert_eq!(session.textures(Kind::Portals, Scope::Map, "", None, None).textures.len(), 1);
+
+    // Openings have the chosen width.
+    session.start_placing(TextureRef::new(macdraft_core::edit::NO_TEXTURE));
+    let brush = session.brush();
+    let portal = macdraft_app::PortalStyle { width: 128.0, ..brush.portal.clone() };
+    session.set_brush(Brush { portal, ..brush });
+    assert!(session.place(at(120.0, 30.0), false));
+    let text = session.text().unwrap();
+    assert!(text.contains("res://textures/ui/null.png") && text.contains(r#""radius": 64"#));
+    session.cancel_editing();
+
+    // A door is chosen on its own, and moved along its wall.
+    session.press(at(50.0, 32.0), false);
+    assert!(!session.release());
+    let chosen = session.chosen();
+    let portal = chosen.portal.expect("the door is chosen");
+    assert_eq!((portal.texture, portal.width, chosen.count), (Some(door), 64.0, 0));
+    session.press(at(50.0, 32.0), false);
+    session.drag(at(80.0, 33.0), false, false);
+    assert!(session.release());
+    assert!(session.text().unwrap().contains("Vector2( 320, 128 )"));
+    assert!(session.set_portal(&PortalProperty::Flip(true)));
+    assert!(session.chosen().portal.unwrap().flip);
+    assert!(!session.shift_chosen(at(0.5, 0.0)), "the opening is in the way");
+    assert!(session.shift_chosen(at(-0.5, 0.0)));
+    assert!(session.text().unwrap().contains("Vector2( 192, 128 )"));
+    assert!(session.delete_chosen());
+    assert_eq!(session.chosen().portal, None);
+    while session.undo() {
+        if session.text().unwrap() == original {
+            break;
+        }
+    }
+    assert_eq!(session.text().unwrap(), original);
 }

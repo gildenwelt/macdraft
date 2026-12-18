@@ -278,6 +278,8 @@ pub struct Portal {
     pub wall_id: Option<i32>,
     pub wall_distance: f64,
     pub closed: bool,
+    /// Only for the display: what is not placed yet lets the map shine through.
+    pub opacity: f64,
 }
 
 impl Portal {
@@ -298,6 +300,7 @@ impl Portal {
             wall_id: wall_id.filter(|id| *id != -1),
             wall_distance: r.or("wall_distance", 0.0),
             closed: r.or("closed", true),
+            opacity: 1.0,
         })
     }
 }

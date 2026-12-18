@@ -59,7 +59,7 @@ pub fn nearest(points: &[Vec2], closed: bool, to: Vec2) -> Option<(usize, f64, f
     nearest_of(points, 0..segments(points, closed), to)
 }
 
-fn segments(points: &[Vec2], closed: bool) -> usize {
+pub(super) fn segments(points: &[Vec2], closed: bool) -> usize {
     if closed {
         points.len()
     } else {
@@ -67,11 +67,11 @@ fn segments(points: &[Vec2], closed: bool) -> usize {
     }
 }
 
-fn segment(points: &[Vec2], number: usize) -> (Vec2, Vec2) {
+pub(super) fn segment(points: &[Vec2], number: usize) -> (Vec2, Vec2) {
     (points[number], points[(number + 1) % points.len()])
 }
 
-fn nearest_of(
+pub(super) fn nearest_of(
     points: &[Vec2],
     numbers: impl IntoIterator<Item = usize>,
     to: Vec2,

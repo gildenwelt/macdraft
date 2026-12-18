@@ -7,9 +7,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use image::{ImageFormat, Rgba, RgbaImage};
+use macdraft_core::edit::{self, Editor, NewPortal};
 use macdraft_core::library::Library;
 use macdraft_core::map::MapFile;
 use macdraft_core::scene::{Scene, SceneOptions};
+use macdraft_core::texture::TextureRef;
 use macdraft_core::variant::Vec2;
 use macdraft_fixtures::{self as fixtures, texture, PACK};
 use macdraft_render::{
@@ -341,6 +343,38 @@ fn walls_have_portals_and_wear() {
     let image = fixture.draw(&map);
     assert_pixel(&image, (20, MIDDLE.1), [0, 0, 161, 255]);
     assert_pixel(&image, MIDDLE, RED);
+}
+
+/// Doors and openings placed by an edit cut the wall like those of the file (REQ-024).
+#[test]
+fn placed_doors_cut_their_wall() {
+    let fixture = Fixture::new();
+    let wall = map(
+        "walls",
+        json!([{
+            "points": "PoolVector2Array( 0, 256, 768, 256 )",
+            "texture": texture("walls/brick.png"), "color": "ffffffff", "loop": false, "type": 1,
+            "joint": 1, "normalize_uv": true, "shadow": false, "node_id": "1", "portals": []
+        }]),
+    );
+    let image = fixture.draw(&wall);
+    assert_pixel(&image, (50, MIDDLE.1), BLUE);
+    assert_pixel(&image, (140, MIDDLE.1), BLUE);
+    let mut map = MapFile::from_bytes(wall.to_string().as_bytes()).unwrap();
+    let library = Library::default();
+    let door = TextureRef::new(texture("portals/door.png"));
+    for (x, texture) in [(200.0, None), (560.0, Some(door))] {
+        let level = &map.world.levels[0];
+        let spot = edit::spot(level, Vec2::new(x, 250.0), 16.0, 64.0, false, None).unwrap();
+        let portal = NewPortal { texture, radius: 64.0, closed: true, flip: false };
+        let (change, _) = Editor::new(&map, 0).unwrap().insert_portal(&library, &portal, &spot);
+        assert!(map.apply(&change));
+    }
+    let placed: Value = serde_json::from_str(&map.to_text()).unwrap();
+    let image = fixture.draw(&placed);
+    assert_pixel(&image, (50, MIDDLE.1), GROUND);
+    assert_pixel(&image, (140, MIDDLE.1), RED);
+    assert_pixel(&image, (100, MIDDLE.1), BLUE);
 }
 
 /// A map with one kind of tile everywhere, seen through the outlines.

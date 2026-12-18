@@ -1,6 +1,6 @@
 //! Elements that can be edited, whatever their kind.
 
-use super::{Common, Level, Object, Path, Wall, WallKind};
+use super::{Common, Level, Object, Path, Portal, Wall, WallKind};
 use crate::pack::Category;
 use crate::texture::TextureRef;
 
@@ -51,6 +51,19 @@ impl Place {
     pub fn new(list: List, at: usize) -> Self {
         Self { list, at }
     }
+}
+
+/// Where a door or window is in the file: the place of its wall in the list of walls, and its own
+/// place in the list of the wall (DEC-037).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PortalPlace {
+    pub wall: usize,
+    pub at: usize,
+}
+
+/// Whether a texture shows a door or window.
+pub fn is_portal(texture: &TextureRef) -> bool {
+    texture.inner().and_then(Category::of) == Some(Category::Portals)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -106,6 +119,15 @@ impl Level {
         let paths = self.paths.iter().map(Element::Path);
         let objects = self.objects.iter().map(Element::Object);
         paths.chain(objects).chain(self.walls.iter().map(Element::Wall))
+    }
+
+    pub fn wall(&self, at: usize) -> Option<&Wall> {
+        self.walls.iter().find(|wall| wall.at == at)
+    }
+
+    pub fn portal(&self, place: PortalPlace) -> Option<(&Wall, &Portal)> {
+        let wall = self.wall(place.wall)?;
+        Some((wall, wall.portals.iter().find(|portal| portal.at == place.at)?))
     }
 
     pub fn element(&self, place: Place) -> Option<Element<'_>> {

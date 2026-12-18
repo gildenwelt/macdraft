@@ -137,6 +137,7 @@ final class MapDocument: NSDocument {
             model?.edit { $0.mirrorChosen() }
         }
     }
+    @objc func turnAround(_ sender: Any?) { model?.turnPortalAround() }
     @objc func bringToFront(_ sender: Any?) { model?.edit { $0.bringToFront() } }
     @objc func sendToBack(_ sender: Any?) { model?.edit { $0.sendToBack() } }
     @objc func toggleLibrary(_ sender: Any?) { model?.showsLibrary.toggle() }
@@ -161,6 +162,8 @@ final class MapDocument: NSDocument {
         switch item.action {
         case #selector(mirrorObjects(_:)):
             return model.canEdit || model.isPlacing
+        case #selector(turnAround(_:)):
+            return model.isPlacingPortal || model.selection.portal != nil
         case #selector(duplicateObjects(_:)),
             #selector(bringToFront(_:)), #selector(sendToBack(_:)):
             return model.canEdit

@@ -1,7 +1,7 @@
-//! Finds elements below the pointer (REQ-018, REQ-022).
+//! Finds elements below the pointer (REQ-018, REQ-022, REQ-024).
 
 use crate::geometry;
-use crate::map::{Element, Level, Object, Path, Place, Wall, WallKind};
+use crate::map::{Element, Level, Object, Path, Place, Portal, PortalPlace, Wall, WallKind};
 use crate::scene::{self, Assets};
 use crate::variant::Vec2;
 
@@ -64,6 +64,54 @@ fn size(object: &Object, assets: &dyn Assets) -> Vec2 {
     size.map_or(scene::MISSING_IMAGE, |(width, height)| {
         Vec2::new(f64::from(width), f64::from(height))
     })
+}
+
+/// Corners of the area of a door, window or opening: as wide as the opening, as high as its image.
+pub fn portal_corners(portal: &Portal, assets: &dyn Assets) -> [Vec2; 4] {
+    let texture = portal.texture.as_ref().filter(|texture| !texture.is_null());
+    let height =
+        texture.and_then(|texture| assets.size(texture)).map(|(_, height)| f64::from(height));
+    let (along, across) = (portal.radius.abs(), height.unwrap_or(scene::MISSING_STRIP.y) / 2.0);
+    let (direction, position) = (portal.direction.normalized(), portal.placement.position);
+    let side = Vec2::new(-direction.y, direction.x);
+    [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+        .map(|(x, y)| position + direction * (along * x) + side * (across * y))
+}
+
+/// The topmost door, window or opening whose area is at most `tolerance` away. Walls that cannot
+/// be chosen do not count.
+pub fn portal_at(
+    level: &Level,
+    assets: &dyn Assets,
+    point: Vec2,
+    tolerance: f64,
+) -> Option<PortalPlace> {
+    let walls = choosable(level).filter_map(|element| match element {
+        Element::Wall(wall) if wall.kind != WallKind::Cave => Some(wall),
+        _ => None,
+    });
+    let mut walls: Vec<&Wall> = walls.collect();
+    walls.sort_by_key(|wall| wall.kind == WallKind::Building);
+    let found = walls.iter().rev().find_map(|wall| {
+        let mut portals = wall.portals.iter().rev();
+        portals
+            .find(|portal| is_inside(&portal_corners(portal, assets), point, tolerance))
+            .map(|portal| (wall, portal))
+    });
+    found.map(|(wall, portal)| PortalPlace { wall: wall.at, at: portal.at })
+}
+
+/// Inside a convex shape or at most `tolerance` away from it.
+fn is_inside(corners: &[Vec2], point: Vec2, tolerance: f64) -> bool {
+    let pairs = corners.iter().zip(corners.iter().cycle().skip(1));
+    let sides: Vec<f64> = pairs.clone().map(|(a, b)| (*b - *a).cross(point - *a)).collect();
+    let is_within = sides.iter().all(|s| *s >= 0.0) || sides.iter().all(|s| *s <= 0.0);
+    is_within
+        || pairs.into_iter().any(|(a, b)| {
+            let along = *b - *a;
+            let share = ((point - *a).dot(along) / along.dot(along).max(1e-9)).clamp(0.0, 1.0);
+            (*a + along * share - point).length() <= tolerance
+        })
 }
 
 /// The topmost element whose picture is at most `tolerance` away.

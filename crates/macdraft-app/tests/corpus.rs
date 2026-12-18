@@ -5,9 +5,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use macdraft_app::{
-    ExportRequest, ExportState, LevelExport, Output, Phase, Scope, Session, Settings, Workspace,
+    ExportRequest, ExportState, Kind, LevelExport, Output, Phase, Scope, Session, Settings,
+    Workspace,
 };
-use macdraft_core::map::{List, MapFile};
+use macdraft_core::map::MapFile;
 use macdraft_core::variant::Vec2;
 use macdraft_render::{Area, ExportOptions, Format, Frame, Presented};
 
@@ -216,7 +217,7 @@ fn objects_are_found_quickly() {
     let session = Session::new(&workspace, map, None, || ());
     for (search, tag) in [("", None), ("tree", None), ("chair wood", None), ("", Some(tag))] {
         let start = Instant::now();
-        let count = session.textures(List::Objects, Scope::All, search, None, tag).textures.len();
+        let count = session.textures(Kind::Objects, Scope::All, search, None, tag).textures.len();
         let time = start.elapsed();
         eprintln!("\"{search}\" {tag:?}: {count} objects in {time:?}");
         assert!(count > 0 && time < Duration::from_secs(2));

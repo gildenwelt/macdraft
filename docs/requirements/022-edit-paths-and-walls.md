@@ -22,6 +22,7 @@ Paths and walls can be selected and changed like objects ([REQ-018](018-edit-obj
   Everything else leaves them out, and the list next to the map says so.
 - Every change can be taken back, byte by byte.
 
-Not included yet: placing and moving doors, the shape of buildings.
+Not included yet: the shape of buildings.
+Placing and moving doors is described in [REQ-024](024-doors-and-windows.md).
 
 Milestone: M5

@@ -7,10 +7,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use macdraft_app::{
-    ExportJob, ExportRequest, ExportState, LevelExport, Phase, Session, Settings, Workspace,
+    ExportJob, ExportRequest, ExportState, Kind, LevelExport, Phase, PortalStyle, Session,
+    Settings, Workspace,
 };
-use macdraft_core::edit::{LineStyle, Order, Property};
-use macdraft_core::map::{Joint, List, MapError, MapFile, FORMAT};
+use macdraft_core::edit::{LineStyle, Order, PortalProperty, Property, NO_TEXTURE};
+use macdraft_core::map::{Joint, MapError, MapFile, FORMAT};
 use macdraft_core::replace::Choices;
 use macdraft_core::report::{Origin, Place};
 use macdraft_core::scene::CELL;
@@ -73,26 +74,68 @@ pub enum ElementKind {
     Objects,
     Paths,
     Walls,
+    /// Doors, windows and openings.
+    Portals,
 }
 
-impl From<List> for ElementKind {
-    fn from(list: List) -> Self {
-        match list {
-            List::Objects => Self::Objects,
-            List::Paths => Self::Paths,
-            List::Walls => Self::Walls,
+impl From<Kind> for ElementKind {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::Objects => Self::Objects,
+            Kind::Paths => Self::Paths,
+            Kind::Walls => Self::Walls,
+            Kind::Portals => Self::Portals,
         }
     }
 }
 
-impl From<ElementKind> for List {
+impl From<ElementKind> for Kind {
     fn from(kind: ElementKind) -> Self {
         match kind {
             ElementKind::Objects => Self::Objects,
             ElementKind::Paths => Self::Paths,
             ElementKind::Walls => Self::Walls,
+            ElementKind::Portals => Self::Portals,
         }
     }
+}
+
+/// A value of the chosen door (REQ-024).
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum PortalChange {
+    /// Blocks light.
+    Closed { on: bool },
+    /// The image looks to the other side.
+    Flip { on: bool },
+    /// Of openings only.
+    Width { cells: f64 },
+}
+
+impl From<PortalChange> for PortalProperty {
+    fn from(change: PortalChange) -> Self {
+        match change {
+            PortalChange::Closed { on } => Self::Closed(on),
+            PortalChange::Flip { on } => Self::Flip(on),
+            PortalChange::Width { cells } => Self::Radius(cells * CELL / 2.0),
+        }
+    }
+}
+
+/// The chosen door, window or opening.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ChosenPortal {
+    /// Nothing for an opening.
+    pub texture: Option<String>,
+    pub closed: bool,
+    pub flip: bool,
+    /// Of the opening, in cells.
+    pub width: f64,
+}
+
+/// The texture that stands for an opening without an image.
+#[uniffi::export]
+pub fn opening_texture() -> String {
+    NO_TEXTURE.to_owned()
 }
 
 /// Corners of walls.
@@ -187,6 +230,8 @@ pub struct ChosenElements {
     pub closed: Option<bool>,
     /// Of walls.
     pub joint: Option<WallJoint>,
+    /// The chosen door, if it is chosen. Nothing else is chosen then.
+    pub portal: Option<ChosenPortal>,
 }
 
 /// Where to look for textures.
@@ -229,6 +274,12 @@ pub struct Brush {
     pub joint: WallJoint,
     pub wall_shadow: bool,
     pub wall_color: u32,
+    /// New doors block light.
+    pub portal_closed: bool,
+    /// The image of new doors looks to the other side.
+    pub portal_flip: bool,
+    /// Of new openings, in cells.
+    pub opening_width: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -1106,6 +1157,12 @@ impl MapSession {
             shrink: chosen.shrink,
             closed: chosen.closed,
             joint: chosen.joint.map(WallJoint::from),
+            portal: chosen.portal.map(|portal| ChosenPortal {
+                texture: portal.texture.map(|texture| texture.path().to_owned()),
+                closed: portal.closed,
+                flip: portal.flip,
+                width: portal.width / CELL,
+            }),
         }
     }
 
@@ -1156,7 +1213,12 @@ impl MapSession {
         self.session.set_property(&property.into())
     }
 
-    /// Changes the chosen paths or walls, depending on the kind of the texture.
+    /// Changes the chosen door.
+    pub fn set_portal(&self, change: PortalChange) -> bool {
+        self.session.set_portal(&change.into())
+    }
+
+    /// Changes the chosen paths, walls or door, depending on the kind of the texture.
     pub fn set_texture(&self, texture: String) -> bool {
         self.session.set_texture(&TextureRef::new(texture))
     }
@@ -1194,7 +1256,7 @@ impl MapSession {
     pub fn brush(&self) -> Brush {
         let brush = self.session.brush();
         Brush {
-            kind: brush.list().into(),
+            kind: brush.kind().into(),
             texture: brush.texture.map(|texture| texture.path().to_owned()),
             is_colorable: brush.is_colorable,
             rotation: brush.rotation,
@@ -1212,6 +1274,9 @@ impl MapSession {
             joint: brush.line.joint.into(),
             wall_shadow: brush.line.shadow,
             wall_color: number_of(brush.line.color),
+            portal_closed: brush.portal.closed,
+            portal_flip: brush.portal.flip,
+            opening_width: brush.portal.width / CELL,
         }
     }
 
@@ -1237,6 +1302,11 @@ impl MapSession {
                 joint: brush.joint.into(),
                 shadow: brush.wall_shadow,
                 color: color_of(brush.wall_color),
+            },
+            portal: PortalStyle {
+                closed: brush.portal_closed,
+                flip: brush.portal_flip,
+                width: brush.opening_width * CELL,
             },
         });
     }

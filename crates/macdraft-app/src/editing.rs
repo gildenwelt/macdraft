@@ -1,23 +1,27 @@
-//! Choosing and changing elements in a window (REQ-018, REQ-022). While the pointer moves something, only the
-//! picture changes; the map changes when it is released.
+//! Choosing and changing elements in a window (REQ-018, REQ-022, REQ-024). While the pointer moves
+//! something, only the picture changes; the map changes when it is released. A door is chosen on its
+//! own (DEC-037).
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use macdraft_core::browse;
 use macdraft_core::edit::{
-    self, nearest, Edit, Editor, Motion, NewLine, Order, Places, PointChange, Property,
+    self, nearest, Edit, Editor, Motion, NewLine, NewPortal, Order, Places, PointChange,
+    PortalProperty, Property, Spot,
 };
 use macdraft_core::library::Library;
-use macdraft_core::map::{Element, Joint, Level, List, MapFile, Object, Path, Place, Wall};
+use macdraft_core::map::{
+    Element, Joint, Level, List, MapFile, Object, Path, Place, PortalPlace, Wall,
+};
 use macdraft_core::pick;
 use macdraft_core::replace;
-use macdraft_core::scene::CELL;
+use macdraft_core::scene::{self, CELL};
 use macdraft_core::texture::TextureRef;
 use macdraft_core::variant::{Color, Vec2};
 use macdraft_render::{Images, Marks};
 
-use crate::placing::{snapped, Brush, OPACITY};
+use crate::placing::{find_spot, portal_radius, snapped, Brush, Kind, NEAR_WALL, OPACITY};
 use crate::session::{Session, Shared};
 use crate::workspace::lock;
 
@@ -35,8 +39,21 @@ const SNAP: f64 = std::f64::consts::PI / 12.0;
 struct Step {
     level: u32,
     edit: Edit,
-    before: Places,
-    after: Places,
+    before: Choice,
+    after: Choice,
+}
+
+/// What is chosen: elements, or a single door.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Choice {
+    places: Places,
+    portal: Option<PortalPlace>,
+}
+
+impl From<Places> for Choice {
+    fn from(places: Places) -> Self {
+        Self { places, portal: None }
+    }
 }
 
 #[derive(Clone)]
@@ -53,6 +70,8 @@ enum Grab {
     Point {
         from: Vec2,
     },
+    /// Puts the chosen door somewhere else on a wall.
+    Portal,
     /// Chooses everything in a rectangle, in addition to what was chosen before. Without moving,
     /// `hit` is chosen.
     Frame {
@@ -147,6 +166,15 @@ pub(crate) struct Editing {
     pub pointer: Option<Vec2>,
     /// Points of a path or wall that is being drawn.
     pub line: Vec<Vec2>,
+    /// The chosen door. Nothing else is chosen then.
+    portal: Option<PortalPlace>,
+    /// Where the chosen door is being moved to.
+    moved_portal: Option<Spot>,
+    /// The pointer on the map while a door is being placed, how far from a wall it finds a place,
+    /// and whether it snaps.
+    pub portal_pointer: Option<(Vec2, f64, bool)>,
+    /// The new door at the pointer and its place.
+    pub ghost: Option<(Spot, NewPortal)>,
     undo: Vec<Step>,
     redo: Vec<Step>,
 }
@@ -197,6 +225,19 @@ pub struct Chosen {
     pub closed: Option<bool>,
     /// Of walls.
     pub joint: Option<Joint>,
+    /// The chosen door, if it is chosen. Nothing else is chosen then.
+    pub portal: Option<ChosenPortal>,
+}
+
+/// A chosen door, window or opening.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChosenPortal {
+    /// Nothing for an opening.
+    pub texture: Option<TextureRef>,
+    pub closed: bool,
+    pub flip: bool,
+    /// Of the opening, in map units.
+    pub width: f64,
 }
 
 impl Chosen {
@@ -215,12 +256,19 @@ impl Editing {
     pub fn clear(&mut self) {
         (self.chosen, self.outlines, self.frame) = Default::default();
         (self.drag, self.motion, self.pointer, self.points) = (None, None, None, None);
+        (self.portal, self.moved_portal, self.portal_pointer, self.ghost) =
+            (None, None, None, None);
         self.line.clear();
     }
 
     pub fn is_moving(&self) -> bool {
         let moves_point = self.points.as_ref().is_some_and(|points| points.moved.is_some());
-        self.motion.is_some() || self.pointer.is_some() || moves_point || !self.line.is_empty()
+        let moves_portal = self.moved_portal.is_some() || self.ghost.is_some();
+        self.motion.is_some()
+            || self.pointer.is_some()
+            || moves_point
+            || !self.line.is_empty()
+            || moves_portal
     }
 
     pub fn is_placing(&self) -> bool {
@@ -251,6 +299,12 @@ impl Editing {
             level.show_changed(place, &change);
         }
         level.objects.extend(self.pointer.and_then(|at| self.brush.as_ref()?.ghost(at)));
+        if let (Some(place), Some(spot)) = (self.portal, &self.moved_portal) {
+            level.show_portal_moved(place, spot);
+        }
+        if let Some((spot, portal)) = &self.ghost {
+            level.show_new_portal(spot, portal, OPACITY);
+        }
         if let Some(line) = self.unfinished_line() {
             match line.list {
                 List::Paths => {
@@ -349,9 +403,23 @@ impl Shared {
 
     /// Finds the frames again after the choice, the map or the packs have changed.
     pub(crate) fn update_frames(&self) {
-        let chosen = lock(&self.state).editing.chosen.clone();
+        let (chosen, portal) = {
+            let editing = &lock(&self.state).editing;
+            (editing.chosen.clone(), editing.portal)
+        };
         let (mut outlines, mut frame) = (Vec::new(), None);
         let mut points = None;
+        let mut portal_exists = false;
+        if let Some(portal) = portal {
+            let (map, images, index) = self.shown_map();
+            if let (Some(images), Some(level)) = (images, level(&map, index)) {
+                if let Some((_, door)) = level.portal(portal) {
+                    let points = pick::portal_corners(door, &*images).to_vec();
+                    outlines.push(Outline { points, is_closed: true, can_move: false });
+                    portal_exists = true;
+                }
+            }
+        }
         if !chosen.is_empty() {
             let (map, images, index) = self.shown_map();
             if let (Some(images), Some(level)) = (images, level(&map, index)) {
@@ -375,7 +443,10 @@ impl Shared {
             }
         }
         let mut state = lock(&self.state);
-        if state.editing.chosen == chosen {
+        if state.editing.chosen == chosen && state.editing.portal == portal {
+            if !portal_exists {
+                state.editing.portal = None;
+            }
             (state.editing.outlines, state.editing.frame) = (outlines, frame);
             // While points are being changed, they follow the map.
             let before = state.editing.points.take();
@@ -388,13 +459,26 @@ impl Shared {
         }
     }
 
-    pub(crate) fn choose(&self, mut chosen: Places) {
-        chosen.sort_unstable();
-        chosen.dedup();
-        if lock(&self.state).editing.chosen != chosen {
+    pub(crate) fn choose(&self, chosen: Places) {
+        self.choose_all_of(chosen.into());
+    }
+
+    /// Chooses a door, and nothing else.
+    pub(crate) fn choose_portal(&self, portal: PortalPlace) {
+        self.choose_all_of(Choice { places: Vec::new(), portal: Some(portal) });
+    }
+
+    fn choose_all_of(&self, mut choice: Choice) {
+        choice.places.sort_unstable();
+        choice.places.dedup();
+        let is_new = {
+            let editing = &lock(&self.state).editing;
+            editing.chosen != choice.places || editing.portal != choice.portal
+        };
+        if is_new {
             {
                 let editing = &mut lock(&self.state).editing;
-                editing.chosen = chosen;
+                (editing.chosen, editing.portal) = (choice.places, choice.portal);
                 editing.points = None;
             }
             self.update_frames();
@@ -404,9 +488,15 @@ impl Shared {
 
     /// Applies an edit of the current level and chooses the given elements.
     pub(crate) fn perform(self: &Arc<Self>, edit: Edit, after: Places) -> bool {
+        self.perform_choosing(edit, after.into())
+    }
+
+    /// Like `perform`, and chooses elements or a door.
+    pub(crate) fn perform_choosing(self: &Arc<Self>, edit: Edit, after: Choice) -> bool {
         let (before, level) = {
             let state = lock(&self.state);
-            (state.editing.chosen.clone(), state.status.level)
+            let editing = &state.editing;
+            (Choice { places: editing.chosen.clone(), portal: editing.portal }, state.status.level)
         };
         let Some(level) = level.filter(|_| !edit.is_empty()) else { return false };
         if !self.apply(level, &edit, after.clone()) {
@@ -421,7 +511,7 @@ impl Shared {
         true
     }
 
-    fn apply(self: &Arc<Self>, level: u32, edit: &Edit, chosen: Places) -> bool {
+    fn apply(self: &Arc<Self>, level: u32, edit: &Edit, chosen: Choice) -> bool {
         let mut map = MapFile::clone(&self.map());
         if !map.apply(edit) {
             return false;
@@ -430,7 +520,8 @@ impl Shared {
         {
             let mut state = lock(&self.state);
             (state.editing.drag, state.editing.motion) = (None, None);
-            state.editing.chosen = chosen;
+            state.editing.moved_portal = None;
+            (state.editing.chosen, state.editing.portal) = (chosen.places, chosen.portal);
             state.editing.chosen.sort_unstable();
             if let Some(points) = &mut state.editing.points {
                 points.moved = None;
@@ -514,6 +605,17 @@ impl Session {
             (editing.chosen.clone(), editing.points.as_ref().map(|points| points.place))
         };
         let hit = pick::at(level, &*images, start, NEAR_OBJECT * density / scale);
+        // Doors lie above their walls, but below objects above the walls.
+        let is_above_walls = |place: Place| {
+            let element = level.element(place);
+            element.and_then(|e| e.layer()).is_some_and(|layer| layer > scene::WALL_LAYER)
+        };
+        let door = pick::portal_at(level, &*images, start, NEAR_OBJECT * density / scale);
+        if let Some(door) = door.filter(|_| !extend && !hit.is_some_and(is_above_walls)) {
+            lock(&shared.state).editing.drag = Some(drag(Grab::Portal));
+            shared.choose_portal(door);
+            return;
+        }
         if hit.is_some() && hit == points {
             // A double click on its line adds a point.
             shared.change(|state| state.status.selection += 1);
@@ -641,6 +743,10 @@ impl Session {
             (grab, start, end, state.editing.frame, images, state.status.level)
         };
         let snaps = shared.workspace.settings().snaps() != invert;
+        if let Grab::Portal = grab {
+            self.drag_portal(end, snaps);
+            return;
+        }
         if let Grab::Point { from } = grab {
             let to = from + end - start;
             shared.change(|state| {
@@ -689,15 +795,39 @@ impl Session {
         shared.prepare_again();
     }
 
+    /// Finds the place on a wall for the chosen door near a position.
+    fn drag_portal(&self, end: Vec2, snaps: bool) {
+        let shared = &self.shared;
+        let (map, _, index) = shared.shown_map();
+        let (portal, reach) = {
+            let state = lock(&shared.state);
+            let reach = NEAR_WALL * state.density.unwrap_or(1.0) / state.view.scale();
+            (state.editing.portal, reach)
+        };
+        let found = portal.zip(level(&map, index)).and_then(|(place, level)| {
+            let (_, door) = level.portal(place)?;
+            find_spot(level, end, reach, door.radius.abs(), snaps, Some(place))
+        });
+        shared.change(|state| {
+            state.editing.moved_portal = found;
+            state.status.selection += 1;
+        });
+        shared.prepare_again();
+    }
+
     /// The pointer was released. Returns whether the map has changed.
     pub fn release(&self) -> bool {
-        let (drag, motion, moved) = {
+        let (drag, motion, moved, portal) = {
             let mut state = lock(&self.shared.state);
             let editing = &mut state.editing;
             let moved = editing.points.as_ref().and_then(|p| Some((p.place, p.change()?)));
-            (editing.drag.take(), editing.motion, moved)
+            let portal = editing.portal.zip(editing.moved_portal);
+            (editing.drag.take(), editing.motion, moved, portal)
         };
         let is_changed = match (drag, motion) {
+            (Some(Drag { grab: Grab::Portal, .. }), _) => {
+                portal.is_some_and(|(place, spot)| self.move_portal(place, &spot))
+            }
             (Some(Drag { grab: Grab::Point { .. }, .. }), _) => {
                 moved.is_some_and(|(place, change)| self.change_point(place, &change))
             }
@@ -726,7 +856,9 @@ impl Session {
             was_dragging = state.editing.drag.take().is_some();
             let points = state.editing.points.as_mut();
             let point = points.and_then(|points| points.moved.take());
-            was_moved = state.editing.motion.take().is_some() || point.is_some();
+            let portal = state.editing.moved_portal.take();
+            was_moved =
+                state.editing.motion.take().is_some() || point.is_some() || portal.is_some();
             state.status.selection += 1;
         });
         if was_moved {
@@ -788,6 +920,16 @@ impl Session {
         let library = self.shared.workspace.library();
         let state = lock(&self.shared.state);
         let Some(level) = level(&map, state.status.level) else { return Chosen::default() };
+        if let Some((_, door)) = state.editing.portal.and_then(|place| level.portal(place)) {
+            let texture = door.texture.clone().filter(|_| !door.is_opening());
+            let portal = ChosenPortal {
+                texture,
+                closed: door.closed,
+                flip: door.is_flipped(),
+                width: door.radius.abs() * 2.0,
+            };
+            return Chosen { portal: Some(portal), ..Chosen::default() };
+        }
         let places = &state.editing.chosen;
         let elements: Vec<Element> =
             places.iter().filter_map(|place| level.element(*place)).collect();
@@ -855,6 +997,10 @@ impl Session {
     ///
     /// Moves the chosen point, or else the chosen elements, by a distance in cells.
     pub fn shift_chosen(&self, by: Vec2) -> bool {
+        let portal = lock(&self.shared.state).editing.portal;
+        if let Some(place) = portal {
+            return self.shift_portal(place, by * CELL);
+        }
         if let Some((place, at, from)) = self.chosen_point() {
             return self.change_point(place, &PointChange::Move { at, to: from + by * CELL });
         }
@@ -885,6 +1031,39 @@ impl Session {
             factor: scale.filter(|_| size > 0.0).map_or(1.0, |scale| scale / size),
         };
         self.change_chosen(|e, chosen| e.transform(chosen, &motion))
+    }
+
+    /// Moves a door along its wall, as far as the distance goes in its direction.
+    fn shift_portal(&self, place: PortalPlace, by: Vec2) -> bool {
+        let map = self.shared.map();
+        let index = lock(&self.shared.state).status.level;
+        let Some(level) = level(&map, index) else { return false };
+        let Some((_, door)) = level.portal(place) else { return false };
+        let along = by.dot(door.direction);
+        let to = door.placement.position + door.direction * along;
+        let found = edit::spot(level, to, 1.0, door.radius.abs(), false, Some(place));
+        let found = found.filter(|spot| spot.wall == place.wall && along.abs() > 1e-9);
+        found.is_some_and(|spot| self.move_portal(place, &spot))
+    }
+
+    fn move_portal(&self, place: PortalPlace, spot: &Spot) -> bool {
+        self.portal_edit(|editor| editor.move_portal(place, spot))
+    }
+
+    /// Builds and applies an edit of a door, and chooses it where it is afterwards.
+    fn portal_edit(&self, build: impl FnOnce(&Editor) -> (Edit, Option<PortalPlace>)) -> bool {
+        let map = self.shared.map();
+        let level = lock(&self.shared.state).status.level;
+        let Some(editor) = level.and_then(|level| Editor::new(&map, level)) else { return false };
+        let (edit, after) = build(&editor);
+        self.shared.perform_choosing(edit, Choice { places: Vec::new(), portal: after })
+    }
+
+    /// Changes the chosen door.
+    pub fn set_portal(&self, property: &PortalProperty) -> bool {
+        let Some(library) = self.shared.workspace.library() else { return false };
+        let Some(place) = lock(&self.shared.state).editing.portal else { return false };
+        self.portal_edit(|editor| (editor.set_portal(&library, place, property), Some(place)))
     }
 
     pub fn mirror_chosen(&self) -> bool {
@@ -925,6 +1104,16 @@ impl Session {
 
     /// Changes the chosen paths or walls, depending on the kind of the texture.
     pub fn set_texture(&self, texture: &TextureRef) -> bool {
+        let has_portal = lock(&self.shared.state).editing.portal.is_some();
+        if has_portal {
+            if Kind::of(texture) != Kind::Portals {
+                return false;
+            }
+            let images = lock(&self.shared.state).images.clone();
+            let images = images.as_ref().map(|(_, images)| &**images);
+            let radius = portal_radius(texture, 256.0, images);
+            return self.set_portal(&PortalProperty::Texture { texture: texture.clone(), radius });
+        }
         let Some(library) = self.shared.workspace.library() else { return false };
         self.change_chosen(|e, chosen| e.set_texture(&library, chosen, texture))
     }
@@ -941,6 +1130,10 @@ impl Session {
     /// Deletes the chosen point, as long as enough are left. Elements are only deleted while no
     /// points are shown.
     pub fn delete_chosen(&self) -> bool {
+        let portal = lock(&self.shared.state).editing.portal;
+        if let Some(place) = portal {
+            return self.portal_edit(|editor| (editor.delete_portal(place), None));
+        }
         if lock(&self.shared.state).editing.points.is_some() {
             let Some((place, at, _)) = self.chosen_point() else { return false };
             let is_changed = self.change_point(place, &PointChange::Remove { at });
@@ -957,10 +1150,15 @@ impl Session {
         let (replaced, library, chosen) = {
             let state = lock(&self.shared.state);
             let Some((library, _)) = state.images.clone() else { return false };
-            (state.replaced.clone(), library, state.editing.chosen.clone())
+            let editing = &state.editing;
+            (
+                state.replaced.clone(),
+                library,
+                Choice { places: editing.chosen.clone(), portal: editing.portal },
+            )
         };
         let edit = edit::write_replacements(&self.shared.map(), &library, &replaced);
-        self.shared.perform(edit, chosen)
+        self.shared.perform_choosing(edit, chosen)
     }
 
     /// Takes the last change back.

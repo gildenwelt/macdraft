@@ -242,7 +242,7 @@ final class CanvasView: NSView {
                 switch brush.kind {
                 case .objects: brush.scale = scaled(brush.scale * 100) / 100
                 case .paths: brush.width = scaled(brush.width * 100) / 100
-                case .walls: break
+                case .walls, .portals: break
                 }
             }
         } else {

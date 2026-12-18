@@ -1,7 +1,7 @@
 import MacDraftCore
 import SwiftUI
 
-/// Shows and changes the chosen objects, paths and walls (REQ-018, REQ-022).
+/// Shows and changes the chosen objects, paths, walls and doors (REQ-018, REQ-022, REQ-024).
 @MainActor
 struct SelectionInspector: View {
     @ObservedObject var model: MapModel
@@ -26,11 +26,13 @@ struct SelectionInspector: View {
     }
 
     var body: some View {
-        if selection.count == 0 {
+        if let portal = selection.portal {
+            portalForm(portal)
+        } else if selection.count == 0 {
             ContentUnavailableView(
                 "Nothing selected", systemImage: "cursorarrow",
                 description: Text(
-                    "Click an object, a path or a wall on the map, or drag a frame around several."))
+                    "Click an object, a path, a wall or a door on the map, or drag a frame around several."))
         } else {
             Form {
                 titleSection
@@ -50,6 +52,50 @@ struct SelectionInspector: View {
             }
             .formStyle(.grouped)
         }
+    }
+
+    private func portalForm(_ portal: ChosenPortal) -> some View {
+        Form {
+            Section {
+                if let texture = portal.texture {
+                    Text(verbatim: texture.split(separator: "/").last.map(String.init) ?? "")
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(Text(verbatim: texture))
+                } else {
+                    Text("Opening without a Door")
+                }
+                Button("Other Image…") { showsTextures = true }
+                    .popover(isPresented: $showsTextures, arrowEdge: .leading) {
+                        LineTextures(model: model, kind: .portals)
+                    }
+                Text("Drag it along its wall or onto another wall. F turns it around.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle(
+                    "Closed, Blocks Light",
+                    isOn: Binding(
+                        get: { portal.closed },
+                        set: { on in model.edit { $0.setPortal(change: .closed(on: on)) } }))
+                Toggle(
+                    "Turned Around",
+                    isOn: Binding(
+                        get: { portal.flip },
+                        set: { on in model.edit { $0.setPortal(change: .flip(on: on)) } }))
+                if portal.texture == nil {
+                    NumberField(title: "Width in cells", value: portal.width, digits: 2, step: 0.5) {
+                        value in
+                        model.edit { $0.setPortal(change: .width(cells: value)) }
+                    }
+                }
+            }
+            Section {
+                Button("Delete", role: .destructive) { model.edit { $0.deleteChosen() } }
+            }
+        }
+        .formStyle(.grouped)
     }
 
     private var titleSection: some View {
@@ -225,7 +271,7 @@ struct SelectionInspector: View {
     }
 }
 
-/// Another texture for the chosen paths or walls.
+/// Another texture for the chosen paths, walls or door.
 @MainActor
 private struct LineTextures: View {
     @ObservedObject var model: MapModel

@@ -56,7 +56,8 @@ It is built in steps:
 - **M5a Objects:** select, change, undo, save with a backup, write replaced textures into the map: REQ-018, REQ-019, rest of REQ-017.
 - **M5b New objects:** library, placing, colours, snapping: REQ-020, REQ-021.
 - **M5c Paths and walls:** select, change, edit points, draw: REQ-022, REQ-023.
-- Further steps: portals, terrain, new maps.
+- **M5d Doors and windows:** place, choose, move, change: REQ-024.
+- Further steps: terrain, new maps.
 
 Criteria for all steps:
 

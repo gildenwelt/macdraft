@@ -206,7 +206,7 @@
 "Find objects, paths and walls and place them on the map" = "Objekte, Pfade und Wände suchen und auf die Karte setzen";
 "Show and change what is selected" = "Ausgewähltes zeigen und ändern";
 "Nothing selected" = "Nichts ausgewählt";
-"Click an object, a path or a wall on the map, or drag a frame around several." = "Klicke ein Objekt, einen Pfad oder eine Wand auf der Karte an oder ziehe einen Rahmen um mehrere.";
+"Click an object, a path, a wall or a door on the map, or drag a frame around several." = "Klicke ein Objekt, einen Pfad, eine Wand oder eine Tür auf der Karte an oder ziehe einen Rahmen um mehrere.";
 "%lld elements selected" = "%lld Elemente ausgewählt";
 "Kind" = "Art";
 "Objects" = "Objekte";
@@ -224,6 +224,14 @@
 "Beveled" = "Abgeschrägt";
 "Round" = "Rund";
 "Closed" = "Geschlossen";
+"Doors" = "Türen";
+"Closed, Blocks Light" = "Geschlossen, blockiert Licht";
+"Drag it along its wall or onto another wall. F turns it around." = "Ziehe sie entlang ihrer Wand oder auf eine andere Wand. F dreht sie um.";
+"Opening without a Door" = "Öffnung ohne Tür";
+"Other Image…" = "Anderes Bild…";
+"Point at a wall and click to place. F turns it around." = "Zeige auf eine Wand und klicke, um sie zu setzen. F dreht sie um.";
+"Turn Door Around" = "Tür umdrehen";
+"Turned Around" = "Umgedreht";
 "Each click adds a point. Double-click or Return finishes, a click on the first point closes, Delete removes the last point." = "Jeder Klick setzt einen Punkt. Doppelklick oder Eingabetaste beendet, ein Klick auf den ersten Punkt schließt, die Rücktaste entfernt den letzten Punkt.";
 "Other Texture…" = "Andere Textur …";
 "Drag a point to move it. Double-click the line to add one, Delete removes the chosen one." = "Ziehe einen Punkt, um ihn zu verschieben. Ein Doppelklick auf die Linie fügt einen hinzu, die Rücktaste entfernt den gewählten.";

@@ -6,10 +6,11 @@ use std::fs;
 use std::sync::Arc;
 
 use macdraft_core::edit::{
-    self, Edit, Editor, LineStyle, Motion, NewLine, NewObject, Order, Places, PointChange, Property,
+    self, Edit, Editor, LineStyle, Motion, NewLine, NewObject, NewPortal, Order, Places,
+    PointChange, PortalProperty, Property,
 };
 use macdraft_core::library::Library;
-use macdraft_core::map::{Joint, List, MapFile, Object, Path, Place, Placement, Wall};
+use macdraft_core::map::{Joint, List, MapFile, Object, Path, Place, Placement, PortalPlace, Wall};
 use macdraft_core::pick;
 use macdraft_core::replace::{self, Replacements};
 use macdraft_core::scene::{Assets, TextShape};
@@ -597,6 +598,18 @@ fn paths_and_walls_are_picked() {
     assert_eq!(within, [Place::new(List::Paths, 0), Place::new(List::Paths, 1)]);
 }
 
+#[test]
+fn doors_are_picked_before_their_wall() {
+    let map = read(&lines());
+    let level = &map.world.levels[0];
+    let at = |x: f64, y: f64| pick::portal_at(level, &Rings, Vec2::new(x, y), 2.0);
+    // As wide as the opening, as high as the image.
+    assert_eq!(at(30.0, 300.0), Some(PortalPlace { wall: 2, at: 0 }));
+    assert_eq!(at(60.0, 300.0), None);
+    assert_eq!(at(0.0, 330.0), None);
+    assert_eq!(at(256.0, 10.0), Some(PortalPlace { wall: 0, at: 0 }), "buildings lie above");
+}
+
 #[derive(Debug, Clone)]
 enum Step {
     Transform(Places, f64, f64, f64, f64),
@@ -697,6 +710,204 @@ proptest! {
         for (text, edit) in history.into_iter().rev() {
             prop_assert!(map.apply(&edit.opposite()));
             prop_assert_eq!(map.to_text(), text);
+        }
+    }
+}
+
+fn new_portal(file: Option<&str>, radius: f64) -> NewPortal {
+    let texture = file.map(|file| TextureRef::new(texture(file)));
+    NewPortal { texture, radius, closed: true, flip: false }
+}
+
+fn spot(map: &MapFile, x: f64, y: f64, reach: f64, snap: bool) -> Option<edit::Spot> {
+    edit::spot(&map.world.levels[0], Vec2::new(x, y), reach, 64.0, snap, None)
+}
+
+fn portal_value(map: &MapFile, place: PortalPlace) -> &Value {
+    &map.document()["world"]["levels"]["0"]["walls"][place.wall]["portals"][place.at]
+}
+
+#[test]
+fn new_doors_look_like_those_of_the_original() {
+    let mut map = read(&lines());
+    let library = Library::default();
+    let found = spot(&map, 300.0, 505.0, 32.0, false).unwrap();
+    assert_eq!((found.wall, found.number, found.position), (2, 2, Vec2::new(300.0, 512.0)));
+    assert!((found.share - 0.4140625).abs() < 1e-9);
+    let door = new_portal(Some("portals/door.png"), 64.0);
+    let (edit, place) = editor(&map).insert_portal(&library, &door, &found);
+    assert_eq!(place, Some(PortalPlace { wall: 2, at: 1 }));
+    apply(&mut map, &edit);
+    check_doors(&map);
+    let value = portal_value(&map, place.unwrap());
+    let keys: Vec<&str> = value.as_object().unwrap().keys().map(String::as_str).collect();
+    let order = [
+        "position",
+        "rotation",
+        "scale",
+        "direction",
+        "texture",
+        "radius",
+        "point_index",
+        "wall_id",
+        "wall_distance",
+        "closed",
+        "node_id",
+    ];
+    assert_eq!(keys, order);
+    let expected = json!({
+        "position": "Vector2( 300, 512 )", "rotation": "half a turn", "scale": "Vector2( 1, 1 )",
+        "direction": "Vector2( -1, 0 )", "texture": texture("portals/door.png"), "radius": 64,
+        "point_index": 2, "wall_id": "34", "wall_distance": 2.41406, "closed": true,
+        "node_id": "36"
+    });
+    let mut expected = expected;
+    // Six digits, as the original writes numbers.
+    expected["rotation"] = serde_json::from_str("3.14159").unwrap();
+    assert_eq!(*value, expected);
+    assert_eq!(map.document()["world"]["next_node_id"], "37");
+
+    // It looks to the other side, and it is in the way of others.
+    let placed = place.unwrap();
+    let edit = editor(&map).set_portal(&library, placed, &PortalProperty::Flip(true));
+    apply(&mut map, &edit);
+    let (_, flipped) = map.world.levels[0].portal(placed).unwrap();
+    assert!(flipped.is_flipped() && flipped.placement.rotation.abs() < 1e-5);
+    assert!(spot(&map, 330.0, 505.0, 32.0, false).is_none());
+    // Not at a bend of the wall.
+    assert!(spot(&map, 480.0, 505.0, 20.0, false).is_none());
+
+    // Walls of buildings take doors as well, and openings have no image.
+    let building = edit::Spot {
+        wall: 0,
+        number: 0,
+        share: 100.0 / 512.0,
+        position: Vec2::new(100.0, 0.0),
+        direction: Vec2::new(1.0, 0.0),
+    };
+    let opening = new_portal(None, 32.0);
+    let (edit, place) = editor(&map).insert_portal(&library, &opening, &building);
+    assert_eq!(place, Some(PortalPlace { wall: 0, at: 1 }));
+    apply(&mut map, &edit);
+    check_doors(&map);
+    assert_eq!(portal_value(&map, place.unwrap())["texture"], edit::NO_TEXTURE);
+    let too_wide = new_portal(None, 200.0);
+    assert!(editor(&map).insert_portal(&library, &too_wide, &building).0.is_empty());
+}
+
+#[test]
+fn doors_snap_to_straight_points() {
+    let mut map = read(&lines());
+    let to = Vec2::new(256.0, 512.0);
+    let edit =
+        editor(&map).change_point(Place::new(List::Walls, 2), &PointChange::Insert { at: 3, to });
+    apply(&mut map, &edit);
+    let found = spot(&map, 260.0, 508.0, 32.0, true).unwrap();
+    assert_eq!((found.wall, found.number, found.share, found.position), (2, 3, 0.0, to));
+    assert_eq!(found.direction, Vec2::new(-1.0, 0.0));
+    let found = spot(&map, 260.0, 508.0, 32.0, false).unwrap();
+    assert_eq!((found.number, found.position), (2, Vec2::new(260.0, 512.0)));
+}
+
+#[test]
+fn doors_move_between_walls_and_change() {
+    let mut document = lines();
+    document["world"]["levels"]["0"]["walls"][2]["portals"][0]["from_a_mod"] = json!([1.50]);
+    let mut map = read(&document);
+    let library = Library::default();
+    let door = PortalPlace { wall: 2, at: 0 };
+    let along = spot(&map, 3.0, 100.0, 32.0, false).unwrap();
+    let (edit, place) = editor(&map).move_portal(door, &along);
+    assert_eq!(place, Some(door));
+    apply(&mut map, &edit);
+    check_doors(&map);
+    assert_eq!(
+        map.world.levels[0].portal(door).unwrap().1.placement.position,
+        Vec2::new(0.0, 100.0)
+    );
+
+    let other = spot(&map, 505.0, 300.0, 32.0, false).unwrap();
+    assert_eq!(other.wall, 1);
+    let (edit, place) = editor(&map).move_portal(door, &other);
+    let moved = PortalPlace { wall: 1, at: 2 };
+    assert_eq!(place, Some(moved));
+    apply(&mut map, &edit);
+    check_doors(&map);
+    assert_eq!(wall(&map, 2).portals.len(), 0);
+    assert_eq!(portal_value(&map, moved)["from_a_mod"], json!([1.50]));
+    assert!(!map.world.levels[0].portal(moved).unwrap().1.is_flipped(), "it keeps its side");
+
+    let set = |map: &mut MapFile, property: PortalProperty| {
+        let edit = editor(map).set_portal(&library, moved, &property);
+        let is_changed = !edit.is_empty();
+        apply(map, &edit);
+        is_changed
+    };
+    assert!(set(&mut map, PortalProperty::Closed(false)));
+    assert!(!map.world.levels[0].portal(moved).unwrap().1.closed);
+    assert!(!set(&mut map, PortalProperty::Radius(100.0)), "only openings");
+    let window = TextureRef::new("res://packs/other/textures/portals/window.png");
+    assert!(set(&mut map, PortalProperty::Texture { texture: window.clone(), radius: 32.0 }));
+    let (_, changed) = map.world.levels[0].portal(moved).unwrap();
+    assert_eq!((changed.texture.as_ref(), changed.radius), (Some(&window), 32.0));
+    let wide = PortalProperty::Texture { texture: window, radius: 400.0 };
+    assert!(!set(&mut map, wide), "it would reach into the other door");
+
+    let edit = editor(&map).delete_portal(moved);
+    apply(&mut map, &edit);
+    assert_eq!(wall(&map, 1).portals.len(), 2);
+    assert!(editor(&map).delete_portal(moved).is_empty());
+}
+
+#[test]
+fn doors_survive_strange_input() {
+    let map = read(&lines());
+    let library = Library::default();
+    assert!(spot(&map, f64::NAN, 0.0, 32.0, true).is_none());
+    assert!(edit::spot(
+        &map.world.levels[0],
+        Vec2::new(300.0, 505.0),
+        32.0,
+        f64::INFINITY,
+        true,
+        None
+    )
+    .is_none());
+    let found = spot(&map, 300.0, 505.0, 32.0, false).unwrap();
+    let huge = new_portal(None, 1e12);
+    assert!(editor(&map).insert_portal(&library, &huge, &found).0.is_empty());
+    let nowhere = edit::Spot { wall: 99, ..found };
+    assert!(editor(&map).insert_portal(&library, &new_portal(None, 10.0), &nowhere).0.is_empty());
+    let missing = PortalPlace { wall: 2, at: 9 };
+    assert!(editor(&map).move_portal(missing, &found).0.is_empty());
+    assert!(editor(&map).set_portal(&library, missing, &PortalProperty::Closed(false)).is_empty());
+}
+
+proptest! {
+    #[test]
+    fn doors_stay_in_their_walls(
+        steps in prop::collection::vec(
+            (0u8..4, -100.0..700.0f64, -100.0..700.0f64, 1.0..300.0f64, any::<bool>()), 1..20)
+    ) {
+        let mut map = read(&lines());
+        let library = Library::default();
+        for (kind, x, y, radius, snap) in steps {
+            let level = &map.world.levels[0];
+            let found = edit::spot(level, Vec2::new(x, y), 64.0, radius, snap, None);
+            let doors: Vec<PortalPlace> = level.walls.iter().flat_map(|wall| {
+                wall.portals.iter().map(|door| PortalPlace { wall: wall.at, at: door.at })
+            }).collect();
+            let chosen = doors.get((x.abs() as usize) % doors.len().max(1)).copied();
+            let editor = editor(&map);
+            let edit = match (kind, found, chosen) {
+                (0, Some(spot), _) => editor.insert_portal(&library, &new_portal(None, radius), &spot).0,
+                (1, Some(spot), Some(door)) => editor.move_portal(door, &spot).0,
+                (2, _, Some(door)) => editor.delete_portal(door),
+                (3, _, Some(door)) => editor.set_portal(&library, door, &PortalProperty::Flip(snap)),
+                _ => continue,
+            };
+            apply(&mut map, &edit);
+            check_doors(&map);
         }
     }
 }

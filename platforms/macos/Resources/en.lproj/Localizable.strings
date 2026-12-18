@@ -206,7 +206,7 @@
 "Find objects, paths and walls and place them on the map" = "Find objects, paths and walls and place them on the map";
 "Show and change what is selected" = "Show and change what is selected";
 "Nothing selected" = "Nothing selected";
-"Click an object, a path or a wall on the map, or drag a frame around several." = "Click an object, a path or a wall on the map, or drag a frame around several.";
+"Click an object, a path, a wall or a door on the map, or drag a frame around several." = "Click an object, a path, a wall or a door on the map, or drag a frame around several.";
 "%lld elements selected" = "%lld elements selected";
 "Kind" = "Kind";
 "Objects" = "Objects";
@@ -224,6 +224,14 @@
 "Beveled" = "Beveled";
 "Round" = "Round";
 "Closed" = "Closed";
+"Doors" = "Doors";
+"Closed, Blocks Light" = "Closed, Blocks Light";
+"Drag it along its wall or onto another wall. F turns it around." = "Drag it along its wall or onto another wall. F turns it around.";
+"Opening without a Door" = "Opening without a Door";
+"Other Image…" = "Other Image…";
+"Point at a wall and click to place. F turns it around." = "Point at a wall and click to place. F turns it around.";
+"Turn Door Around" = "Turn Door Around";
+"Turned Around" = "Turned Around";
 "Each click adds a point. Double-click or Return finishes, a click on the first point closes, Delete removes the last point." = "Each click adds a point. Double-click or Return finishes, a click on the first point closes, Delete removes the last point.";
 "Other Texture…" = "Other Texture…";
 "Drag a point to move it. Double-click the line to add one, Delete removes the chosen one." = "Drag a point to move it. Double-click the line to add one, Delete removes the chosen one.";

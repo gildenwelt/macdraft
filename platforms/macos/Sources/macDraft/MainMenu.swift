@@ -109,6 +109,9 @@ enum MainMenu {
                 item(
                     String(localized: "Duplicate"), #selector(MapDocument.duplicateObjects(_:)), "d"),
                 item(String(localized: "Mirror"), #selector(MapDocument.mirrorObjects(_:)), "m", []),
+                item(
+                    String(localized: "Turn Door Around"), #selector(MapDocument.turnAround(_:)), "f",
+                    []),
                 .separator(),
                 item(String(localized: "Bring to Front"), #selector(MapDocument.bringToFront(_:))),
                 item(String(localized: "Send to Back"), #selector(MapDocument.sendToBack(_:))),

@@ -186,6 +186,10 @@ Same fields for anchored and free-standing portals: `position`, `rotation`, `sca
 - `rotation` is the angle of `direction`, or differs from it by half a turn (C).
 - `closed` means the portal blocks light.
 - For free-standing portals `wall_id` is the hex form of -1 (`ffffffff`).
+- The original makes the opening as wide as the image, so `radius` is half its width; without an image the width is 256 (D).
+- A portal that is turned around has `rotation` half a turn away from the angle of `direction`; nothing else marks it (D).
+- The original places no portal near a bend of its wall, and none overlapping another one on the same wall (D).
+- New portals have their fields in this order: `position`, `rotation`, `scale`, `direction`, `texture`, `radius`, `point_index`, `wall_id`, `wall_distance`, `closed`, `node_id`; an opening has the texture `res://textures/ui/null.png` (D).
 
 ### 5.5 `cave`
 

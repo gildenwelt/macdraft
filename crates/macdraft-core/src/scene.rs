@@ -30,6 +30,9 @@ const GRID_WIDTH: f64 = 8.0;
 /// has no such texture, only its effect on the brightness (DEC-004).
 pub const WEAR: [f32; 3] = [0.846, 0.828, 0.807];
 
+/// Layer of the walls of buildings and of doors in walls.
+pub const WALL_LAYER: i32 = layer::WALLS;
+
 /// Layers of elements that have no layer of their own.
 pub(crate) mod layer {
     pub const CAVES: i32 = -300;
@@ -543,7 +546,8 @@ impl Builder<'_> {
         let Some(texture) = portal.texture.as_ref().filter(|t| !t.is_null()) else { return };
         let size = self.size(texture).unwrap_or(Vec2::new(portal.radius * 2.0, MISSING_STRIP.y));
         let transform = transform(&portal.placement);
-        self.image(layer, kind, texture, size, transform, Effect::Plain, WHITE);
+        let color = [WHITE[0], WHITE[1], WHITE[2], WHITE[3] * portal.opacity as f32];
+        self.image(layer, kind, texture, size, transform, Effect::Plain, color);
     }
 
     fn floors(&mut self, level: &Level) {

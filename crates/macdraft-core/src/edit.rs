@@ -1,6 +1,7 @@
 //! Changes of a map and their opposites (REQ-018, REQ-022, DEC-030). An edit replaces single values of the
 //! document, everything else stays as it is in the file.
 
+mod portal;
 mod shape;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +16,7 @@ use crate::map::{
 use crate::replace::Replaced;
 use crate::texture::{Source, TextureRef};
 use crate::variant::{self, Color, Vec2};
+pub use portal::{spot, NewPortal, PortalProperty, Spot, NO_TEXTURE, RADII};
 pub use shape::{least, nearest, PointChange, WIDTHS};
 
 pub type Places = Vec<Place>;

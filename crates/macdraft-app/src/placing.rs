@@ -1,18 +1,22 @@
-//! Finding new objects, paths and walls, and placing them with the pointer (REQ-020, REQ-021,
-//! REQ-023). What is at the pointer is part of the picture only. A click puts an object into the
-//! map, or adds a point to a line.
+//! Finding new objects, paths, walls and doors, and placing them with the pointer (REQ-020,
+//! REQ-021, REQ-023, REQ-024). What is at the pointer is part of the picture only. A click puts an
+//! object or a door into the map, or adds a point to a line.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use macdraft_core::browse::{self, Query};
-use macdraft_core::edit::{Edit, Editor, LineStyle, NewLine, NewObject, WIDTHS};
+use macdraft_core::edit::{
+    self, Edit, Editor, LineStyle, NewLine, NewObject, NewPortal, Spot, NO_TEXTURE, RADII, WIDTHS,
+};
 use macdraft_core::library::Library;
-use macdraft_core::map::{Joint, List, MapFile, Object, Placement};
+use macdraft_core::map::{is_portal, Joint, Level, List, MapFile, Object, Placement, PortalPlace};
+use macdraft_core::pack::Category;
 use macdraft_core::replace::Choices;
 use macdraft_core::scene::{Assets as _, CELL};
 use macdraft_core::texture::TextureRef;
 use macdraft_core::variant::{Color, Vec2};
+use macdraft_render::Images;
 
 use crate::editing::NEAR_HANDLE;
 use crate::session::Session;
@@ -29,6 +33,62 @@ const WIDTH: f64 = CELL;
 const NEUTRAL: Color = Color { a: 255, r: 138, g: 138, b: 138 };
 /// Layer 1 of the user.
 const LAYER: i32 = 100;
+/// Width of an opening, and of a door whose image cannot be read, as in the original.
+const OPENING: f64 = 256.0;
+/// In points: how far from a wall the pointer finds a place for a door.
+pub(crate) const NEAR_WALL: f64 = 16.0;
+
+/// What is being placed, by the folder of its texture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Objects,
+    Paths,
+    Walls,
+    Portals,
+}
+
+impl Kind {
+    pub fn of(texture: &TextureRef) -> Self {
+        if texture.path() == NO_TEXTURE || is_portal(texture) {
+            return Self::Portals;
+        }
+        match List::of(texture) {
+            Some(List::Paths) => Self::Paths,
+            Some(List::Walls) => Self::Walls,
+            _ => Self::Objects,
+        }
+    }
+
+    pub fn category(self) -> Category {
+        match self {
+            Self::Objects => Category::Objects,
+            Self::Paths => Category::Paths,
+            Self::Walls => Category::Walls,
+            Self::Portals => Category::Portals,
+        }
+    }
+}
+
+impl From<List> for Kind {
+    fn from(list: List) -> Self {
+        match list {
+            List::Objects => Self::Objects,
+            List::Paths => Self::Paths,
+            List::Walls => Self::Walls,
+        }
+    }
+}
+
+/// What new doors, windows and openings look like (REQ-024).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PortalStyle {
+    /// Blocks light.
+    pub closed: bool,
+    /// The image looks to the other side.
+    pub flip: bool,
+    /// Of openings, in map units.
+    pub width: f64,
+}
 
 /// Where to look for objects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +117,7 @@ pub struct Brush {
     pub color: Color,
     /// The layer above is used for paths as well.
     pub line: LineStyle,
+    pub portal: PortalStyle,
 }
 
 impl Brush {
@@ -82,24 +143,29 @@ impl Brush {
                 shadow: map.world.wall_shadow,
                 color: WHITE,
             },
+            portal: PortalStyle { closed: true, flip: false, width: OPENING },
         }
     }
 
     /// Objects if nothing is being placed.
-    pub fn list(&self) -> List {
-        self.texture.as_ref().and_then(List::of).unwrap_or(List::Objects)
+    pub fn kind(&self) -> Kind {
+        self.texture.as_ref().map_or(Kind::Objects, Kind::of)
     }
 
-    /// A path or wall through these points, nothing for objects.
+    /// A path or wall through these points, nothing for objects and doors.
     pub(crate) fn line(&self, points: Vec<Vec2>, closed: bool) -> Option<NewLine> {
-        let list = Some(self.list()).filter(|list| *list != List::Objects)?;
+        let list = match self.kind() {
+            Kind::Paths => List::Paths,
+            Kind::Walls => List::Walls,
+            Kind::Objects | Kind::Portals => return None,
+        };
         let style = LineStyle { layer: self.layer, ..self.line.clone() };
         Some(NewLine { list, texture: self.texture.clone()?, points, closed, style })
     }
 
     /// The object that appears at a position of the map.
     fn object(&self, position: Vec2) -> Option<NewObject> {
-        if self.list() != List::Objects {
+        if self.kind() != Kind::Objects {
             return None;
         }
         Some(NewObject {
@@ -135,6 +201,37 @@ impl Brush {
     }
 }
 
+/// Half the width of a door: that of its image, or the chosen one for openings.
+pub(crate) fn portal_radius(texture: &TextureRef, width: f64, images: Option<&Images>) -> f64 {
+    let width = if texture.path() == NO_TEXTURE {
+        width
+    } else {
+        let size = images.and_then(|images| images.size(texture));
+        size.map_or(OPENING, |(width, _)| f64::from(width))
+    };
+    (width / 2.0).clamp(*RADII.start(), *RADII.end())
+}
+
+/// The place on a wall for a door near a position. With snapping it moves along the wall in whole
+/// and half cells, and to points where the wall goes on straight.
+pub(crate) fn find_spot(
+    level: &Level,
+    at: Vec2,
+    reach: f64,
+    radius: f64,
+    snaps: bool,
+    except: Option<PortalPlace>,
+) -> Option<Spot> {
+    let found = edit::spot(level, at, reach, radius, snaps, except)?;
+    if !snaps || found.share == 0.0 {
+        return Some(found);
+    }
+    let along = (snapped(at) - found.position).dot(found.direction);
+    let on_wall = found.position + found.direction * along;
+    let moved = edit::spot(level, on_wall, 1.0, radius, false, except);
+    Some(moved.filter(|spot| spot.wall == found.wall).unwrap_or(found))
+}
+
 /// The nearest position on whole and half cells.
 pub(crate) fn snapped(position: Vec2) -> Vec2 {
     let snap = |value: f64| (value / STEP).round() * STEP;
@@ -146,7 +243,7 @@ impl Session {
     /// searched. May take a moment.
     pub fn textures(
         &self,
-        list: List,
+        kind: Kind,
         scope: Scope,
         search: &str,
         pack: Option<&str>,
@@ -156,24 +253,31 @@ impl Session {
         let settings = self.shared.workspace.settings();
         let only = match scope {
             Scope::All => None,
-            Scope::Map => Some(self.textures_of_map(list)),
+            Scope::Map => Some(self.textures_of_map(kind)),
             Scope::Recent => Some(settings.recent_objects()),
             Scope::Favorites => Some(settings.favorite_objects()),
         };
         let (pack, tag) = (pack.map(str::to_owned), tag.map(str::to_owned));
         browse::textures(
             &library,
-            list.category(),
+            kind.category(),
             &Query { search: search.to_owned(), pack, tag, only },
         )
     }
 
-    fn textures_of_map(&self, list: List) -> Vec<TextureRef> {
+    fn textures_of_map(&self, kind: Kind) -> Vec<TextureRef> {
         let map = self.shared.map();
         let mut counts: HashMap<&TextureRef, usize> = HashMap::new();
-        let elements = map.world.levels.iter().flat_map(|level| level.elements());
-        let elements = elements.filter(|element| element.place().list == list);
-        for texture in elements.filter_map(|e| e.texture()).filter(|t| !t.is_null()) {
+        let levels = map.world.levels.iter();
+        let textures: Vec<&TextureRef> = if kind == Kind::Portals {
+            let walls = levels.flat_map(|level| &level.walls);
+            walls.flat_map(|wall| &wall.portals).filter_map(|p| p.texture.as_ref()).collect()
+        } else {
+            let elements = levels.flat_map(|level| level.elements());
+            let elements = elements.filter(|element| Kind::from(element.place().list) == kind);
+            elements.filter_map(|e| e.texture()).collect()
+        };
+        for texture in textures.into_iter().filter(|t| !t.is_null()) {
             *counts.entry(texture).or_default() += 1;
         }
         let mut counts: Vec<_> = counts.into_iter().collect();
@@ -194,7 +298,13 @@ impl Session {
     /// Changes everything but the texture.
     pub fn set_brush(&self, brush: Brush) {
         let before = self.brush();
-        let numbers = [brush.rotation, brush.scale, brush.line.width, brush.line.smoothness];
+        let numbers = [
+            brush.rotation,
+            brush.scale,
+            brush.line.width,
+            brush.line.smoothness,
+            brush.portal.width,
+        ];
         if !numbers.iter().all(|number| number.is_finite()) {
             return;
         }
@@ -206,7 +316,9 @@ impl Session {
             smoothness: brush.line.smoothness.clamp(0.0, 1.0),
             ..brush.line
         };
-        self.change_brush(Brush { texture, is_colorable, scale, rotation, line, ..brush });
+        let width = (brush.portal.width / 2.0).clamp(*RADII.start(), *RADII.end()) * 2.0;
+        let portal = PortalStyle { width, ..brush.portal };
+        self.change_brush(Brush { texture, is_colorable, scale, rotation, line, portal, ..brush });
     }
 
     fn change_brush(&self, brush: Brush) {
@@ -214,7 +326,40 @@ impl Session {
             state.editing.brush = Some(brush);
             state.status.selection += 1;
         });
+        self.show_new_portal();
         self.shared.prepare_again();
+    }
+
+    /// The door at the pointer, or nothing.
+    fn new_portal(&self, brush: &Brush) -> Option<NewPortal> {
+        let texture = brush.texture.clone().filter(|_| brush.kind() == Kind::Portals)?;
+        let images = lock(&self.shared.state).images.clone();
+        let radius =
+            portal_radius(&texture, brush.portal.width, images.as_ref().map(|(_, i)| &**i));
+        let texture = Some(texture).filter(|texture| texture.path() != NO_TEXTURE);
+        Some(NewPortal { texture, radius, closed: brush.portal.closed, flip: brush.portal.flip })
+    }
+
+    /// Finds the place on a wall for the door at the pointer again.
+    fn show_new_portal(&self) {
+        let map = self.shared.map();
+        let brush = self.brush();
+        let (pointer, level) = {
+            let state = lock(&self.shared.state);
+            (state.editing.portal_pointer, state.status.level)
+        };
+        let level = map.world.levels.iter().find(|known| Some(known.index) == level);
+        let ghost = self.new_portal(&brush).and_then(|portal| {
+            let (at, reach, snaps) = pointer?;
+            let spot = find_spot(level?, at, reach, portal.radius, snaps, None)?;
+            Some((spot, portal))
+        });
+        let mut state = lock(&self.shared.state);
+        if state.editing.ghost != ghost {
+            state.editing.ghost = ghost;
+            drop(state);
+            self.shared.prepare_again();
+        }
     }
 
     /// From now on an object is at the pointer, or a path or wall is drawn, until `cancel_editing`.
@@ -225,7 +370,7 @@ impl Session {
         let library = self.shared.workspace.library();
         let is_colorable = library.is_some_and(|l| browse::is_colorable(&l, &texture));
         let mut brush = self.brush();
-        if brush.texture.as_ref() != Some(&texture) && List::of(&texture) == Some(List::Paths) {
+        if brush.texture.as_ref() != Some(&texture) && Kind::of(&texture) == Kind::Paths {
             let images = lock(&self.shared.state).images.clone();
             let size = images.and_then(|(_, images)| images.size(&texture));
             brush.line.width = size.map_or(WIDTH, |(_, height)| f64::from(height));
@@ -243,6 +388,8 @@ impl Session {
         {
             let editing = &mut lock(&self.shared.state).editing;
             editing.pointer = None;
+            editing.portal_pointer = None;
+            editing.ghost = None;
             editing.line.clear();
         }
         self.change_brush(Brush { texture: None, is_colorable: false, ..brush });
@@ -257,14 +404,21 @@ impl Session {
             let mut state = lock(&self.shared.state);
             let is_placing = state.editing.is_placing();
             let position = at.filter(|_| is_placing).map(|at| state.view.map_position(at));
+            let kind = state.editing.brush.as_ref().map_or(Kind::Objects, Brush::kind);
+            if kind == Kind::Portals {
+                let reach = NEAR_WALL * state.density.unwrap_or(1.0) / state.view.scale();
+                state.editing.portal_pointer = position.map(|at| (at, reach, snaps));
+                drop(state);
+                self.show_new_portal();
+                return;
+            }
             let position = position.map(|at| if snaps { snapped(at) } else { at });
             if state.editing.pointer == position {
                 return;
             }
             state.editing.pointer = position;
             // Before its first point there is nothing to see of a line.
-            let brush = state.editing.brush.as_ref();
-            if brush.is_some_and(|b| b.list() != List::Objects) && state.editing.line.is_empty() {
+            if kind != Kind::Objects && state.editing.line.is_empty() {
                 return;
             }
         }
@@ -276,8 +430,10 @@ impl Session {
     /// placed inside of the map.
     pub fn place(&self, at: Vec2, invert: bool) -> bool {
         self.hover(Some(at), invert);
-        if self.brush().list() != List::Objects {
-            return self.add_point(at);
+        match self.brush().kind() {
+            Kind::Paths | Kind::Walls => return self.add_point(at),
+            Kind::Portals => return self.place_portal(),
+            Kind::Objects => {}
         }
         let map = self.shared.map();
         let (position, level) = {
@@ -293,6 +449,19 @@ impl Session {
         self.insert(&object.texture, |editor, library| editor.insert(library, &object).0)
     }
 
+    /// Puts the door at the pointer into its wall.
+    fn place_portal(&self) -> bool {
+        let Some((spot, portal)) = lock(&self.shared.state).editing.ghost.clone() else {
+            return false;
+        };
+        let texture = portal.texture.clone().unwrap_or_else(|| TextureRef::new(NO_TEXTURE));
+        let is_changed = self
+            .insert(&texture, |editor, library| editor.insert_portal(library, &portal, &spot).0);
+        // The next one may not fit there any more.
+        self.show_new_portal();
+        is_changed
+    }
+
     fn insert(&self, texture: &TextureRef, build: impl FnOnce(&Editor, &Library) -> Edit) -> bool {
         let map = self.shared.map();
         let level = lock(&self.shared.state).status.level;
@@ -300,7 +469,7 @@ impl Session {
         let library = self.shared.workspace.library();
         let (Some(editor), Some(library)) = (editor, library) else { return false };
         let is_changed = self.shared.perform(build(&editor, &library), Vec::new());
-        if is_changed {
+        if is_changed && texture.path() != NO_TEXTURE {
             self.shared.workspace.settings().add_recent_object(texture.clone());
         }
         is_changed

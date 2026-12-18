@@ -2,8 +2,8 @@ import AppKit
 import MacDraftCore
 import SwiftUI
 
-/// Finds objects, paths and walls in the packs (REQ-020, REQ-023). A click on an object puts it at
-/// the pointer, a click on another texture starts to draw.
+/// Finds objects, paths, walls and doors in the packs (REQ-020, REQ-023, REQ-024). A click on an
+/// object or door puts it at the pointer, a click on another texture starts to draw.
 @MainActor
 struct ObjectLibrary: View {
     @ObservedObject var model: MapModel
@@ -76,6 +76,7 @@ struct ObjectLibrary: View {
                 Text("Objects").tag(ElementKind.objects)
                 Text("Paths").tag(ElementKind.paths)
                 Text("Walls").tag(ElementKind.walls)
+                Text("Doors").tag(ElementKind.portals)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -127,6 +128,9 @@ struct ObjectLibrary: View {
             let count = Int(found.count())
             let lostCount = Int(found.unavailable())
             VStack(spacing: 0) {
+                if kind == .portals {
+                    openingButton
+                }
                 if shown.isEmpty {
                     ContentUnavailableView(
                         "No fitting textures", systemImage: "photo.on.rectangle.angled")
@@ -145,6 +149,21 @@ struct ObjectLibrary: View {
         } else {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    /// An opening has no image, so it is not among the textures.
+    private var openingButton: some View {
+        let opening = openingTexture()
+        return Toggle(
+            isOn: Binding(
+                get: { model.brush.texture == opening },
+                set: { on in on ? model.startPlacing(opening) : model.stopPlacing() })
+        ) {
+            Label("Opening without a Door", systemImage: "rectangle.split.3x1")
+                .frame(maxWidth: .infinity)
+        }
+        .toggleStyle(.button)
+        .padding(8)
     }
 
     private func load(_ request: Request) async {
@@ -278,6 +297,7 @@ private struct BrushControls: View {
             case .objects: objectControls
             case .paths: pathControls
             case .walls: wallControls
+            case .portals: portalControls
             }
             Toggle("Snap to Grid", isOn: $library.snaps)
             if model.isPlacing {
@@ -332,6 +352,17 @@ private struct BrushControls: View {
         }
     }
 
+    @ViewBuilder private var portalControls: some View {
+        Toggle("Closed, Blocks Light", isOn: value(\.portalClosed))
+        Toggle("Turned Around", isOn: value(\.portalFlip))
+        if brush.texture == openingTexture() {
+            NumberField(title: "Width in cells", value: brush.openingWidth, digits: 2, step: 0.5) {
+                value in
+                model.changeBrush { $0.openingWidth = value }
+            }
+        }
+    }
+
     private var layerPicker: some View {
         Picker("Layer", selection: value(\.layer)) {
             ForEach(model.layers, id: \.number) { layer in
@@ -341,13 +372,18 @@ private struct BrushControls: View {
     }
 
     private var hint: Text {
-        kind == .objects
-            ? Text(
+        switch kind {
+        case .objects:
+            Text(
                 "Click to place. Control and the mouse wheel change the size, Option and the wheel the angle."
             )
-            : Text(
+        case .portals:
+            Text("Point at a wall and click to place. F turns it around.")
+        case .paths, .walls:
+            Text(
                 "Each click adds a point. Double-click or Return finishes, a click on the first point closes, Delete removes the last point."
             )
+        }
     }
 
     private func value<Value>(_ path: WritableKeyPath<Brush, Value>) -> Binding<Value> {

@@ -117,7 +117,7 @@ final class MapModel: ObservableObject {
         refresh()
     }
 
-    /// An object is at the pointer, or a path or wall is being drawn.
+    /// An object or door is at the pointer, or a path or wall is being drawn.
     var isPlacing: Bool { brush.texture != nil }
 
     func startPlacing(_ texture: String) {
@@ -145,7 +145,19 @@ final class MapModel: ObservableObject {
         edits += 1
     }
 
-    var canEdit: Bool { !isChoosing && selection.count > 0 }
+    var canEdit: Bool { !isChoosing && (selection.count > 0 || selection.portal != nil) }
+
+    /// A door, window or opening is at the pointer.
+    var isPlacingPortal: Bool { isPlacing && brush.kind == .portals }
+
+    /// Turns the next door or the chosen one around (REQ-024).
+    func turnPortalAround() {
+        if isPlacingPortal {
+            changeBrush { $0.portalFlip.toggle() }
+        } else if let portal = selection.portal {
+            edit { $0.setPortal(change: .flip(on: !portal.flip)) }
+        }
+    }
 
     var layers: [LayerName] { session.layers() }
 
