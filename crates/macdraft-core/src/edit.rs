@@ -3,6 +3,7 @@
 
 mod portal;
 mod shape;
+mod terrain;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{PI, TAU};
@@ -18,6 +19,7 @@ use crate::texture::{Source, TextureRef};
 use crate::variant::{self, Color, Vec2};
 pub use portal::{spot, NewPortal, PortalProperty, Spot, NO_TEXTURE, RADII};
 pub use shape::{least, nearest, PointChange, WIDTHS};
+pub use terrain::{TerrainBrush, TerrainSwitch, TerrainWeights, BRUSH_SIZES, SAMPLE, STRENGTHS};
 
 pub type Places = Vec<Place>;
 
@@ -33,6 +35,15 @@ enum Change {
     Value { path: Vec<String>, before: Option<Value>, after: Option<Value> },
 }
 
+/// What an edit changes in the typed view of a map.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Parts {
+    /// Lists of elements, with their levels.
+    pub lists: BTreeSet<(u32, List)>,
+    /// Levels whose terrain changes.
+    pub terrains: BTreeSet<u32>,
+}
+
 /// Changes that belong together, in order.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Edit {
@@ -42,6 +53,33 @@ pub struct Edit {
 impl Edit {
     pub fn is_empty(&self) -> bool {
         self.changes.is_empty()
+    }
+
+    /// About the number of bytes the edit holds, to keep the steps that can be taken back within
+    /// bounds.
+    pub fn size(&self) -> usize {
+        fn size(value: &Value) -> usize {
+            match value {
+                Value::String(text) => text.len() + 2,
+                Value::Array(list) => list.iter().map(size).sum::<usize>() + 2,
+                Value::Object(map) => {
+                    map.iter().map(|(k, v)| k.len() + 4 + size(v)).sum::<usize>() + 2
+                }
+                _ => 8,
+            }
+        }
+        let values = |before: &Option<Value>, after: &Option<Value>| {
+            before.iter().chain(after).map(size).sum::<usize>()
+        };
+        self.changes
+            .iter()
+            .map(|change| match change {
+                Change::Element { before, after, .. } => values(before, after),
+                Change::Value { path, before, after } => {
+                    path.iter().map(String::len).sum::<usize>() + values(before, after)
+                }
+            })
+            .sum()
     }
 
     /// The edit that takes this one back.
@@ -60,17 +98,29 @@ impl Edit {
     /// The lists of elements that change, with their levels. Nothing if anything else changes in the
     /// typed view.
     pub fn lists(&self) -> Option<BTreeSet<(u32, List)>> {
-        let mut lists = BTreeSet::new();
+        self.parts().map(|parts| parts.lists)
+    }
+
+    /// The lists and terrains that change. Nothing if anything else changes in the typed view.
+    pub fn parts(&self) -> Option<Parts> {
+        let mut parts = Parts::default();
         for change in &self.changes {
             match change {
-                Change::Element { level, place, .. } => _ = lists.insert((*level, place.list)),
+                Change::Element { level, place, .. } => {
+                    _ = parts.lists.insert((*level, place.list))
+                }
                 Change::Value { path, .. } => match &path[..] {
                     [world, key] if world == "world" && COUNTERS.contains(&key.as_str()) => {}
+                    [world, levels, level, terrain, _]
+                        if world == "world" && levels == "levels" && terrain == "terrain" =>
+                    {
+                        _ = parts.terrains.insert(level.parse().ok()?);
+                    }
                     _ => return None,
                 },
             }
         }
-        Some(lists)
+        Some(parts)
     }
 
     /// Returns `false` if the document is not the one the edit was made for. It may then be changed

@@ -178,6 +178,8 @@ pub struct Batch {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TerrainScene {
     pub smooth_blending: bool,
+    /// Width of the transition without smooth blending.
+    pub transition: f32,
     /// Four or eight. Only textures with weight are listed.
     pub textures: Vec<Option<TextureRef>>,
     /// Red, green, blue and alpha are the weights of four slots.
@@ -254,6 +256,7 @@ impl Scene {
             let weights = terrain.weights.clone();
             TerrainScene {
                 smooth_blending: terrain.smooth_blending,
+                transition: terrain.transition,
                 textures,
                 weights,
                 weight_size,

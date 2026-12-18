@@ -20,6 +20,7 @@ use macdraft_render::Images;
 
 use crate::editing::NEAR_HANDLE;
 use crate::session::Session;
+use crate::terrain::TerrainStyle;
 use crate::workspace::lock;
 
 /// Distance of the positions that objects snap to.
@@ -45,6 +46,8 @@ pub enum Kind {
     Paths,
     Walls,
     Portals,
+    /// Only for finding textures: terrain is painted, not placed.
+    Terrain,
 }
 
 impl Kind {
@@ -65,6 +68,7 @@ impl Kind {
             Self::Paths => Category::Paths,
             Self::Walls => Category::Walls,
             Self::Portals => Category::Portals,
+            Self::Terrain => Category::Terrain,
         }
     }
 }
@@ -118,6 +122,7 @@ pub struct Brush {
     /// The layer above is used for paths as well.
     pub line: LineStyle,
     pub portal: PortalStyle,
+    pub terrain: TerrainStyle,
 }
 
 impl Brush {
@@ -144,6 +149,7 @@ impl Brush {
                 color: WHITE,
             },
             portal: PortalStyle { closed: true, flip: false, width: OPENING },
+            terrain: TerrainStyle::default(),
         }
     }
 
@@ -157,7 +163,7 @@ impl Brush {
         let list = match self.kind() {
             Kind::Paths => List::Paths,
             Kind::Walls => List::Walls,
-            Kind::Objects | Kind::Portals => return None,
+            Kind::Objects | Kind::Portals | Kind::Terrain => return None,
         };
         let style = LineStyle { layer: self.layer, ..self.line.clone() };
         Some(NewLine { list, texture: self.texture.clone()?, points, closed, style })
@@ -272,6 +278,9 @@ impl Session {
         let textures: Vec<&TextureRef> = if kind == Kind::Portals {
             let walls = levels.flat_map(|level| &level.walls);
             walls.flat_map(|wall| &wall.portals).filter_map(|p| p.texture.as_ref()).collect()
+        } else if kind == Kind::Terrain {
+            let slots = levels.flat_map(|level| level.terrain.iter().flat_map(|t| &t.slots));
+            slots.filter_map(|slot| slot.texture.as_ref()).collect()
         } else {
             let elements = levels.flat_map(|level| level.elements());
             let elements = elements.filter(|element| Kind::from(element.place().list) == kind);
@@ -318,7 +327,17 @@ impl Session {
         };
         let width = (brush.portal.width / 2.0).clamp(*RADII.start(), *RADII.end()) * 2.0;
         let portal = PortalStyle { width, ..brush.portal };
-        self.change_brush(Brush { texture, is_colorable, scale, rotation, line, portal, ..brush });
+        let Some(terrain) = brush.terrain.clamped() else { return };
+        self.change_brush(Brush {
+            texture,
+            is_colorable,
+            scale,
+            rotation,
+            line,
+            portal,
+            terrain,
+            ..brush
+        });
     }
 
     fn change_brush(&self, brush: Brush) {
@@ -365,6 +384,7 @@ impl Session {
     /// From now on an object is at the pointer, or a path or wall is drawn, until `cancel_editing`.
     /// A path becomes as wide as its texture is high.
     pub fn start_placing(&self, texture: TextureRef) {
+        self.stop_painting();
         self.stop_drag();
         self.shared.choose(Vec::new());
         let library = self.shared.workspace.library();
@@ -399,6 +419,9 @@ impl Session {
     /// The pointer is at a point of the window, or has left it. `invert` turns snapping on or off
     /// for the moment.
     pub fn hover(&self, at: Option<Vec2>, invert: bool) {
+        if self.hover_painting(at) {
+            return;
+        }
         let snaps = self.shared.workspace.settings().snaps() != invert;
         {
             let mut state = lock(&self.shared.state);
@@ -433,6 +456,7 @@ impl Session {
         match self.brush().kind() {
             Kind::Paths | Kind::Walls => return self.add_point(at),
             Kind::Portals => return self.place_portal(),
+            Kind::Terrain => return false,
             Kind::Objects => {}
         }
         let map = self.shared.map();

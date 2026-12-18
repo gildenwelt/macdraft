@@ -121,6 +121,16 @@ impl From<StoredComposition> for Composition {
     }
 }
 
+/// What is shown next to a map when it is opened: the one used last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Sidebar {
+    #[default]
+    Library,
+    Selection,
+    None,
+}
+
 #[derive(Default)]
 struct State {
     folders: Vec<PackFolder>,
@@ -130,6 +140,7 @@ struct State {
     favorites: Vec<TextureRef>,
     recent: Vec<TextureRef>,
     snaps: bool,
+    sidebar: Sidebar,
     maps: HashMap<String, MapState>,
     /// Values that the files do not have yet, by key.
     changed: Map<String, Value>,
@@ -176,6 +187,7 @@ impl Settings {
                     take(&mut values, "favorite_objects", &mut state.favorites, &mut wrong);
                     take(&mut values, "recent_objects", &mut state.recent, &mut wrong);
                     take(&mut values, "snap", &mut state.snaps, &mut wrong);
+                    take(&mut values, "sidebar", &mut state.sidebar, &mut wrong);
                     if !wrong.is_empty() {
                         let text = format!("{SETTINGS}: {} cannot be used", wrong.join(", "));
                         state.problems.insert(SETTINGS, text);
@@ -295,6 +307,21 @@ impl Settings {
         self.change(|state| {
             state.snaps = snaps;
             state.changed.insert("snap".into(), json!(snaps));
+        });
+    }
+
+    /// What is shown next to a map that is opened.
+    pub fn sidebar(&self) -> Sidebar {
+        lock(&self.inner.state).sidebar
+    }
+
+    pub fn set_sidebar(&self, sidebar: Sidebar) {
+        if self.sidebar() == sidebar {
+            return;
+        }
+        self.change(|state| {
+            state.sidebar = sidebar;
+            state.changed.insert("sidebar".into(), json!(sidebar));
         });
     }
 
@@ -484,6 +511,8 @@ mod tests {
         settings.set_favorite_object(object(2), true);
         settings.set_favorite_object(object(1), false);
         settings.set_snaps(true);
+        assert_eq!(settings.sidebar(), Sidebar::Library);
+        settings.set_sidebar(Sidebar::Selection);
         settings.set_map("/map", state(3));
         settings.save();
 
@@ -495,6 +524,7 @@ mod tests {
         let recent = again.recent_objects();
         assert_eq!((recent.len(), &recent[..2]), (100, &[object(100), object(149)][..]));
         assert!(again.snaps() && again.favorite_objects() == [object(2)]);
+        assert_eq!(again.sidebar(), Sidebar::Selection);
         assert_eq!(again.map("/map"), Some(state(3)));
         assert_eq!(again.map("/other"), None);
     }
@@ -515,10 +545,14 @@ mod tests {
         let (_folder, path) = folder();
         fs::create_dir_all(&path).unwrap();
         let file = path.join(SETTINGS);
-        fs::write(&file, r#"{"future": [1], "export": {"ppi": 70}, "pack_folders": 5}"#).unwrap();
+        let text =
+            r#"{"future": [1], "export": {"ppi": 70}, "pack_folders": 5, "sidebar": "left"}"#;
+        fs::write(&file, text).unwrap();
         let settings = Settings::open(Some(path));
         assert_eq!(settings.export(), ExportDefaults { ppi: 70, ..Default::default() });
         assert!(settings.problems()[0].contains("pack_folders"));
+        assert!(settings.problems()[0].contains("sidebar"));
+        assert_eq!(settings.sidebar(), Sidebar::Library, "the usual one");
         settings.set_export(ExportDefaults::default());
         settings.save();
         let written: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();

@@ -113,6 +113,8 @@ final class MapDocument: NSDocument {
         undoManager?.registerUndo(withTarget: self) { document in
             MainActor.assumeIsolated { document.step(undoes: undoes) }
         }
+        // The buttons in the toolbar, once the undo manager is done.
+        DispatchQueue.main.async { [weak self] in self?.model?.updateUndo() }
     }
 
     private func step(undoes: Bool) {

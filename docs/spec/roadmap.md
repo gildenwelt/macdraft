@@ -57,6 +57,7 @@ It is built in steps:
 - **M5b New objects:** library, placing, colours, snapping: REQ-020, REQ-021.
 - **M5c Paths and walls:** select, change, edit points, draw: REQ-022, REQ-023.
 - **M5d Doors and windows:** place, choose, move, change: REQ-024.
+- **M5e Terrain:** paint, fill, slots and switches: REQ-025.
 - Further steps: terrain, new maps.
 
 Criteria for all steps:

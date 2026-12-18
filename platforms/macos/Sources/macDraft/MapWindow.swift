@@ -57,6 +57,16 @@ struct MapWindow: View {
         .frame(minWidth: 480, minHeight: 320)
         .toolbar {
             ToolbarItem {
+                Button("Undo", systemImage: "arrow.uturn.backward") { model.undo() }
+                    .disabled(!model.canUndo)
+                    .help("Take back the last change")
+            }
+            ToolbarItem {
+                Button("Redo", systemImage: "arrow.uturn.forward") { model.redo() }
+                    .disabled(!model.canRedo)
+                    .help("Repeat the change taken back")
+            }
+            ToolbarItem {
                 Picker("Level", selection: $model.level) {
                     ForEach(model.info.levels, id: \.index) { level in
                         Text(model.title(of: level)).tag(Optional(level.index))

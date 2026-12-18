@@ -221,7 +221,8 @@ fn water_fragment(in: Fragment) -> @location(0) vec4f {
 // ---- Terrain ----
 
 struct Terrain {
-    // Width and height of the map, number of slots, 1 for smooth blending.
+    // Width and height of the map, number of slots, 0 for smooth blending or else the width of
+    // the transition between the strongest textures.
     map: vec4f,
     // Per slot: size of the texture, 1 if it is used.
     slots: array<vec4f, 8>,
@@ -268,7 +269,7 @@ fn terrain_fragment(in: TerrainFragment) -> @location(0) vec4f {
         textureSample(terrain_7, terrain_sampler, at / terrain.slots[7].xy),
     );
     var shares = array<f32, 8>(a.r, a.g, a.b, a.a, b.r, b.g, b.b, b.a);
-    let is_smooth = terrain.map.w > 0.5;
+    let is_smooth = terrain.map.w <= 0.0;
     var highest = 0.0;
     for (var i = 0; i < 8; i++) {
         shares[i] *= terrain.slots[i].z;
@@ -283,7 +284,7 @@ fn terrain_fragment(in: TerrainFragment) -> @location(0) vec4f {
         var share = shares[i];
         if !is_smooth {
             // Only the highest textures remain, with a narrow transition between them.
-            share = max(share - highest + 0.04, 0.0) * terrain.slots[i].z;
+            share = max(share - highest + terrain.map.w, 0.0) * terrain.slots[i].z;
         }
         sum += texels[i].rgb * share;
         total += share;

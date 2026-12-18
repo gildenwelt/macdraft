@@ -11,6 +11,8 @@ final class MapModel: ObservableObject {
     @Published private(set) var selection: ChosenElements
     /// What new objects, paths and walls look like (REQ-020, REQ-023).
     @Published private(set) var brush: Brush
+    /// The terrain of the shown level, if it has one (REQ-025).
+    @Published private(set) var terrain: TerrainInfo?
     /// Grows with every change of the map.
     @Published private(set) var edits = 0
     /// Colours that the map offers for objects.
@@ -45,6 +47,7 @@ final class MapModel: ObservableObject {
                 showsMissing = false
                 showsLibrary = false
             }
+            rememberSidebar()
         }
     }
     /// New objects next to the map.
@@ -55,7 +58,9 @@ final class MapModel: ObservableObject {
                 showsSelection = false
             } else {
                 stopPlacing()
+                stopPainting()
             }
+            rememberSidebar()
         }
     }
     @Published var showsExport = false
@@ -71,6 +76,9 @@ final class MapModel: ObservableObject {
 
     /// The last choice for each level, so that it can be switched off and on.
     private var lastBelow: [UInt32: UInt32] = [:]
+    /// Whether the buttons for taking back and repeating work.
+    @Published private(set) var canUndo = false
+    @Published private(set) var canRedo = false
     private let relay: Relay
     private weak var document: MapDocument?
 
@@ -84,6 +92,7 @@ final class MapModel: ObservableObject {
         self.document = document
         selection = session.chosen()
         brush = session.brush()
+        terrain = session.terrain()
         palette = session.palette()
         let (info, status) = (session.info(), session.status())
         self.info = info
@@ -92,6 +101,33 @@ final class MapModel: ObservableObject {
         relay.action = { [weak self] in
             self?.refresh()
         }
+        // The map opens with the list next to it that was used last.
+        switch PackLibrary.shared.core.sidebar() {
+        case .library: showsLibrary = true
+        case .selection: showsSelection = true
+        case .none: break
+        }
+    }
+
+    /// After the undo manager has finished with a step.
+    func updateUndo() {
+        canUndo = document?.undoManager?.canUndo ?? false
+        canRedo = document?.undoManager?.canRedo ?? false
+    }
+
+    func undo() {
+        document?.undoManager?.undo()
+    }
+
+    func redo() {
+        document?.undoManager?.redo()
+    }
+
+    /// Opening and closing the list of missing textures is not remembered.
+    private func rememberSidebar() {
+        guard !showsMissing else { return }
+        let sidebar: Sidebar = showsLibrary ? .library : showsSelection ? .selection : Sidebar.none
+        PackLibrary.shared.core.setSidebar(sidebar: sidebar)
     }
 
     private func refresh() {
@@ -104,6 +140,7 @@ final class MapModel: ObservableObject {
         if status.selection != before.selection {
             selection = session.chosen()
             brush = session.brush()
+            terrain = session.terrain()
         }
     }
 
@@ -130,6 +167,22 @@ final class MapModel: ObservableObject {
     func stopPlacing() {
         guard isPlacing else { return }
         session.stopPlacing()
+        refresh()
+    }
+
+    /// The pointer paints a slot of the terrain.
+    var isPainting: Bool { terrain?.painting != nil }
+
+    func startPainting(_ slot: Int) {
+        guard !isChoosing else { return }
+        _ = session.startPainting(slot: UInt32(slot))
+        refresh()
+        focusMap?()
+    }
+
+    func stopPainting() {
+        guard isPainting else { return }
+        _ = session.stopPainting()
         refresh()
     }
 

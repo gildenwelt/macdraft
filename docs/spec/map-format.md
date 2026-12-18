@@ -211,10 +211,24 @@ The grid has a margin of one cell on each side; the cell size is 64 units.
 | `texture_5` … `texture_8` | – | Only with `expand_slots` |
 | `splat` | – | Weights of slots 1 to 4 |
 | `splat2` | – | Weights of slots 5 to 8, only with `expand_slots` |
+| `macdraft_transition` | `0.04` | Width of the transition without smooth blending; a field of macDraft's own (DEC-039), not known to the original |
 
 A weight map has `4*width` by `4*height` samples with four bytes each, row by row.
 Byte length is `width * height * 64`.
 A slot may name a texture that has no weight anywhere; a missing texture is only a problem if its slot is used.
+
+How the original changes the terrain (D):
+
+- Sample `i` of a row lies at `(i + 0.5) * 64` units, so there are four samples per cell.
+- Its brush is a soft circle; its size setting is 8 at first and the radius is the size times 128 units.
+- While the button is held, each weight under the brush moves towards the chosen slot alone, by four times the brush value per second.
+  With eight slots this goes across both weight maps.
+- A stroke is one step to take back.
+- Filling gives every sample to one slot.
+- Switching to eight slots creates `splat2` with zeros everywhere.
+  Without eight slots, `texture_5` to `texture_8` and `splat2` are not saved.
+- Empty slots have no `texture_N` key.
+- `enabled` hides the terrain of the level; hidden terrain is not painted.
 
 ### 5.7 `water` (contents D)
 

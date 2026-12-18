@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use image::{ImageFormat, Rgba, RgbaImage};
-use macdraft_core::edit::{self, Editor, NewPortal};
+use macdraft_core::edit::{self, Editor, NewPortal, TerrainBrush, TerrainWeights};
 use macdraft_core::library::Library;
 use macdraft_core::map::MapFile;
 use macdraft_core::scene::{Scene, SceneOptions};
@@ -343,6 +343,53 @@ fn walls_have_portals_and_wear() {
     let image = fixture.draw(&map);
     assert_pixel(&image, (20, MIDDLE.1), [0, 0, 161, 255]);
     assert_pixel(&image, MIDDLE, RED);
+}
+
+/// Painted terrain shows where it was painted, and only there (REQ-025).
+#[test]
+fn painted_terrain_shows_its_slot() {
+    let fixture = Fixture::new();
+    let mut map = MapFile::from_bytes(map("walls", json!([])).to_string().as_bytes()).unwrap();
+    let red = TextureRef::new(texture("objects/chair.png"));
+    let change = Editor::new(&map, 0).unwrap().set_terrain_texture(&fixture.library, 1, &red);
+    assert!(map.apply(&change));
+    let level = &map.world.levels[0];
+    let mut weights = TerrainWeights::of(level, map.world.width, map.world.height).unwrap();
+    let brush = TerrainBrush { radius: 384.0, strength: 20.0 };
+    for _ in 0..20 {
+        weights.dab(1, Vec2::new(384.0, 256.0), &brush, 0.25);
+    }
+    let change = Editor::new(&map, 0).unwrap().paint_terrain(&weights);
+    assert!(map.apply(&change));
+    let painted: Value = serde_json::from_str(&map.to_text()).unwrap();
+    let image = fixture.draw(&painted);
+    assert_pixel(&image, MIDDLE, RED);
+    assert_pixel(&image, (5, 5), GROUND);
+    assert_pixel(&image, (186, 122), GROUND);
+}
+
+/// A wider transition mixes textures where a narrow one shows only the strongest (DEC-039).
+#[test]
+fn a_wide_transition_mixes_the_terrain() {
+    let fixture = Fixture::new();
+    let mut map = MapFile::from_bytes(map("walls", json!([])).to_string().as_bytes()).unwrap();
+    let red = TextureRef::new(texture("objects/chair.png"));
+    let change = Editor::new(&map, 0).unwrap().set_terrain_texture(&fixture.library, 1, &red);
+    assert!(map.apply(&change));
+    let level = &map.world.levels[0];
+    let mut weights = TerrainWeights::of(level, map.world.width, map.world.height).unwrap();
+    // Little red: the ground stays the strongest everywhere.
+    let brush = TerrainBrush { radius: 2000.0, strength: 20.0 };
+    weights.dab(1, Vec2::new(384.0, 256.0), &brush, 0.02);
+    let change = Editor::new(&map, 0).unwrap().paint_terrain(&weights);
+    assert!(map.apply(&change));
+    let narrow: Value = serde_json::from_str(&map.to_text()).unwrap();
+    assert_pixel(&fixture.draw(&narrow), MIDDLE, GROUND);
+    let change = Editor::new(&map, 0).unwrap().set_terrain_transition(0.5);
+    assert!(map.apply(&change));
+    let wide: Value = serde_json::from_str(&map.to_text()).unwrap();
+    let found = fixture.draw(&wide).get_pixel(MIDDLE.0, MIDDLE.1).0;
+    assert!(found[0] > 20 && found[1] < 120, "mixed red and green, not {found:?}");
 }
 
 /// Doors and openings placed by an edit cut the wall like those of the file (REQ-024).

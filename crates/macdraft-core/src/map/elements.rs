@@ -339,17 +339,28 @@ pub struct TerrainSlot {
 pub struct Terrain {
     pub enabled: bool,
     pub smooth_blending: bool,
+    /// Width of the transition between the strongest textures without smooth blending. A field of
+    /// macDraft's own (DEC-039).
+    pub transition: f32,
     /// Four or eight slots.
     pub slots: Vec<TerrainSlot>,
     /// Four weights per sample for slots 1 to 4, then the same for slots 5 to 8.
     pub weights: Vec<Vec<u8>>,
 }
 
+/// The field of the width of the transition, and its range and usual value (DEC-039).
+pub const TRANSITION_KEY: &str = "macdraft_transition";
+pub const TRANSITIONS: std::ops::RangeInclusive<f32> = 0.01..=0.5;
+pub const TRANSITION: f32 = 0.04;
+
 impl Terrain {
     pub(super) fn read(r: &Reader, context: Context) -> Option<Self> {
         let enabled = r.or("enabled", false);
         let expanded = r.or("expand_slots", false);
         let smooth_blending = r.or("smooth_blending", false);
+        let transition = r
+            .opt::<f64>(TRANSITION_KEY)
+            .map_or(TRANSITION, |t| (t as f32).clamp(*TRANSITIONS.start(), *TRANSITIONS.end()));
         let expected = u64::from(context.width) * u64::from(context.height) * 64;
         let mut slots = Vec::new();
         let mut weights = Vec::new();
@@ -371,7 +382,7 @@ impl Terrain {
             }
             weights.push(map.unwrap_or_default());
         }
-        Some(Self { enabled, smooth_blending, slots, weights })
+        Some(Self { enabled, smooth_blending, transition, slots, weights })
     }
 }
 

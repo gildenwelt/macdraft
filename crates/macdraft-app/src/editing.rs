@@ -23,10 +23,12 @@ use macdraft_render::{Images, Marks};
 
 use crate::placing::{find_spot, portal_radius, snapped, Brush, Kind, NEAR_WALL, OPACITY};
 use crate::session::{Session, Shared};
+use crate::terrain::{self, Painting};
 use crate::workspace::lock;
 
-/// Steps that can be taken back.
+/// Steps that can be taken back, and the bytes they may hold together. Painted terrain is large.
 const MAX_STEPS: usize = 500;
+const MAX_STEP_BYTES: usize = 512 << 20;
 /// All in points: how far the pointer may be beside an element or a handle, how far it has to move
 /// before something happens, and the distance of the handle that turns.
 const NEAR_OBJECT: f64 = 3.0;
@@ -39,6 +41,8 @@ const SNAP: f64 = std::f64::consts::PI / 12.0;
 struct Step {
     level: u32,
     edit: Edit,
+    /// See [`Edit::size`].
+    size: usize,
     before: Choice,
     after: Choice,
 }
@@ -175,6 +179,10 @@ pub(crate) struct Editing {
     pub portal_pointer: Option<(Vec2, f64, bool)>,
     /// The new door at the pointer and its place.
     pub ghost: Option<(Spot, NewPortal)>,
+    /// The slot of the terrain that the pointer paints.
+    pub(crate) painting: Option<Painting>,
+    /// The width of the terrain's transition while its slider is moved.
+    pub(crate) transition: Option<f32>,
     undo: Vec<Step>,
     redo: Vec<Step>,
 }
@@ -258,13 +266,21 @@ impl Editing {
         (self.drag, self.motion, self.pointer, self.points) = (None, None, None, None);
         (self.portal, self.moved_portal, self.portal_pointer, self.ghost) =
             (None, None, None, None);
+        self.transition = None;
+        // Painting goes on, on another level as well.
+        if let Some(painting) = &mut self.painting {
+            (painting.pointer, painting.stroke) = (None, None);
+        }
         self.line.clear();
     }
 
     pub fn is_moving(&self) -> bool {
         let moves_point = self.points.as_ref().is_some_and(|points| points.moved.is_some());
         let moves_portal = self.moved_portal.is_some() || self.ghost.is_some();
-        self.motion.is_some()
+        let paints = self.painting.as_ref().is_some_and(|p| p.stroke.is_some());
+        paints
+            || self.transition.is_some()
+            || self.motion.is_some()
             || self.pointer.is_some()
             || moves_point
             || !self.line.is_empty()
@@ -305,6 +321,12 @@ impl Editing {
         if let Some((spot, portal)) = &self.ghost {
             level.show_new_portal(spot, portal, OPACITY);
         }
+        if let Some(stroke) = self.painting.as_ref().and_then(|p| p.stroke.as_ref()) {
+            level.show_terrain_weights(&stroke.weights);
+        }
+        if let (Some(width), Some(terrain)) = (self.transition, level.terrain.as_mut()) {
+            terrain.transition = width;
+        }
         if let Some(line) = self.unfinished_line() {
             match line.list {
                 List::Paths => {
@@ -334,6 +356,11 @@ impl Editing {
         let motion = self.motion.unwrap_or(Motion::NONE);
         let closed = |corners: &[Vec2]| polyline(corners, true);
         let mut marks = Marks { density, ..Default::default() };
+        if let Some(painting) = &self.painting {
+            let size = self.brush.as_ref().map_or(terrain::SIZE, |brush| brush.terrain.size);
+            marks.lines = painting.circle(size);
+            return marks;
+        }
         if !self.line.is_empty() {
             marks.handles.clone_from(&self.line);
             return marks;
@@ -504,9 +531,14 @@ impl Shared {
         }
         let mut state = lock(&self.state);
         state.editing.redo.clear();
-        state.editing.undo.push(Step { level, edit, before, after });
+        let size = edit.size();
+        state.editing.undo.push(Step { level, edit, size, before, after });
         if state.editing.undo.len() > MAX_STEPS {
             state.editing.undo.remove(0);
+        }
+        let mut total: usize = state.editing.undo.iter().map(|step| step.size).sum();
+        while total > MAX_STEP_BYTES && state.editing.undo.len() > 1 {
+            total -= state.editing.undo.remove(0).size;
         }
         true
     }
@@ -562,6 +594,9 @@ impl Session {
     /// The pointer was pressed at a point of the window. `extend` adds to the choice, or takes
     /// away from it.
     pub fn press(&self, at: Vec2, extend: bool) {
+        if self.press_painting(at) {
+            return;
+        }
         let shared = &self.shared;
         let (start, scale, density) = {
             let state = lock(&shared.state);
@@ -727,6 +762,9 @@ impl Session {
     /// The pointer was moved while it is pressed. `steps` turns in steps, `invert` turns snapping to
     /// the grid on or off for the moment.
     pub fn drag(&self, at: Vec2, steps: bool, invert: bool) {
+        if self.drag_painting(at) {
+            return;
+        }
         let shared = &self.shared;
         let (grab, start, end, frame, images, index) = {
             let mut state = lock(&shared.state);
@@ -817,6 +855,9 @@ impl Session {
 
     /// The pointer was released. Returns whether the map has changed.
     pub fn release(&self) -> bool {
+        if let Some(is_changed) = self.release_painting() {
+            return is_changed;
+        }
         let (drag, motion, moved, portal) = {
             let mut state = lock(&self.shared.state);
             let editing = &mut state.editing;
@@ -870,7 +911,8 @@ impl Session {
     /// Stops the first of these that is going on: what the pointer is doing, drawing a line, placing,
     /// changing points. Otherwise chooses nothing.
     pub fn cancel_editing(&self) {
-        let is_done = self.stop_drag() || self.discard_line() || self.stop_placing();
+        let is_done =
+            self.stop_drag() || self.discard_line() || self.stop_placing() || self.stop_painting();
         if !is_done && !self.close_points() {
             self.shared.choose(Vec::new());
         }

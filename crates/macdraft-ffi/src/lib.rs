@@ -76,6 +76,8 @@ pub enum ElementKind {
     Walls,
     /// Doors, windows and openings.
     Portals,
+    /// Only for finding textures: terrain is painted.
+    Terrain,
 }
 
 impl From<Kind> for ElementKind {
@@ -85,6 +87,7 @@ impl From<Kind> for ElementKind {
             Kind::Paths => Self::Paths,
             Kind::Walls => Self::Walls,
             Kind::Portals => Self::Portals,
+            Kind::Terrain => Self::Terrain,
         }
     }
 }
@@ -96,6 +99,7 @@ impl From<ElementKind> for Kind {
             ElementKind::Paths => Self::Paths,
             ElementKind::Walls => Self::Walls,
             ElementKind::Portals => Self::Portals,
+            ElementKind::Terrain => Self::Terrain,
         }
     }
 }
@@ -280,6 +284,82 @@ pub struct Brush {
     pub portal_flip: bool,
     /// Of new openings, in cells.
     pub opening_width: f64,
+    /// Across, in cells.
+    pub terrain_size: f64,
+    /// Share of the way to the slot per second, in the middle of the brush.
+    pub terrain_strength: f64,
+}
+
+/// What is shown next to a map (REQ-014).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Sidebar {
+    Library,
+    Selection,
+    None,
+}
+
+impl From<macdraft_app::Sidebar> for Sidebar {
+    fn from(sidebar: macdraft_app::Sidebar) -> Self {
+        match sidebar {
+            macdraft_app::Sidebar::Library => Self::Library,
+            macdraft_app::Sidebar::Selection => Self::Selection,
+            macdraft_app::Sidebar::None => Self::None,
+        }
+    }
+}
+
+impl From<Sidebar> for macdraft_app::Sidebar {
+    fn from(sidebar: Sidebar) -> Self {
+        match sidebar {
+            Sidebar::Library => Self::Library,
+            Sidebar::Selection => Self::Selection,
+            Sidebar::None => Self::None,
+        }
+    }
+}
+
+/// What can be switched for the terrain of a level (REQ-025).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TerrainSwitch {
+    /// Eight instead of four slots.
+    Eight,
+    /// Linear instead of height blend.
+    Smooth,
+    Visible,
+}
+
+impl From<TerrainSwitch> for macdraft_core::edit::TerrainSwitch {
+    fn from(switch: TerrainSwitch) -> Self {
+        match switch {
+            TerrainSwitch::Eight => Self::Eight,
+            TerrainSwitch::Smooth => Self::Smooth,
+            TerrainSwitch::Visible => Self::Visible,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct TerrainSlot {
+    pub texture: Option<String>,
+    /// Has weight somewhere.
+    pub used: bool,
+}
+
+/// The terrain of the shown level.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct TerrainInfo {
+    /// Four or eight.
+    pub slots: Vec<TerrainSlot>,
+    pub smooth: bool,
+    /// Width of the transition without smooth blending, 0.01 to 0.5.
+    pub transition: f32,
+    pub visible: bool,
+    /// The weights can be read. Otherwise only filling helps.
+    pub is_readable: bool,
+    /// The slot being painted.
+    pub painting: Option<u32>,
+    /// Every brush holds a texture that is painted somewhere.
+    pub is_full: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -772,6 +852,15 @@ impl Core {
         self.workspace.settings().set_snaps(snaps);
     }
 
+    /// What is shown next to a map when it is opened: the one used last.
+    pub fn sidebar(&self) -> Sidebar {
+        self.workspace.settings().sidebar().into()
+    }
+
+    pub fn set_sidebar(&self, sidebar: Sidebar) {
+        self.workspace.settings().set_sidebar(sidebar.into());
+    }
+
     pub fn pack_status(&self) -> PackStatus {
         let status = self.workspace.pack_status();
         PackStatus {
@@ -1213,6 +1302,67 @@ impl MapSession {
         self.session.set_property(&property.into())
     }
 
+    /// The terrain of the shown level, if it has one.
+    pub fn terrain(&self) -> Option<TerrainInfo> {
+        let terrain = self.session.terrain()?;
+        let slots = terrain.slots.into_iter().map(|slot| TerrainSlot {
+            texture: slot.texture.map(|texture| texture.path().to_owned()),
+            used: slot.used,
+        });
+        Some(TerrainInfo {
+            slots: slots.collect(),
+            smooth: terrain.smooth,
+            transition: terrain.transition,
+            visible: terrain.visible,
+            is_readable: terrain.is_readable,
+            painting: terrain.painting.and_then(|slot| u32::try_from(slot).ok()),
+            is_full: terrain.is_full,
+        })
+    }
+
+    /// From now on the pointer paints this slot, until `cancel_editing`.
+    pub fn start_painting(&self, slot: u32) -> bool {
+        self.session.start_painting(slot as usize)
+    }
+
+    /// Puts a texture into the brush being painted, or else paints with it in a free brush.
+    /// Returns whether that changed the map.
+    pub fn paint_with(&self, texture: String) -> bool {
+        self.session.paint_with(TextureRef::new(texture))
+    }
+
+    pub fn stop_painting(&self) -> bool {
+        self.session.stop_painting()
+    }
+
+    pub fn set_terrain_texture(&self, slot: u32, texture: String) -> bool {
+        self.session.set_terrain_texture(slot as usize, TextureRef::new(texture))
+    }
+
+    pub fn fill_terrain(&self, slot: u32) -> bool {
+        self.session.fill_terrain(slot as usize)
+    }
+
+    pub fn set_terrain_switch(&self, which: TerrainSwitch, on: bool) -> bool {
+        self.session.set_terrain_switch(which.into(), on)
+    }
+
+    /// Shows another width of the transition while its slider is moved.
+    pub fn try_terrain_transition(&self, width: f32) {
+        self.session.try_terrain_transition(width);
+    }
+
+    /// Sets the width of the transition in one step.
+    pub fn set_terrain_transition(&self, width: f32) -> bool {
+        self.session.set_terrain_transition(width)
+    }
+
+    /// Call it regularly while the pointer is pressed, so that the terrain gets stronger where the
+    /// pointer stays.
+    pub fn hold(&self) {
+        self.session.hold();
+    }
+
     /// Changes the chosen door.
     pub fn set_portal(&self, change: PortalChange) -> bool {
         self.session.set_portal(&change.into())
@@ -1277,6 +1427,8 @@ impl MapSession {
             portal_closed: brush.portal.closed,
             portal_flip: brush.portal.flip,
             opening_width: brush.portal.width / CELL,
+            terrain_size: brush.terrain.size,
+            terrain_strength: brush.terrain.strength,
         }
     }
 
@@ -1307,6 +1459,10 @@ impl MapSession {
                 closed: brush.portal_closed,
                 flip: brush.portal_flip,
                 width: brush.opening_width * CELL,
+            },
+            terrain: macdraft_app::TerrainStyle {
+                size: brush.terrain_size,
+                strength: brush.terrain_strength,
             },
         });
     }

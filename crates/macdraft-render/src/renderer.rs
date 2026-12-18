@@ -1105,7 +1105,8 @@ impl Terrain {
             size.x as f32,
             size.y as f32,
             terrain.textures.len() as f32,
-            f32::from(u8::from(terrain.smooth_blending)),
+            // 0 for smooth blending, else the width of the transition.
+            if terrain.smooth_blending { 0.0 } else { terrain.transition.max(0.001) },
         ];
         for texture in &terrain.textures {
             // The size on the map is that of the original image.

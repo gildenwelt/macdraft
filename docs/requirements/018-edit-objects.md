@@ -19,6 +19,7 @@ Objects can be selected on the map, changed, and every change can be taken back.
 - A list next to the map shows and changes position, angle, size, layer, order within the layer, shadow and colour.
   Angle and size have small arrows that change them by 5.
 - ⌘Z and ⇧⌘Z take back and repeat up to 500 steps.
+  Two buttons left of the choice of the level do the same and are dimmed when there is nothing to take back or repeat.
   Afterwards the map is the same as before, byte by byte.
 - Locked objects cannot be selected.
   Objects with a missing texture can.

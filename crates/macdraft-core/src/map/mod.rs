@@ -190,12 +190,17 @@ impl MapFile {
         if !edit.apply_to(Arc::make_mut(&mut document)) {
             return false;
         }
-        if let Some(lists) = edit.lists() {
+        if let Some(parts) = edit.parts() {
             let Ok(context) = context(&document["world"]) else { return false };
             self.document = document;
-            for (index, list) in lists {
+            for (index, list) in parts.lists {
                 if let Some(level) = self.world.levels.iter_mut().find(|l| l.index == index) {
                     read_list(&self.document, level, list, context);
+                }
+            }
+            for index in parts.terrains {
+                if let Some(level) = self.world.levels.iter_mut().find(|l| l.index == index) {
+                    read_terrain(&self.document, level, context);
                 }
             }
             return true;
@@ -213,6 +218,15 @@ impl MapFile {
             && read.header == self.header
             && read.world == self.world;
         is_same.then_some(text).ok_or(MapError::Unfaithful)
+    }
+}
+
+fn read_terrain(document: &Value, level: &mut Level, context: Context) {
+    let levels = document.get("world").and_then(|world| world.get("levels"));
+    let value = levels.and_then(|levels| levels.get(level.index.to_string()));
+    let issues = Issues::default();
+    if let Some(r) = value.and_then(|value| Reader::new(value, String::new(), &issues)) {
+        level.terrain = r.child("terrain", |r| Terrain::read(r, context));
     }
 }
 

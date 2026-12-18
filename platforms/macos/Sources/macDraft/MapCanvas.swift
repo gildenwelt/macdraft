@@ -36,6 +36,8 @@ final class CanvasView: NSView {
     private var scrollsBrush = false
     /// Movement on a trackpad that was too short for a step so far.
     private var scrolled: CGFloat = 0
+    /// Paints where the pointer stays while it is pressed (REQ-025).
+    private var holding: Timer?
     private var observers: [NSObjectProtocol] = []
 
     private var density: CGFloat { window?.backingScaleFactor ?? 1 }
@@ -160,7 +162,7 @@ final class CanvasView: NSView {
     }
 
     private func hover(_ event: NSEvent) {
-        if model.isPlacing, let lastPoint {
+        if model.isPlacing || model.isPainting, let lastPoint {
             session.hover(x: lastPoint.x, y: lastPoint.y, invert: invertsSnapping(event))
         }
     }
@@ -186,7 +188,7 @@ final class CanvasView: NSView {
             NSCursor.crosshair.set()
             return
         }
-        if model.isPlacing {
+        if model.isPlacing || model.isPainting {
             NSCursor.crosshair.set()
             // The arrow comes back with the first movement afterwards.
             isOverGrip = true
@@ -238,11 +240,15 @@ final class CanvasView: NSView {
                 let visible = steps > 0 ? max(change, 1) : min(change, -1)
                 return max((value + visible).rounded(), 1)
             }
+            if model.isPainting {
+                model.changeBrush { $0.terrainSize = scaled($0.terrainSize) }
+                return
+            }
             model.changeBrush { brush in
                 switch brush.kind {
                 case .objects: brush.scale = scaled(brush.scale * 100) / 100
                 case .paths: brush.width = scaled(brush.width * 100) / 100
-                case .walls, .portals: break
+                case .walls, .portals, .terrain: break
                 }
             }
         } else {
@@ -255,7 +261,8 @@ final class CanvasView: NSView {
         let isMomentum = !event.momentumPhase.isEmpty
         if !isMomentum {
             let modifiers = event.modifierFlags.intersection([.control, .option])
-            scrollsBrush = model.isPlacing && !modifiers.isEmpty
+            let paints = model.isPainting && modifiers.contains(.control)
+            scrollsBrush = (model.isPlacing && !modifiers.isEmpty) || paints
         }
         if scrollsBrush {
             if !isMomentum {
@@ -276,6 +283,19 @@ final class CanvasView: NSView {
         updatePointer(event)
     }
 
+    private func startHolding() {
+        stopHolding()
+        let session = session
+        holding = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { _ in
+            session.hold()
+        }
+    }
+
+    private func stopHolding() {
+        holding?.invalidate()
+        holding = nil
+    }
+
     override func magnify(with event: NSEvent) {
         let at = pixel(event)
         session.zoom(factor: max(1 + event.magnification, 0.1), x: at.x, y: at.y)
@@ -293,6 +313,11 @@ final class CanvasView: NSView {
             let at = pixel(event)
             dragStart = event.locationInWindow
             session.beginArea(x: at.x, y: at.y)
+        } else if model.isPainting {
+            let at = pixel(event)
+            isEditing = true
+            session.press(x: at.x, y: at.y, extend: false)
+            startHolding()
         } else if model.isPlacing {
             let at = pixel(event)
             if event.clickCount > 1 && model.brush.kind != .objects {
@@ -339,6 +364,7 @@ final class CanvasView: NSView {
         }
         if isEditing {
             isEditing = false
+            stopHolding()
             model.edit { $0.endDrag() }
             return
         }

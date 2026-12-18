@@ -7,6 +7,7 @@ mod placing;
 mod save;
 mod session;
 mod settings;
+mod terrain;
 mod view;
 mod workspace;
 
@@ -16,6 +17,7 @@ pub use file_names::file_names;
 pub use placing::{Brush, Kind, PortalStyle, Scope};
 pub use save::{back_up, backup_file};
 pub use session::{LevelName, MapInfo, Output, Performance, Phase, Session, Status};
-pub use settings::{ExportDefaults, MapState, PackFolder, Place, Settings};
+pub use settings::{ExportDefaults, MapState, PackFolder, Place, Settings, Sidebar};
+pub use terrain::{TerrainInfo, TerrainSlotInfo, TerrainStyle};
 pub use view::View;
 pub use workspace::{PackInfo, PackStatus, Workspace};

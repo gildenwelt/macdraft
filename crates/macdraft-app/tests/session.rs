@@ -10,7 +10,7 @@ use macdraft_app::{
     Output, Phase, Scope, Session, Settings, Status, Workspace,
 };
 use macdraft_core::edit::Order;
-use macdraft_core::edit::{LineStyle, PortalProperty, Property};
+use macdraft_core::edit::{LineStyle, PortalProperty, Property, TerrainSwitch};
 use macdraft_core::map::MapFile;
 use macdraft_core::texture::TextureRef;
 use macdraft_core::variant::{Color, Vec2};
@@ -1232,5 +1232,84 @@ fn doors_are_placed_moved_and_changed() {
             break;
         }
     }
+    assert_eq!(session.text().unwrap(), original);
+}
+
+#[test]
+fn terrain_is_painted_in_one_step() {
+    let folder = tempfile::tempdir().unwrap();
+    let workspace = workspace();
+    workspace.set_packs(vec![folder.path().to_owned()], Vec::new());
+    let session = open(&workspace, &fixtures::empty_map());
+    let _picture = attach(&session);
+    session.resize(192.0, 128.0, 1.0);
+    session.select_level(0);
+    session.zoom_by(0.25 / session.status().scale);
+    wait(&session, "a picture", is_settled);
+    let original = session.text().unwrap();
+    let terrain = session.terrain().unwrap();
+    assert_eq!(terrain.slots.len(), 4);
+    assert!(terrain.is_readable && terrain.visible && terrain.painting.is_none());
+    assert!(!terrain.slots[1].used);
+    assert!(!session.start_painting(4));
+    assert!(session.start_painting(1));
+    assert_eq!(session.terrain().unwrap().painting, Some(1));
+
+    // The stroke shows at once, the map changes when it ends.
+    session.press(at(96.0, 64.0), false);
+    std::thread::sleep(Duration::from_millis(60));
+    session.hold();
+    session.drag(at(110.0, 64.0), false, false);
+    assert_eq!(session.text().unwrap(), original);
+    assert!(session.release());
+    assert_ne!(session.text().unwrap(), original);
+    assert!(session.terrain().unwrap().slots[1].used);
+    assert!(session.undo());
+    assert_eq!(session.text().unwrap(), original);
+    assert!(session.redo() && session.undo());
+
+    // Filling, eight slots and a texture of a slot are steps as well.
+    assert!(session.fill_terrain(2));
+    assert!(session.set_terrain_switch(TerrainSwitch::Eight, true));
+    let terrain = session.terrain().unwrap();
+    assert_eq!(terrain.slots.len(), 8);
+    assert!(session.start_painting(6));
+    let grass = TextureRef::new(fixtures::texture("terrain/grass.png"));
+    assert!(session.set_terrain_texture(6, grass.clone()));
+    assert_eq!(session.terrain().unwrap().slots[6].texture, Some(grass));
+    assert!(session.set_terrain_switch(TerrainSwitch::Eight, false));
+    assert_eq!(session.terrain().unwrap().painting, None, "slot 7 is gone");
+    while session.undo() {}
+    assert_eq!(session.text().unwrap(), original);
+
+    // A click on a texture paints with it, in a free slot.
+    let sand = TextureRef::new(fixtures::texture("terrain/sand.png"));
+    assert!(session.paint_with(sand.clone()));
+    let terrain = session.terrain().unwrap();
+    assert_eq!((terrain.painting, terrain.slots[2].texture.clone()), (Some(2), Some(sand.clone())));
+    assert!(!session.paint_with(sand), "it is there already");
+    session.press(at(96.0, 64.0), false);
+    std::thread::sleep(Duration::from_millis(60));
+    session.hold();
+    assert!(session.release());
+    assert!(session.terrain().unwrap().slots[2].used);
+    // Another texture replaces that of the active brush.
+    let rock = TextureRef::new(fixtures::texture("terrain/rock.png"));
+    assert!(session.paint_with(rock.clone()));
+    let terrain = session.terrain().unwrap();
+    assert_eq!((terrain.painting, terrain.slots[2].texture.clone()), (Some(2), Some(rock)));
+    assert!(!terrain.is_full);
+    assert!(session.undo() && session.undo() && session.undo());
+    assert_eq!(session.text().unwrap(), original);
+    assert!(session.start_painting(0));
+    session.cancel_editing();
+    assert_eq!(session.terrain().unwrap().painting, None);
+
+    // Trying a transition changes nothing; setting it is one step.
+    session.try_terrain_transition(0.3);
+    assert_eq!(session.text().unwrap(), original);
+    assert!(session.set_terrain_transition(0.3));
+    assert!((session.terrain().unwrap().transition - 0.3).abs() < 1e-6);
+    assert!(session.undo());
     assert_eq!(session.text().unwrap(), original);
 }

@@ -2,8 +2,9 @@ import AppKit
 import MacDraftCore
 import SwiftUI
 
-/// Finds objects, paths, walls and doors in the packs (REQ-020, REQ-023, REQ-024). A click on an
-/// object or door puts it at the pointer, a click on another texture starts to draw.
+/// Finds objects, paths, walls, doors and terrain in the packs (REQ-020, REQ-023, REQ-024,
+/// REQ-025). A click on an object or door puts it at the pointer, a click on a path or wall starts to
+/// draw, a click on terrain puts it into the chosen slot.
 @MainActor
 struct ObjectLibrary: View {
     @ObservedObject var model: MapModel
@@ -66,6 +67,7 @@ struct ObjectLibrary: View {
             pack = nil
             tag = nil
             model.stopPlacing()
+            model.stopPainting()
         }
         .task(id: request) { await load(request) }
     }
@@ -77,6 +79,7 @@ struct ObjectLibrary: View {
                 Text("Paths").tag(ElementKind.paths)
                 Text("Walls").tag(ElementKind.walls)
                 Text("Doors").tag(ElementKind.portals)
+                Text("Terrain").tag(ElementKind.terrain)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -131,12 +134,16 @@ struct ObjectLibrary: View {
                 if kind == .portals {
                     openingButton
                 }
+                if kind == .terrain {
+                    TerrainSlots(model: model)
+                    Divider()
+                }
                 if shown.isEmpty {
                     ContentUnavailableView(
                         "No fitting textures", systemImage: "photo.on.rectangle.angled")
                 } else {
                     TextureGrid(title: "\(count) textures", choices: found, shown: $shown) { choice in
-                        ObjectTile(model: model, choice: choice)
+                        ObjectTile(model: model, choice: choice, kind: kind)
                     }
                 }
                 if lostCount > 0 {
@@ -193,19 +200,36 @@ private struct ObjectTile: View {
     @ObservedObject var model: MapModel
     @ObservedObject private var library = PackLibrary.shared
     let choice: TextureChoice
+    let kind: ElementKind
 
     @State private var isHovered = false
 
-    init(model: MapModel, choice: TextureChoice) {
+    init(model: MapModel, choice: TextureChoice, kind: ElementKind) {
         self.model = model
         self.choice = choice
+        self.kind = kind
     }
 
     private var isFavorite: Bool { library.favorites.contains(choice.path) }
 
+    /// Terrain: the texture of the slot being painted.
+    private var isChosen: Bool {
+        guard kind == .terrain else { return choice.path == model.brush.texture }
+        guard let terrain = model.terrain, let slot = terrain.painting.map(Int.init) else {
+            return false
+        }
+        return terrain.slots.indices.contains(slot) && terrain.slots[slot].texture == choice.path
+    }
+
     var body: some View {
-        TextureTile(choice: choice, isChosen: choice.path == model.brush.texture) {
-            model.startPlacing(choice.path)
+        TextureTile(choice: choice, isChosen: isChosen) {
+            if kind == .terrain {
+                let path = choice.path
+                model.edit { $0.paintWith(texture: path) }
+                model.focusMap?()
+            } else {
+                model.startPlacing(choice.path)
+            }
         }
         .overlay(alignment: .topTrailing) {
             Button("Favorite", systemImage: isFavorite ? "star.fill" : "star") {
@@ -298,13 +322,26 @@ private struct BrushControls: View {
             case .paths: pathControls
             case .walls: wallControls
             case .portals: portalControls
+            case .terrain: terrainControls
             }
-            Toggle("Snap to Grid", isOn: $library.snaps)
+            if kind != .terrain {
+                Toggle("Snap to Grid", isOn: $library.snaps)
+            }
             if model.isPlacing {
                 HStack {
                     hint.font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Button("Stop Placing") { model.stopPlacing() }
+                }
+            }
+            if model.isPainting {
+                HStack {
+                    Text(
+                        "Choose a brush, or click a texture to put it into a free one. Hold and drag on the map to paint; Control and the mouse wheel change the size."
+                    )
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Stop Painting") { model.stopPainting() }
                 }
             }
         }
@@ -363,6 +400,34 @@ private struct BrushControls: View {
         }
     }
 
+    @ViewBuilder private var terrainControls: some View {
+        NumberField(title: "Brush size in cells", value: brush.terrainSize, digits: 0, step: 1) {
+            value in
+            model.changeBrush { $0.terrainSize = value }
+        }
+        NumberField(title: "Strength", value: brush.terrainStrength, digits: 1, step: 0.5) { value in
+            model.changeBrush { $0.terrainStrength = value }
+        }
+        if let terrain = model.terrain {
+            Toggle("Eight Brushes", isOn: terrainSwitch(.eight, terrain.slots.count == 8))
+            Toggle("Smooth Blending", isOn: terrainSwitch(.smooth, terrain.smooth))
+            TransitionSlider(model: model, width: terrain.transition)
+                .disabled(terrain.smooth)
+            Toggle("Terrain Visible", isOn: terrainSwitch(.visible, terrain.visible))
+            Button("Fill Level") {
+                let slot = UInt32(terrain.painting ?? 0)
+                model.edit { $0.fillTerrain(slot: slot) }
+            }
+            .help("Gives the whole level to the active brush, or to the first one.")
+        }
+    }
+
+    private func terrainSwitch(_ which: TerrainSwitch, _ isOn: Bool) -> Binding<Bool> {
+        Binding(
+            get: { isOn },
+            set: { on in model.edit { $0.setTerrainSwitch(which: which, on: on) } })
+    }
+
     private var layerPicker: some View {
         Picker("Layer", selection: value(\.layer)) {
             ForEach(model.layers, id: \.number) { layer in
@@ -379,7 +444,7 @@ private struct BrushControls: View {
             )
         case .portals:
             Text("Point at a wall and click to place. F turns it around.")
-        case .paths, .walls:
+        case .paths, .walls, .terrain:
             Text(
                 "Each click adds a point. Double-click or Return finishes, a click on the first point closes, Delete removes the last point."
             )
@@ -390,5 +455,170 @@ private struct BrushControls: View {
         Binding(
             get: { brush[keyPath: path] },
             set: { new in model.changeBrush { $0[keyPath: path] = new } })
+    }
+}
+
+/// The brushes of the terrain of the shown level (REQ-025). A click activates one; a texture goes into
+/// the active brush, or into a free one.
+@MainActor
+private struct TerrainSlots: View {
+    @ObservedObject var model: MapModel
+
+    init(model: MapModel) {
+        self.model = model
+    }
+
+    var body: some View {
+        if let terrain = model.terrain {
+            VStack(alignment: .leading, spacing: 2) {
+                // Brushes 5 to 8 stand next to 1 to 4, so that the textures keep their room.
+                HStack(alignment: .top, spacing: 4) {
+                    column(terrain, 0..<min(4, terrain.slots.count))
+                    if terrain.slots.count > 4 {
+                        column(terrain, 4..<terrain.slots.count)
+                    }
+                }
+                if terrain.isFull && terrain.painting == nil {
+                    Text("All brushes are taken. Choose one to replace its texture.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if !terrain.visible {
+                    Text("The terrain of this level is hidden. Show it to paint.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if !terrain.isReadable {
+                    Label(
+                        "The weights of this level cannot be read. Fill the level to start anew.",
+                        systemImage: "exclamationmark.triangle"
+                    )
+                    .font(.caption)
+                }
+            }
+            .padding(8)
+        } else {
+            Text("This level has no terrain.")
+                .font(.caption).foregroundStyle(.secondary)
+                .padding(8)
+        }
+    }
+
+    private func column(_ terrain: TerrainInfo, _ slots: Range<Int>) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(slots, id: \.self) { slot in
+                TerrainSlotRow(
+                    model: model, slot: slot, entry: terrain.slots[slot],
+                    isChosen: terrain.painting.map(Int.init) == slot)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+@MainActor
+private struct TerrainSlotRow: View {
+    @ObservedObject var model: MapModel
+    let slot: Int
+    let entry: TerrainSlot
+    let isChosen: Bool
+
+    @State private var image: NSImage?
+
+    init(model: MapModel, slot: Int, entry: TerrainSlot, isChosen: Bool) {
+        self.model = model
+        self.slot = slot
+        self.entry = entry
+        self.isChosen = isChosen
+    }
+
+    var body: some View {
+        Button {
+            if isChosen {
+                model.stopPainting()
+            } else {
+                model.startPainting(slot)
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Group {
+                    if let image {
+                        Image(nsImage: image).resizable().interpolation(.medium)
+                    } else {
+                        Rectangle().fill(.quaternary)
+                    }
+                }
+                .frame(width: 28, height: 28)
+                .clipShape(RoundedRectangle(cornerRadius: 4))
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Brush \(Int(slot + 1))").lineLimit(1)
+                    Group {
+                        if let texture = entry.texture {
+                            Text(verbatim: fileName(texture))
+                        } else {
+                            Text("No texture")
+                        }
+                    }
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    if !entry.used && entry.texture != nil {
+                        Text("Unused").font(.caption2).foregroundStyle(.tertiary)
+                    }
+                }
+                .layoutPriority(-1)
+                Spacer(minLength: 0)
+                if isChosen {
+                    Image(systemName: "paintbrush.pointed.fill").foregroundStyle(Color.accentColor)
+                }
+            }
+            .padding(.vertical, 2)
+            .padding(.horizontal, 6)
+            .background(
+                isChosen ? Color.accentColor.opacity(0.25) : .clear,
+                in: RoundedRectangle(cornerRadius: 5)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(Text(verbatim: entry.texture ?? ""))
+        .task(id: entry.texture) {
+            image = nil
+            guard let path = entry.texture else { return }
+            let core = PackLibrary.shared.core
+            let data = await Task.detached { core.texturePreview(path: path) }.value
+            guard !Task.isCancelled else { return }
+            image = data.flatMap(NSImage.init(data:))
+        }
+    }
+}
+
+/// The width of the transition between the strongest textures without smooth blending (DEC-039).
+/// While the slider moves, the map only shows it; letting go makes one step.
+@MainActor
+private struct TransitionSlider: View {
+    @ObservedObject var model: MapModel
+    let width: Float
+
+    @State private var moved: Double?
+
+    init(model: MapModel, width: Float) {
+        self.model = model
+        self.width = width
+    }
+
+    var body: some View {
+        let value = Binding(
+            get: { moved ?? Double(width) },
+            set: { value in
+                moved = value
+                model.session.tryTerrainTransition(width: Float(value))
+            })
+        LabeledContent("Transition") {
+            Slider(value: value, in: 0.01...0.5) { isEditing in
+                guard !isEditing, let moved else { return }
+                model.edit { $0.setTerrainTransition(width: Float(moved)) }
+                self.moved = nil
+            }
+        }
+        .help("How far the textures mix where they meet, without smooth blending")
     }
 }
