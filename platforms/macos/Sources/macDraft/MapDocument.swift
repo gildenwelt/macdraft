@@ -11,6 +11,13 @@ final class MapDocument: NSDocument {
     /// What is being written at the moment.
     private var text: Data?
 
+    /// A new map without a file; it is written when it is saved (REQ-026).
+    convenience init(content: MapContent) {
+        self.init()
+        self.content = content
+        fileType = "net.macdraft.dungeondraft-map"
+    }
+
     /// Without this, macOS would write changes into the file on its own.
     override class var autosavesInPlace: Bool { false }
 
@@ -48,7 +55,9 @@ final class MapDocument: NSDocument {
             MainActor.assumeIsolated { self.text = nil }
         }
         try super.writeSafely(to: url, ofType: typeName, for: saveOperation)
-        if saveOperation == .saveAsOperation {
+        // A new map gets its file with its first save.
+        let isNew = MainActor.assumeIsolated { self.fileURL == nil }
+        if saveOperation == .saveAsOperation || isNew {
             MainActor.assumeIsolated { self.model?.session.setFile(file: url.path) }
         }
     }

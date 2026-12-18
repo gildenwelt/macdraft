@@ -130,7 +130,7 @@ private struct ExportRow: View {
 /// Opens windows that belong to no map, and asks before running exports are lost.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    /// New maps do not exist yet, so the app starts with the choice of a map.
+    /// The app starts with the choice of a map; new maps are made with File › New.
     func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
         NSDocumentController.shared.openDocument(nil)
         return true
@@ -140,6 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func showPacks(_ sender: Any?) { AppWindows.showPacks() }
     @objc func showSettings(_ sender: Any?) { AppWindows.showSettings() }
+    @objc func newMap(_ sender: Any?) { NewMapWindow.show() }
 
     /// The usual window, with the licence of macDraft and those of everything that is built in.
     @objc func showAbout(_ sender: Any?) {

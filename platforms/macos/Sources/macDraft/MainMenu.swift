@@ -71,6 +71,7 @@ enum MainMenu {
         return menu(
             String(localized: "File"),
             [
+                item(String(localized: "New…"), #selector(AppDelegate.newMap(_:)), "n"),
                 item(
                     String(localized: "Open…"), #selector(NSDocumentController.openDocument(_:)), "o"),
                 recentItem,

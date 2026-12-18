@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use image::{ImageFormat, Rgba, RgbaImage};
 use macdraft_core::edit::{self, Editor, NewPortal, TerrainBrush, TerrainWeights};
 use macdraft_core::library::Library;
-use macdraft_core::map::MapFile;
+use macdraft_core::map::{MapFile, NewMap};
 use macdraft_core::scene::{Scene, SceneOptions};
 use macdraft_core::texture::TextureRef;
 use macdraft_core::variant::Vec2;
@@ -366,6 +366,25 @@ fn painted_terrain_shows_its_slot() {
     assert_pixel(&image, MIDDLE, RED);
     assert_pixel(&image, (5, 5), GROUND);
     assert_pixel(&image, (186, 122), GROUND);
+}
+
+/// A new map is covered by the terrain chosen for it (REQ-026).
+#[test]
+fn a_new_map_shows_its_terrain() {
+    let fixture = Fixture::new();
+    let new = NewMap {
+        width: fixtures::WIDTH as u32,
+        height: fixtures::HEIGHT as u32,
+        terrain: Some(TextureRef::new(texture("objects/chair.png"))),
+        ..NewMap::default()
+    };
+    let map = MapFile::new_map(&new, &fixture.library).unwrap();
+    assert!(map.header.packs.iter().any(|pack| pack.id == PACK), "its pack is listed");
+    let document: Value = serde_json::from_str(&map.to_text()).unwrap();
+    let image = fixture.draw(&document);
+    for at in [(5, 5), MIDDLE, (186, 122)] {
+        assert_pixel(&image, at, RED);
+    }
 }
 
 /// A wider transition mixes textures where a narrow one shows only the strongest (DEC-039).

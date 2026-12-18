@@ -311,3 +311,19 @@ Derived files (wall end, cave wall, roof parts, material border) are never store
 6. Numbers of edited values have at most six significant digits.
 7. When an object is mirrored, `mirror` and the sign of the width are written so that they say the same.
 8. Packs of new textures are added to `asset_manifest`.
+
+## 9. New maps
+
+What the original writes into a new map, as macDraft writes it too ([REQ-026](../requirements/026-create-new-maps.md)):
+
+- `header`: `uses_default_assets` is `false` in macDraft, and `asset_manifest` lists only the packs of the textures in use.
+  `creation_build` names the creating program; the original only notes a different build in its log (D).
+- `editor_state`: `guide_position` is `"null"`, `trace_image` and the three library memories are `null`, both tag memories are `{"set": 0, "tags": []}`, `sharpen_fonts` is `true` (C).
+  `color_palettes` holds the same lists in every map that has not changed them (C); macDraft writes those.
+- `world`: `next_node_id` and `next_prefab_id` are `"0"`; `msi` has `offset_map_size` 512, `max_offset_distance` 0.2, `cell_size` 64 and a random eight-digit hex `seed` (C).
+  `grid` is colour `7f000000` with `res://textures/grid/dotted_line.png`; `building_wear` is `res://textures/wear/grime.png`, or `null` without wear (C).
+- A new level is called `Ground` and has all default user layers, white `ambient_light`, `baked_lighting` on, empty lists and an empty `materials` object (C).
+  `roofs` is `{"shade": true, "shade_contrast": 0.5, "sun_direction": 45, "roofs": []}` and `water` is `{"disable_border": false}` (C).
+- `tiles` has `-1` in every cell, `ffffffff` as every colour and an empty `lookup` (D).
+- `cave` has empty `bitmap` and `entrance_bitmap`, ground and wall colour `ff7f7e71` and `res://textures/caves/colorable/floor.png` (C).
+- `terrain` is enabled with four slots, `res://textures/terrain/terrain_dirt.png`, `…_gravel.png`, `…_sand.png` and `…_snow.png`, and every sample belongs to slot 1 (D).

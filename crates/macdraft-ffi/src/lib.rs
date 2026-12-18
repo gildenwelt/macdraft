@@ -561,6 +561,42 @@ pub struct ExportDefaults {
     pub lossless: bool,
 }
 
+/// A size for new maps under a name of the user.
+#[derive(Clone, PartialEq, Debug, uniffi::Record)]
+pub struct SizeTemplate {
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// What a new map gets (REQ-026), and what the dialog starts with next time.
+#[derive(Clone, PartialEq, Debug, uniffi::Record)]
+pub struct NewMapChoice {
+    /// 1 to 500 cells.
+    pub width: u32,
+    pub height: u32,
+    pub wall_shadow: bool,
+    pub object_shadow: bool,
+    pub building_wear: bool,
+    /// Covers the map in brush 1.
+    pub terrain: Option<String>,
+    pub templates: Vec<SizeTemplate>,
+}
+
+/// Local time when a map is created.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, uniffi::Record)]
+pub struct CreationDate {
+    pub year: i32,
+    pub month: u32,
+    pub day: u32,
+    /// 0 is Sunday.
+    pub weekday: u32,
+    pub dst: bool,
+    pub hour: u32,
+    pub minute: u32,
+    pub second: u32,
+}
+
 /// How fast a window is. Times are in milliseconds.
 #[derive(uniffi::Record)]
 pub struct Performance {
@@ -785,6 +821,57 @@ impl Core {
         ExportDefaults { format, ppi, quality, lossless }
     }
 
+    /// Terrain textures of the packs, for a new map. Takes a moment with many packs.
+    pub fn terrain_textures(&self, search: String, pack: Option<String>) -> Arc<TextureChoices> {
+        let Some(library) = self.workspace.library() else {
+            return Arc::new(TextureChoices(Default::default()));
+        };
+        let query = macdraft_core::browse::Query { search, pack, ..Default::default() };
+        let found = macdraft_core::browse::textures(
+            &library,
+            macdraft_core::pack::Category::Terrain,
+            &query,
+        );
+        Arc::new(TextureChoices(found))
+    }
+
+    /// The last choice for a new map.
+    pub fn new_map_defaults(&self) -> NewMapChoice {
+        let defaults = self.workspace.settings().new_map();
+        let templates = defaults.templates.into_iter();
+        NewMapChoice {
+            width: defaults.width,
+            height: defaults.height,
+            wall_shadow: defaults.wall_shadow,
+            object_shadow: defaults.object_shadow,
+            building_wear: defaults.building_wear,
+            terrain: defaults.terrain.map(|t| t.path().to_owned()),
+            templates: templates
+                .map(|t| SizeTemplate { name: t.name, width: t.width, height: t.height })
+                .collect(),
+        }
+    }
+
+    pub fn set_new_map_defaults(&self, choice: NewMapChoice) {
+        let templates = choice.templates.into_iter();
+        let defaults = macdraft_app::NewMapDefaults {
+            width: choice.width,
+            height: choice.height,
+            wall_shadow: choice.wall_shadow,
+            object_shadow: choice.object_shadow,
+            building_wear: choice.building_wear,
+            terrain: choice.terrain.map(TextureRef::new),
+            templates: templates
+                .map(|t| macdraft_app::SizeTemplate {
+                    name: t.name,
+                    width: t.width,
+                    height: t.height,
+                })
+                .collect(),
+        };
+        self.workspace.settings().set_new_map(defaults);
+    }
+
     pub fn set_export_defaults(&self, defaults: ExportDefaults) {
         let ExportDefaults { format, ppi, quality, lossless } = defaults;
         let defaults = macdraft_app::ExportDefaults { format, ppi, quality, lossless };
@@ -886,6 +973,42 @@ impl MapContent {
             MapError::NewerFormat { found } => OpenError::NewerFormat { found, supported: FORMAT },
             other => OpenError::Damaged { reason: other.to_string() },
         })?;
+        Ok(Arc::new(Self { map: Arc::new(map) }))
+    }
+
+    /// A new map with one empty level (REQ-026).
+    #[uniffi::constructor]
+    pub fn new_map(
+        core: Arc<Core>,
+        choice: NewMapChoice,
+        created: CreationDate,
+    ) -> Result<Arc<Self>, OpenError> {
+        let CreationDate { year, month, day, weekday, dst, hour, minute, second } = created;
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |time| time.subsec_nanos() ^ time.as_secs() as u32);
+        let new = macdraft_core::map::NewMap {
+            width: choice.width,
+            height: choice.height,
+            wall_shadow: choice.wall_shadow,
+            object_shadow: choice.object_shadow,
+            building_wear: choice.building_wear,
+            terrain: choice.terrain.map(TextureRef::new),
+            created: macdraft_core::map::CreationDate {
+                year,
+                month,
+                day,
+                weekday,
+                dst,
+                hour,
+                minute,
+                second,
+            },
+            seed,
+        };
+        let library = core.workspace.library().unwrap_or_default();
+        let map = MapFile::new_map(&new, &library)
+            .map_err(|error| OpenError::Damaged { reason: error.to_string() })?;
         Ok(Arc::new(Self { map: Arc::new(map) }))
     }
 }

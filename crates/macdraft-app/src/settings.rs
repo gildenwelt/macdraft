@@ -55,6 +55,42 @@ impl Default for ExportDefaults {
     }
 }
 
+/// A size for new maps, under a name of the user (REQ-026).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SizeTemplate {
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// What the dialog for a new map starts with: the last choice.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NewMapDefaults {
+    pub width: u32,
+    pub height: u32,
+    pub wall_shadow: bool,
+    pub object_shadow: bool,
+    pub building_wear: bool,
+    pub terrain: Option<TextureRef>,
+    /// The user's own sizes, besides the fixed ones.
+    pub templates: Vec<SizeTemplate>,
+}
+
+impl Default for NewMapDefaults {
+    fn default() -> Self {
+        Self {
+            width: 35,
+            height: 20,
+            wall_shadow: true,
+            object_shadow: true,
+            building_wear: true,
+            terrain: None,
+            templates: Vec::new(),
+        }
+    }
+}
+
 /// Where a window looks at.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Place {
@@ -141,6 +177,7 @@ struct State {
     recent: Vec<TextureRef>,
     snaps: bool,
     sidebar: Sidebar,
+    new_map: NewMapDefaults,
     maps: HashMap<String, MapState>,
     /// Values that the files do not have yet, by key.
     changed: Map<String, Value>,
@@ -188,6 +225,7 @@ impl Settings {
                     take(&mut values, "recent_objects", &mut state.recent, &mut wrong);
                     take(&mut values, "snap", &mut state.snaps, &mut wrong);
                     take(&mut values, "sidebar", &mut state.sidebar, &mut wrong);
+                    take(&mut values, "new_map", &mut state.new_map, &mut wrong);
                     if !wrong.is_empty() {
                         let text = format!("{SETTINGS}: {} cannot be used", wrong.join(", "));
                         state.problems.insert(SETTINGS, text);
@@ -256,6 +294,19 @@ impl Settings {
             self.change(|state| {
                 state.changed.insert("export".into(), json!(export));
                 state.export = export;
+            });
+        }
+    }
+
+    pub fn new_map(&self) -> NewMapDefaults {
+        lock(&self.inner.state).new_map.clone()
+    }
+
+    pub fn set_new_map(&self, new_map: NewMapDefaults) {
+        if self.new_map() != new_map {
+            self.change(|state| {
+                state.changed.insert("new_map".into(), json!(new_map));
+                state.new_map = new_map;
             });
         }
     }
@@ -513,6 +564,15 @@ mod tests {
         settings.set_snaps(true);
         assert_eq!(settings.sidebar(), Sidebar::Library);
         settings.set_sidebar(Sidebar::Selection);
+        let template = SizeTemplate { name: "Hall".into(), width: 7, height: 9 };
+        let new_map = NewMapDefaults {
+            width: 48,
+            object_shadow: false,
+            terrain: Some(object(7)),
+            templates: vec![template],
+            ..NewMapDefaults::default()
+        };
+        settings.set_new_map(new_map.clone());
         settings.set_map("/map", state(3));
         settings.save();
 
@@ -525,6 +585,7 @@ mod tests {
         assert_eq!((recent.len(), &recent[..2]), (100, &[object(100), object(149)][..]));
         assert!(again.snaps() && again.favorite_objects() == [object(2)]);
         assert_eq!(again.sidebar(), Sidebar::Selection);
+        assert_eq!(again.new_map(), new_map);
         assert_eq!(again.map("/map"), Some(state(3)));
         assert_eq!(again.map("/other"), None);
     }

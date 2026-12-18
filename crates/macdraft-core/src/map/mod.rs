@@ -1,6 +1,7 @@
 //! Maps: a lossless document (DEC-003) and a typed view of it.
 
 mod elements;
+mod new;
 mod place;
 mod read;
 
@@ -10,6 +11,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 pub use elements::*;
+pub use new::{CreationDate, NewMap, NEW_MAP_SIDES};
 pub use place::*;
 pub use read::{Issue, IssueKind};
 
