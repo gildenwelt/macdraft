@@ -1,4 +1,4 @@
-.PHONY: help build test lint format test-corpus sample-map icons licenses bindings framework app run clean
+.PHONY: help build test lint format test-corpus sample-map icons licenses bindings framework app run sign dmg notarize release clean
 
 CARGO ?= cargo
 # make does not read the shell profile, so a rustup installation would not be found.
@@ -10,6 +10,19 @@ VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 BINDGEN := $(CARGO) run --release -p macdraft-ffi --features bindgen --bin bindgen --
 
 TARGET_DIR := $(or $(CARGO_TARGET_DIR),target)
+
+# Shipping the app (DEC-040). Nothing secret is written here: the certificate is in the keychain,
+# the key for notarization in the ignored folder secrets/, its ids in the environment.
+SIGN_IDENTITY ?= Developer ID Application
+NOTARY_PROFILE ?= macdraft
+SECRETS_DIR := secrets
+KEY_ID ?=
+ISSUER_ID ?=
+NOTARY_KEY ?= $(SECRETS_DIR)/AuthKey_$(KEY_ID).p8
+RELEASE_DIR := dist/release
+RELEASE_APP := $(RELEASE_DIR)/macDraft.app
+DMG := $(RELEASE_DIR)/macDraft-$(VERSION).dmg
+DMG_STAGING := $(RELEASE_DIR)/image
 
 ifeq ($(shell uname -s),Darwin)
 FFI_TARGET := --target aarch64-apple-darwin
@@ -74,6 +87,50 @@ app: framework ## Build dist/macDraft.app (macOS only)
 
 run: app ## Build and start the app (macOS only)
 	open dist/macDraft.app
+
+# One signature over the whole bundle is enough: Rust is linked statically and there is nothing in
+# Contents/Frameworks. A copy is signed, so that dist/macDraft.app stays the development state.
+sign: app ## Sign a copy of the app with the Developer ID in dist/release (macOS only)
+	@security find-identity -v -p codesigning | grep -q "$(SIGN_IDENTITY)" || { \
+		echo "There is no certificate \"$(SIGN_IDENTITY)\" in the keychain."; \
+		echo "The ones there: security find-identity -v -p codesigning"; \
+		exit 1; }
+	mkdir -p $(RELEASE_DIR)
+	rm -rf $(RELEASE_APP)
+	cp -R dist/macDraft.app $(RELEASE_APP)
+	codesign --force --timestamp --options runtime --sign "$(SIGN_IDENTITY)" $(RELEASE_APP)
+	codesign --verify --strict --verbose=2 $(RELEASE_APP)
+	@echo "Signed $(RELEASE_APP)"
+
+dmg: sign ## Put the signed app into a signed disk image (macOS only)
+	rm -rf $(DMG_STAGING) $(DMG)
+	mkdir -p $(DMG_STAGING)
+	cp -R $(RELEASE_APP) $(DMG_STAGING)/
+	ln -s /Applications $(DMG_STAGING)/Applications
+	hdiutil create -volname macDraft -srcfolder $(DMG_STAGING) -ov -format UDZO $(DMG)
+	rm -rf $(DMG_STAGING)
+	codesign --force --timestamp --sign "$(SIGN_IDENTITY)" $(DMG)
+
+# The image is submitted, not the app: one run, and the ticket is on what changes computers.
+notarize: dmg ## Notarize the disk image and staple its ticket (macOS only)
+	@test -n "$(KEY_ID)" -a -n "$(ISSUER_ID)" || { \
+		echo "KEY_ID and ISSUER_ID must be set in the environment."; \
+		echo "App Store Connect shows both with the API key (Users and Access, Integrations):"; \
+		echo "    export KEY_ID=<Key ID>"; \
+		echo "    export ISSUER_ID=<Issuer ID>"; \
+		exit 1; }
+	@test -f "$(NOTARY_KEY)" || { \
+		echo "The API key $(NOTARY_KEY) is missing."; \
+		echo "Put the .p8 file there that was downloaded with the key; it does not belong into Git."; \
+		exit 1; }
+	@# Written on every run, so that a new key takes effect at once.
+	xcrun notarytool store-credentials $(NOTARY_PROFILE) --key $(NOTARY_KEY) --key-id $(KEY_ID) --issuer $(ISSUER_ID)
+	xcrun notarytool submit $(DMG) --keychain-profile $(NOTARY_PROFILE) --wait
+	xcrun stapler staple $(DMG)
+	xcrun stapler validate $(DMG)
+	@echo "Finished $(DMG)"
+
+release: notarize ## Sign, package and notarize in one run (macOS only)
 
 clean: ## Remove build results
 	$(CARGO) clean

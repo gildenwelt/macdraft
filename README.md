@@ -51,6 +51,23 @@ make run           # build and start it
 
 To work on the app in Xcode, run `make framework` once and open `platforms/macos/Package.swift`.
 
+### Release
+
+A release is a signed and notarized disk image, `dist/release/macDraft-<version>.dmg` ([DEC-040](docs/decisions/040-the-app-is-signed-notarized-and-shipped-as-a-disk-image.md)).
+It needs, once:
+
+- a "Developer ID Application" certificate in the keychain;
+- an API key from App Store Connect, its `.p8` file as `secrets/AuthKey_<KEY_ID>.p8`;
+- `KEY_ID` and `ISSUER_ID` of that key in the environment.
+
+```
+make sign          # sign a copy of the app in dist/release
+make dmg           # and put it into a signed disk image
+make release       # and have the image notarized
+```
+
+`SIGN_IDENTITY` and `NOTARY_PROFILE` can be given to make if the defaults do not fit.
+
 `make help` lists all targets.
 Changes are listed in the [changelog](CHANGELOG.md).
 
