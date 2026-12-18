@@ -4,7 +4,7 @@ use super::light::add_line;
 use super::{
     layer, rgba, vertex, Builder, Effect, Kind, StripStyle, MISSING_IMAGE, MISSING_STRIP, WHITE,
 };
-use crate::geometry::{self, Bitmap, Fill, Offsets, ShoreDistance, Transform};
+use crate::geometry::{self, Bitmap, Crowded, Fill, Offsets, ShoreDistance, Transform};
 use crate::map::{BitGrid, Cave, Joint, Level, Material, Wall, WallKind, Water, WaterNode};
 use crate::texture::TextureRef;
 use crate::variant::Vec2;
@@ -79,7 +79,7 @@ impl Builder<'_> {
         for outline in bitmap.outlines() {
             let outline = if material.smooth { geometry::smooth_once(&outline) } else { outline };
             let widths = vec![size.y; outline.len()];
-            let strip = geometry::strip(&outline, &widths, true, Joint::Sharp);
+            let strip = geometry::strip(&outline, &widths, true, Joint::Sharp, Crowded::Tip);
             let style = StripStyle {
                 texture: Some(border.clone()),
                 effect: Effect::Plain,
@@ -175,7 +175,7 @@ impl Builder<'_> {
             }
             for outline in outlines {
                 let widths = vec![SHORE_WIDTH; outline.len()];
-                let strip = geometry::strip(outline, &widths, true, Joint::Round);
+                let strip = geometry::strip(outline, &widths, true, Joint::Round, Crowded::Tip);
                 let style = StripStyle {
                     texture: None,
                     effect: Effect::Outline,

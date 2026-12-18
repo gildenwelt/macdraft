@@ -11,7 +11,7 @@ mod text;
 pub use text::TextShape;
 
 pub use crate::geometry::ShoreDistance;
-use crate::geometry::{self, FloorPiece, Opening, RoofShape, Strip, Transform};
+use crate::geometry::{self, Crowded, FloorPiece, Opening, RoofShape, Strip, Transform};
 use crate::library::Library;
 use crate::map::{Joint, Level, MapFile, Path, Pattern, Placement, Portal, Tiles, Wall, WallKind};
 use crate::pack::ColorOverrides;
@@ -641,7 +641,7 @@ impl Builder<'_> {
         }));
         if pattern.outline {
             let widths = vec![10.0; pattern.points.len()];
-            let strip = geometry::strip(&pattern.points, &widths, true, Joint::Round);
+            let strip = geometry::strip(&pattern.points, &widths, true, Joint::Round, Crowded::Tip);
             let style = StripStyle {
                 texture: None,
                 effect: Effect::Outline,
@@ -665,7 +665,7 @@ impl Builder<'_> {
         let size = self.size(texture).unwrap_or(MISSING_STRIP);
         let points = geometry::smooth(&path.edit_points, path.smoothness, path.closed);
         let widths = geometry::tapered_widths(points.len(), path.width, path.grow, path.shrink);
-        let strip = geometry::strip(&points, &widths, path.closed, Joint::Sharp);
+        let strip = geometry::strip(&points, &widths, path.closed, Joint::Sharp, Crowded::Bevel);
         let scale = path.width / size.y;
         let style = StripStyle {
             texture: Some(texture.clone()),
@@ -691,7 +691,7 @@ impl Builder<'_> {
         let closed = wall.closed && openings.is_empty();
         let strips = |width: f64| -> Vec<Strip> {
             let build = |piece: &Vec<Vec2>| {
-                geometry::strip(piece, &vec![width; piece.len()], closed, wall.joint)
+                geometry::strip(piece, &vec![width; piece.len()], closed, wall.joint, Crowded::Tip)
             };
             pieces.iter().map(build).collect()
         };
@@ -784,7 +784,13 @@ impl Builder<'_> {
             for (points, part, closed, joint, color) in lines.into_iter().chain(hips) {
                 let Some(texture) = texture.roof_part(part) else { continue };
                 let Some(size) = self.size(&texture) else { continue };
-                let strip = geometry::strip(&points, &vec![size.y; points.len()], closed, joint);
+                let strip = geometry::strip(
+                    &points,
+                    &vec![size.y; points.len()],
+                    closed,
+                    joint,
+                    Crowded::Tip,
+                );
                 let style = StripStyle {
                     texture: Some(texture),
                     effect: Effect::Plain,

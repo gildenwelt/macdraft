@@ -70,7 +70,11 @@ impl Fixture {
         });
         // Opaque only in the left half.
         let half = RgbaImage::from_fn(64, 64, |x, _| Rgba(if x < 32 { RED } else { [0; 4] }));
-        let files: [(&str, Vec<u8>); 21] = [
+        // Opaque only along both sides of a path, like the edge of a cliff.
+        let rim = RgbaImage::from_fn(64, 64, |_, y| {
+            Rgba(if !(8..56).contains(&y) { RED } else { [0; 4] })
+        });
+        let files: [(&str, Vec<u8>); 22] = [
             ("textures/tilesets/smart/places.png", encode(&smart)),
             ("textures/caves/colorable/floor.png", solid(64, 64, WHITE)),
             ("textures/caves/colorable/wall.png", solid(64, 32, WHITE)),
@@ -88,6 +92,7 @@ impl Fixture {
             ("textures/objects/checks.png", encode(&checks)),
             ("textures/objects/damaged.png", b"no image".to_vec()),
             ("textures/paths/road.png", solid(64, 64, YELLOW)),
+            ("textures/paths/rim.png", encode(&rim)),
             ("textures/walls/brick.png", solid(64, 32, BLUE)),
             ("textures/portals/door.png", solid(128, 32, RED)),
             ("textures/patterns/normal/plain.png", solid(64, 64, WHITE)),
@@ -254,6 +259,63 @@ fn tapered_paths_keep_the_middle_of_their_texture() {
     for x in (6..186).step_by(3) {
         let [above, below] = [MIDDLE.1 - 1, MIDDLE.1].map(|y| i32::from(image.get_pixel(x, y)[1]));
         assert!((above + below - 254).abs() < 24, "{above} and {below} at {x}");
+    }
+}
+
+/// The texture must not be a single stretched slice there (DEC-035).
+#[test]
+fn corners_of_walls_show_their_texture() {
+    let fixture = Fixture::new();
+    for joint in [1, 2] {
+        let walls = json!([{
+            "points": "PoolVector2Array( 144, 512, 400, 256, 656, 512 )",
+            "texture": texture("objects/checks.png"), "color": "ffffffff", "loop": false,
+            "type": 1, "joint": joint, "normalize_uv": true, "shadow": false, "node_id": "1",
+            "portals": []
+        }]);
+        let image = fixture.draw(&map("walls", walls));
+        // Red grows along the wall. The corner points up, and its outer side is level.
+        let reds: Vec<u8> = (96..105).map(|x| image.get_pixel(x, 60)[0]).collect();
+        let (low, high) = (reds.iter().min().unwrap(), reds.iter().max().unwrap());
+        assert!(high - low > 60, "{reds:?} with joint {joint}");
+    }
+}
+
+/// Where the segments at a bend of a path are too short for their inner sides to meet, the bend is
+/// bevelled, and one slice of the texture fills the gap on the outer side.
+#[test]
+fn crowded_bends_of_paths_are_bevelled() {
+    let fixture = Fixture::new();
+    // Smoothing turns the corner into many short segments, and the path is wide.
+    let path = json!([{
+        "position": "Vector2( 0, 0 )", "rotation": 0, "scale": "Vector2( 1, 1 )",
+        "edit_points": "PoolVector2Array( -200, 300, 400, 300, 400, -300 )", "smoothness": 2,
+        "texture": texture("objects/checks.png"), "width": 300, "layer": 200, "fade_in": false,
+        "fade_out": false, "grow": false, "shrink": false, "block_light": false, "loop": false,
+        "node_id": "5"
+    }]);
+    let image = fixture.draw(&map("paths", path));
+    // Red grows along the path. Near the outer side of the bend it stays the same.
+    let reds: Vec<u8> = (26..38).map(|x| image.get_pixel(x, 92)[0]).collect();
+    let (low, high) = (reds.iter().min().unwrap(), reds.iter().max().unwrap());
+    assert!(high - low <= 4, "{reds:?}");
+}
+
+/// The slice that fills a crowded bend reaches from the centre line to the outer side. From the
+/// inner side it would lay the edge of the texture across the path (DEC-036).
+#[test]
+fn crowded_bends_of_paths_lay_no_edge_across_the_path() {
+    let fixture = Fixture::new();
+    let path = json!([{
+        "position": "Vector2( 0, 0 )", "rotation": 0, "scale": "Vector2( 1, 1 )",
+        "edit_points": "PoolVector2Array( -200, 300, 360, 300, 300, 240, 400, -300 )",
+        "smoothness": 1, "texture": texture("paths/rim.png"), "width": 320, "layer": 200,
+        "fade_in": false, "fade_out": false, "grow": false, "shrink": false,
+        "block_light": false, "loop": false, "node_id": "5"
+    }]);
+    let image = fixture.draw(&map("paths", path));
+    for place in [(50, 56), (52, 57), (62, 44)] {
+        assert_pixel(&image, place, GROUND);
     }
 }
 

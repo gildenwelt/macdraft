@@ -91,6 +91,8 @@ Defaults: tolerance 0.04, saturation 0, redness 0.1, unless the pack overrides t
    The texture repeats along the length and keeps its aspect ratio relative to the width.
    Its position is measured along the centre line.
    Points beside the line count from their foot on it, so the texture is not distorted at bends, and parts of it are covered on the inner side.
+   Where the inner sides of two segments do not meet, because one of them is too short, the bend has no tip: both segments end straight across the line, and a single slice of the texture fills the gap on the outer side (D).
+   macDraft lets this slice start on the centre line instead of the inner side, see [DEC-036](../decisions/036-crowded-path-bends-fan-from-the-centre-line.md).
 
 Fades run over the first and last tenth of the length.
 They are calculated at the points of the strip and interpolated between them.
@@ -106,6 +108,7 @@ This is verified for `normalize_uv` = `true`.
 No map with `false` is known; macDraft draws both the same way.
 Corners are sharp, bevelled or round according to `joint`.
 A sharp corner that would be too long is bevelled.
+In bevelled and round corners the texture of both segments goes on to the middle of the corner, see [DEC-035](../decisions/035-no-stretched-texture-in-wall-corners.md).
 Portals cut openings; wall points inside an opening are skipped.
 Open ends and both sides of an opening get the end texture, mirrored at the start.
 The shadow is a strip of twice the width, drawn only if `shadow` is set.

@@ -8,6 +8,18 @@ const SHARP_LIMIT: f64 = 2.0;
 /// Angle covered by one triangle of a round corner.
 const ROUND_STEP: f64 = std::f64::consts::PI / 8.0;
 
+/// What a sharp corner looks like where the inner sides of its segments do not meet, because one
+/// of them is too short.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Crowded {
+    /// A tip on the outer side, as everywhere else.
+    Tip,
+    /// The segments end across the line, and one slice of the texture fills the gap on the outer
+    /// side. Paths of the original look like this. The slice reaches from the centre line to the
+    /// outer side (DEC-036).
+    Bevel,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StripVertex {
     pub position: Vec2,
@@ -37,16 +49,23 @@ struct Corner {
     before: [End; 2],
     /// Left and right start of the segment after.
     after: [End; 2],
-    /// Points that fill the gap on the outer side, and the point they are connected to.
-    fill: Vec<Vec2>,
-    hub: End,
+    /// Points that fill the gap on the outer side, and the point they are connected to. The first
+    /// half continues the segment before, the second one leads to the segment after (DEC-035).
+    fill: [Vec<End>; 2],
+    hubs: [End; 2],
     half: f64,
     /// Position of the hub and of the outer side across the strip.
     across: [f64; 2],
 }
 
 /// Builds a strip. `widths` has one value per point.
-pub fn strip(points: &[Vec2], widths: &[f64], closed: bool, joint: Joint) -> Strip {
+pub fn strip(
+    points: &[Vec2],
+    widths: &[f64],
+    closed: bool,
+    joint: Joint,
+    crowded: Crowded,
+) -> Strip {
     let mut line: Vec<(Vec2, f64)> = Vec::with_capacity(points.len() + 1);
     for (point, width) in points.iter().zip(widths) {
         if line.last().is_none_or(|(last, _)| last != point) {
@@ -73,7 +92,7 @@ pub fn strip(points: &[Vec2], widths: &[f64], closed: bool, joint: Joint) -> Str
     };
     let corner = |i: usize, before: usize| {
         let room = length(before).min(length(i));
-        corner(at(i), direction(before), direction(i), room, joint)
+        corner(at(i), direction(before), direction(i), room, joint, crowded)
     };
     let widest = line.iter().map(|(_, half)| *half).fold(0.0, f64::max);
     let taper = |half: f64| if widest > 0.0 { half / widest } else { 1.0 };
@@ -101,6 +120,7 @@ fn corner(
     after: Vec2,
     room: f64,
     joint: Joint,
+    crowded: Crowded,
 ) -> Corner {
     // 0 if the left side is the inner one.
     let inner = usize::from(before.cross(after) > 0.0);
@@ -112,8 +132,8 @@ fn corner(
     let mut result = Corner {
         before: sides(before),
         after: sides(after),
-        fill: Vec::new(),
-        hub: (point, 0.0),
+        fill: Default::default(),
+        hubs: [(point, 0.0); 2],
         half,
         across: [0.5, 1.0 - inner as f64],
     };
@@ -125,15 +145,22 @@ fn corner(
     let reach = half / cos.max(1e-6);
     let offset = (reach * reach - half * half).max(0.0).sqrt();
     // The inner sides meet only if both segments are long enough.
-    if offset <= room {
+    let meets = offset <= room;
+    if meets {
         let meeting = point + middle * (sign * reach);
         result.before[inner] = (meeting, -offset);
         result.after[inner] = (meeting, offset);
-        result.hub = (meeting, -offset);
+        result.hubs = [(meeting, -offset), (meeting, offset)];
         result.across[0] = inner as f64;
     }
     let outer = 1 - inner;
     let (from, to) = (result.before[outer].0, result.after[outer].0);
+    if joint == Joint::Sharp && !meets && crowded == Crowded::Bevel {
+        // The fill starts on the centre line: from the inner side it would lay the whole width of
+        // the texture across the path (DEC-036).
+        result.fill = [vec![(from, 0.0), (to, 0.0)], Vec::new()];
+        return result;
+    }
     match joint {
         Joint::Sharp if reach <= SHARP_LIMIT * half => {
             let tip = point - middle * (sign * reach);
@@ -142,13 +169,34 @@ fn corner(
         }
         Joint::Round => {
             let angle = before.cross(after).atan2(before.dot(after));
-            let steps = (angle.abs() / ROUND_STEP).ceil().max(1.0) as usize;
-            let turn = |i| point + (from - point).rotated(angle * i as f64 / steps as f64);
-            result.fill = (0..steps).map(turn).chain([to]).collect();
+            // For each half.
+            let steps = (angle.abs() / 2.0 / ROUND_STEP).ceil().max(1.0) as usize;
+            let turn = |i| point + (from - point).rotated(angle * i as f64 / (2 * steps) as f64);
+            let points: Vec<Vec2> = (0..2 * steps).map(turn).chain([to]).collect();
+            result.fill = halves(&points);
         }
-        _ => result.fill = vec![from, to],
+        _ => result.fill = halves(&[from, from.lerp(to, 0.5), to]),
     }
     result
+}
+
+/// Divides the outer side of a corner in its middle, which belongs to both halves. The distance
+/// grows along the side, so that the texture is not stretched.
+fn halves(points: &[Vec2]) -> [Vec<End>; 2] {
+    let middle = points.len() / 2;
+    let mut sum = 0.0;
+    let mut first = vec![(points[0], 0.0)];
+    for pair in points[..=middle].windows(2) {
+        sum += (pair[1] - pair[0]).length();
+        first.push((pair[1], sum));
+    }
+    // Both halves have the same length.
+    let mut second = vec![(points[middle], -sum)];
+    for pair in points[middle..].windows(2) {
+        sum -= (pair[1] - pair[0]).length();
+        second.push((pair[1], -sum));
+    }
+    [first, second]
 }
 
 impl Strip {
@@ -166,16 +214,16 @@ impl Strip {
     }
 
     fn fan(&mut self, corner: &Corner, taper: f64) {
-        if corner.fill.len() < 2 {
-            return;
-        }
-        let [hub, outer] = corner.across;
-        let hub = self.push(corner.hub.0, self.length + corner.hub.1, hub, taper);
-        let mut last = self.push(corner.fill[0], self.length, outer, taper);
-        for point in &corner.fill[1..] {
-            let next = self.push(*point, self.length, outer, taper);
-            self.indices.extend([hub, last, next]);
-            last = next;
+        let [inner, outer] = corner.across;
+        for (points, hub) in corner.fill.iter().zip(corner.hubs) {
+            let Some(first) = points.first() else { continue };
+            let hub = self.push(hub.0, self.length + hub.1, inner, taper);
+            let mut last = self.push(first.0, self.length + first.1, outer, taper);
+            for point in &points[1..] {
+                let next = self.push(point.0, self.length + point.1, outer, taper);
+                self.indices.extend([hub, last, next]);
+                last = next;
+            }
         }
     }
 }
@@ -186,7 +234,7 @@ mod tests {
 
     fn build(points: &[(f64, f64)], closed: bool, joint: Joint) -> Strip {
         let points: Vec<Vec2> = points.iter().map(|(x, y)| Vec2::new(*x, *y)).collect();
-        strip(&points, &vec![10.0; points.len()], closed, joint)
+        strip(&points, &vec![10.0; points.len()], closed, joint, Crowded::Tip)
     }
 
     fn area(strip: &Strip) -> f64 {
@@ -207,7 +255,7 @@ mod tests {
     fn tapered_ends_are_known() {
         let points = [0.0, 10.0, 20.0, 30.0].map(|x| Vec2::new(x, x * x / 50.0));
         let tapers = |widths: &[f64]| {
-            let strip = strip(&points, widths, false, Joint::Bevel);
+            let strip = strip(&points, widths, false, Joint::Bevel, Crowded::Tip);
             let vertices = strip.vertices.iter().map(|v| v.taper);
             vertices.collect::<Vec<_>>()
         };
@@ -237,6 +285,96 @@ mod tests {
         }
         for vertex in &strip.vertices[4..] {
             assert!((vertex.along - vertex.position.y - 100.0).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn the_texture_is_not_stretched_in_corners() {
+        for (joint, y) in
+            [Joint::Bevel, Joint::Round].into_iter().flat_map(|j| [(j, 90.0), (j, -90.0)])
+        {
+            let strip = build(&[(0.0, 0.0), (100.0, 0.0), (100.0, y)], false, joint);
+            let at = |i: u32| strip.vertices[i as usize];
+            // The first and last two triangles are those of the segments.
+            let fill = &strip.indices[6..strip.indices.len() - 6];
+            assert!(fill.len() >= 6);
+            for triangle in fill.chunks(3) {
+                let (a, b) = (at(triangle[1]), at(triangle[2]));
+                assert!((b.along - a.along - (b.position - a.position).length()).abs() < 1e-9);
+                assert_eq!(a.across, b.across);
+            }
+            // Both ends fit the segments beside them.
+            assert_eq!((at(fill[1]).along, at(fill[fill.len() - 1]).along), (100.0, 100.0));
+        }
+    }
+
+    #[test]
+    fn crowded_corners_of_paths_are_bevelled() {
+        for y in [-1.0, 1.0] {
+            // The segment after the corner is too short for the inner sides to meet.
+            let line = [(0.0, 0.0), (100.0, 0.0), (101.0, y), (200.0, 100.0 * y)];
+            let points: Vec<Vec2> = line.iter().map(|(x, y)| Vec2::new(*x, *y)).collect();
+            let corner = points[1];
+            let reach = 5.0 / (std::f64::consts::PI / 8.0).cos();
+            let tip = corner
+                + (Vec2::new(0.0, -y) + Vec2::new(0.5_f64.sqrt(), -y * 0.5_f64.sqrt()))
+                    .normalized()
+                    * reach;
+            let has_tip =
+                |strip: &Strip| strip.vertices.iter().any(|v| (v.position - tip).length() < 1e-6);
+            assert!(has_tip(&build(&line, false, Joint::Sharp)));
+            let bevel = strip(&points, &[10.0; 4], false, Joint::Sharp, Crowded::Bevel);
+            assert!(!has_tip(&bevel));
+            // One slice of the texture fills the gap, at the place of the corner.
+            let at_corner: Vec<_> = bevel
+                .vertices
+                .iter()
+                .filter(|v| (v.position - corner).length() < 5.0 + 1e-9)
+                .collect();
+            assert!(at_corner.len() >= 3);
+            assert!(at_corner.iter().all(|v| (v.along - 100.0).abs() < 1e-9), "{at_corner:?}");
+            // Corners whose inner sides meet keep their tip.
+            let wide = [(0.0, 0.0), (100.0, 0.0), (150.0, 50.0 * y)];
+            let wide: Vec<Vec2> = wide.iter().map(|(x, y)| Vec2::new(*x, *y)).collect();
+            assert!(has_tip(&strip(&wide, &[10.0; 3], false, Joint::Sharp, Crowded::Bevel)));
+        }
+    }
+
+    #[test]
+    fn crowded_corners_of_paths_do_not_lay_the_texture_across_the_path() {
+        // A hairpin, a loop, an S-curve and a bend after a long piece.
+        let shapes: [&[(f64, f64)]; 4] = [
+            &[(0.0, 0.0), (300.0, 0.0), (300.0, 60.0), (0.0, 60.0)],
+            &[(0.0, 0.0), (300.0, 0.0), (330.0, 60.0), (270.0, 60.0), (300.0, 0.0), (600.0, 0.0)],
+            &[(0.0, 0.0), (80.0, 0.0), (80.0, 80.0), (0.0, 80.0), (0.0, 160.0), (80.0, 160.0)],
+            &[(0.0, 0.0), (1000.0, 0.0), (1040.0, 40.0), (1000.0, 80.0)],
+        ];
+        for shape in shapes {
+            for y in [-1.0, 1.0] {
+                let points: Vec<Vec2> = shape.iter().map(|(a, b)| Vec2::new(*a, b * y)).collect();
+                let points = super::super::smooth(&points, 1.0, false);
+                for width in [60.0, 120.0, 200.0] {
+                    let widths = vec![width; points.len()];
+                    let strip = strip(&points, &widths, false, Joint::Sharp, Crowded::Bevel);
+                    let at = |i: u32| strip.vertices[i as usize];
+                    for t in strip.indices.chunks(3) {
+                        let [a, b, c] = [at(t[0]), at(t[1]), at(t[2])];
+                        // The fill of a corner lies at one place along the line.
+                        if (a.along - b.along).abs() > 1e-9 || (a.along - c.along).abs() > 1e-9 {
+                            continue;
+                        }
+                        let across = [a.across, b.across, c.across];
+                        let spread = across.iter().fold(0.0_f64, |m, x| m.max(*x))
+                            - across.iter().fold(1.0_f64, |m, x| m.min(*x));
+                        assert!(spread <= 0.5 + 1e-9, "{shape:?} {y} {width}: {a:?} {b:?} {c:?}");
+                        let hub = across.iter().position(|x| (x - 0.5).abs() < 1e-9);
+                        let hub = [a, b, c][hub.expect("a hub on the centre line")].position;
+                        for v in [a, b, c] {
+                            assert!((v.position - hub).length() <= width / 2.0 + 1e-6);
+                        }
+                    }
+                }
+            }
         }
     }
 
