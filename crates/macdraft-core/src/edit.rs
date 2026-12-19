@@ -5,6 +5,7 @@ mod light;
 mod portal;
 mod shape;
 mod terrain;
+mod text;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{PI, TAU};
@@ -13,7 +14,8 @@ use serde_json::{Map, Number, Value};
 
 use crate::library::Library;
 use crate::map::{
-    Element, Joint, Level, List, MapFile, Object, Path, Place, Placement, Portal, Wall, WallKind,
+    Element, Joint, Level, List, MapFile, Object, Path, Place, Placement, Portal, TextBox, Wall,
+    WallKind,
 };
 use crate::replace::Replaced;
 use crate::texture::{Source, TextureRef};
@@ -22,6 +24,7 @@ pub use light::{NewLight, LIGHT_INTENSITIES, LIGHT_RANGES, LIGHT_SHAPES};
 pub use portal::{spot, NewPortal, PortalProperty, Spot, NO_TEXTURE, RADII};
 pub use shape::{least, nearest, PointChange, WIDTHS};
 pub use terrain::{TerrainBrush, TerrainSwitch, TerrainWeights, BRUSH_SIZES, SAMPLE, STRENGTHS};
+pub use text::{content, usual_box, NewText, TextStyle, BORDER_WIDTHS, FONT_SIZES, USUAL_FONT};
 
 pub type Places = Vec<Place>;
 
@@ -416,6 +419,11 @@ pub enum Property {
     Intensity(f64),
     /// Of lights, in radians.
     Rotation(f64),
+    /// Of texts: a single line, the name of the font, its size and the box.
+    Content(String),
+    Font(String),
+    FontSize(i32),
+    TextBox(Option<TextBox>),
 }
 
 fn joint_number(joint: Joint) -> i32 {
@@ -501,6 +509,7 @@ impl<'a> Editor<'a> {
             }
             Element::Wall(wall) => set_wall(fields, wall, &wall.moved(motion)),
             Element::Light(light) => light::set_moved(fields, light, motion),
+            Element::Text(text) => text::set_moved(fields, text, motion),
         })
     }
 
@@ -511,6 +520,8 @@ impl<'a> Editor<'a> {
             Element::Path(path) => set_path(fields, path, &path.mirrored(line)),
             Element::Wall(wall) => set_wall(fields, wall, &wall.mirrored(line)),
             Element::Light(light) => light::set_mirrored(fields, light, line),
+            // Letters are never mirrored.
+            Element::Text(_) => {}
             Element::Object(object) => {
                 let before = &object.placement;
                 let mirror = !object.mirror;
@@ -541,7 +552,7 @@ impl<'a> Editor<'a> {
                     set_wall(fields, wall, &after);
                 }
             }
-            Element::Object(_) | Element::Light(_) => {}
+            Element::Object(_) | Element::Light(_) | Element::Text(_) => {}
         })
     }
 
@@ -593,6 +604,20 @@ impl<'a> Editor<'a> {
                 (Element::Light(light), Property::Rotation(angle)) if angle.is_finite() => {
                     put("rotation", number(light.rotation), number(turn(*angle)));
                 }
+                (Element::Text(before), Property::Content(after)) => {
+                    if let Some(after) = text::content(after) {
+                        put("text", before.text.as_str().into(), after.into());
+                    }
+                }
+                (Element::Text(before), Property::Font(font)) => {
+                    put("font_name", before.font_name.as_str().into(), font.as_str().into());
+                }
+                (Element::Text(_), Property::FontSize(size)) => text::set_size(fields, *size),
+                (Element::Text(before), Property::TextBox(text_box))
+                    if before.text_box != *text_box || !fields.contains_key("box_shape") =>
+                {
+                    text::set_box(fields, text_box.as_ref());
+                }
                 _ => {}
             }
         })
@@ -628,6 +653,7 @@ impl<'a> Editor<'a> {
                 Element::Object(object) => (object.shadow, "shadow"),
                 Element::Wall(wall) => (wall.shadow, "shadow"),
                 Element::Light(light) => (light.shadows, "shadows"),
+                Element::Text(_) => return,
             };
             if known != shadow {
                 fields.insert(key.into(), shadow.into());
@@ -643,6 +669,9 @@ impl<'a> Editor<'a> {
             }
             Element::Light(light) => {
                 set(fields, "color", light.color.to_text().into(), color.to_text().into());
+            }
+            Element::Text(text) => {
+                set(fields, "font_color", text.color.to_text().into(), color.to_text().into());
             }
             Element::Object(object) if object.custom_color == Some(color) => {}
             Element::Object(_) => {
@@ -691,7 +720,7 @@ impl<'a> Editor<'a> {
         let mut fields = Map::new();
         let mut set = |key: &str, value: Value| _ = fields.insert(key.to_owned(), value);
         match line.list {
-            List::Objects | List::Lights => return nothing,
+            List::Objects | List::Lights | List::Texts => return nothing,
             List::Paths => {
                 let Some(path) = line.path() else { return nothing };
                 set("position", vector(path.placement.position));
@@ -774,6 +803,7 @@ impl<'a> Editor<'a> {
                     set_placement(fields, placement, &motion.placement(placement));
                 }
                 Element::Light(light) => light::set_moved(fields, light, &motion),
+                Element::Text(text) => text::set_moved(fields, text, &motion),
                 Element::Wall(wall) => {
                     set_wall(fields, wall, &wall.moved(&motion));
                     let portals = fields.get_mut("portals").and_then(Value::as_array_mut);

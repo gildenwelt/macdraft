@@ -2,9 +2,10 @@ import AppKit
 import MacDraftCore
 import SwiftUI
 
-/// Finds objects, paths, walls, doors, terrain and lights in the packs (REQ-020, REQ-023, REQ-024,
-/// REQ-025, REQ-027). A click on an object, door or light puts it at the pointer, a click on a path
-/// or wall starts to draw, a click on terrain puts it into the chosen slot.
+/// Finds objects, paths, walls, doors, terrain and lights in the packs, and writes texts (REQ-020,
+/// REQ-023, REQ-024, REQ-025, REQ-027, REQ-028). A click on an object, door or light puts it at the
+/// pointer, a click on a path or wall starts to draw, a click on terrain puts it into the chosen
+/// slot. With Texts a click on the map opens a field for typing.
 @MainActor
 struct ObjectLibrary: View {
     @ObservedObject var model: MapModel
@@ -56,9 +57,20 @@ struct ObjectLibrary: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            filters.padding(12)
-            Divider()
-            results
+            kindPicker.padding([.horizontal, .top], 12)
+            if kind == .texts {
+                Spacer()
+                ContentUnavailableView(
+                    "Texts", systemImage: "textformat",
+                    description: Text(
+                        "Click beside the texts to write; Return keeps the text, Escape discards it. Click a text to choose and drag it, double-click it to type in it."
+                    ))
+                Spacer()
+            } else {
+                filters.padding([.horizontal, .bottom], 12).padding(.top, 8)
+                Divider()
+                results
+            }
             Divider()
             BrushControls(model: model, kind: model.isPlacing ? model.brush.kind : kind)
         }
@@ -69,24 +81,35 @@ struct ObjectLibrary: View {
             model.stopPlacing()
             model.stopPainting()
             model.forceLighting(kind == .lights)
+            model.isWriting = kind == .texts
         }
-        .onAppear { model.forceLighting(kind == .lights) }
-        .onDisappear { model.forceLighting(false) }
+        .onAppear {
+            model.forceLighting(kind == .lights)
+            model.isWriting = kind == .texts
+        }
+        .onDisappear {
+            model.forceLighting(false)
+            model.isWriting = false
+        }
         .task(id: request) { await load(request) }
+    }
+
+    private var kindPicker: some View {
+        Picker("Kind", selection: $kind) {
+            Text("Objects").tag(ElementKind.objects)
+            Text("Paths").tag(ElementKind.paths)
+            Text("Walls").tag(ElementKind.walls)
+            Text("Doors").tag(ElementKind.portals)
+            Text("Terrain").tag(ElementKind.terrain)
+            Text("Lights").tag(ElementKind.lights)
+            Text("Texts").tag(ElementKind.texts)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
     }
 
     private var filters: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Picker("Kind", selection: $kind) {
-                Text("Objects").tag(ElementKind.objects)
-                Text("Paths").tag(ElementKind.paths)
-                Text("Walls").tag(ElementKind.walls)
-                Text("Doors").tag(ElementKind.portals)
-                Text("Terrain").tag(ElementKind.terrain)
-                Text("Lights").tag(ElementKind.lights)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
             Picker("Show", selection: $scope) {
                 Text("Everything").tag(ObjectScope.all)
                 Text("On this map").tag(ObjectScope.map)
@@ -328,8 +351,9 @@ private struct BrushControls: View {
             case .portals: portalControls
             case .terrain: terrainControls
             case .lights: lightControls
+            case .texts: textControls
             }
-            if kind != .terrain {
+            if kind != .terrain && kind != .texts {
                 Toggle("Snap to Grid", isOn: $library.snaps)
             }
             if model.isPlacing {
@@ -421,6 +445,68 @@ private struct BrushControls: View {
         }
     }
 
+    /// Chosen texts show their values here and take the changes, as in the original. The next
+    /// texts look the same.
+    private var choosesTexts: Bool {
+        let selection = model.selection
+        return selection.count > 0 && selection.texts == selection.count
+    }
+
+    @ViewBuilder private var textControls: some View {
+        let selection = model.selection
+        let chosen = choosesTexts
+        FontPicker(model: model, font: chosen ? selection.font : brush.textFont) { name in
+            if chosen {
+                model.edit { $0.setText(change: .font(name: name)) }
+            }
+            model.changeBrush { $0.textFont = name }
+        }
+        let size = chosen ? selection.fontSize.map(Double.init) : Double(brush.textSize)
+        NumberField(title: "Font size", value: size ?? 32, digits: 0, step: 1) { value in
+            let points = Int32(max(8, min(256, value.rounded())))
+            if chosen {
+                model.edit { $0.setText(change: .size(points: points)) }
+            }
+            model.changeBrush { $0.textSize = points }
+        }
+        ColorField(palette: model.palette, color: chosen ? selection.color : brush.textColor) {
+            color in
+            if chosen {
+                model.edit { $0.setColor(color: color) }
+            }
+            model.changeBrush { $0.textColor = color }
+        }
+        TextBoxFields(
+            palette: model.palette,
+            hasBox: chosen ? selection.hasBox : brush.textBox,
+            rounded: chosen ? selection.boxRounded : brush.textBoxRounded,
+            width: chosen ? selection.boxWidth : brush.textBoxWidth,
+            background: chosen ? selection.boxBackground : brush.textBackground,
+            border: chosen ? selection.boxBorder : brush.textBorder
+        ) { values in
+            if chosen {
+                let change: TextChange =
+                    if let values {
+                        .box(
+                            rounded: values.rounded, width: values.width,
+                            background: values.background, border: values.border)
+                    } else {
+                        .noBox
+                    }
+                model.edit { $0.setText(change: change) }
+            }
+            model.changeBrush { brush in
+                brush.textBox = values != nil
+                if let values {
+                    brush.textBoxRounded = values.rounded
+                    brush.textBoxWidth = values.width
+                    brush.textBackground = values.background
+                    brush.textBorder = values.border
+                }
+            }
+        }
+    }
+
     @ViewBuilder private var terrainControls: some View {
         NumberField(title: "Brush size in cells", value: brush.terrainSize, digits: 0, step: 1) {
             value in
@@ -465,6 +551,8 @@ private struct BrushControls: View {
             )
         case .portals:
             Text("Point at a wall and click to place. F turns it around.")
+        case .texts:
+            Text("Click beside the texts to write; Return keeps the text, Escape discards it. Click a text to choose and drag it, double-click it to type in it.")
         case .lights:
             Text(
                 "Click to place. Control and the mouse wheel change the range, Option and the wheel the angle."

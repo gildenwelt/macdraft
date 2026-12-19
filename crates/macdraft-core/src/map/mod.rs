@@ -246,6 +246,7 @@ fn read_list(document: &Value, level: &mut Level, list: List, context: Context) 
         List::Objects => level.objects = r.list("objects", Object::read),
         List::Walls => level.walls = r.list("walls", |r| Wall::read(r, context)),
         List::Lights => level.lights = r.list("lights", Light::read),
+        List::Texts => level.texts = r.list("texts", Text::read),
     }
 }
 

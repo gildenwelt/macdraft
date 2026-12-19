@@ -8,9 +8,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use macdraft_core::map::List;
+use macdraft_core::edit::{usual_box, TextStyle, BORDER_WIDTHS, FONT_SIZES};
+use macdraft_core::map::{BoxShape, List, TextBox};
 use macdraft_core::replace::Replacements;
 use macdraft_core::texture::TextureRef;
+use macdraft_core::variant::Color;
 use macdraft_render::{Composition, Filter};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -87,6 +89,65 @@ impl Default for NewMapDefaults {
             building_wear: true,
             terrain: None,
             templates: Vec::new(),
+        }
+    }
+}
+
+/// What new texts look like: the last choice (REQ-028). Colours are AARRGGBB texts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TextDefaults {
+    pub font: String,
+    pub size: i32,
+    pub color: String,
+    pub text_box: bool,
+    pub rounded: bool,
+    pub border_width: i32,
+    pub background: String,
+    pub border: String,
+}
+
+impl Default for TextDefaults {
+    fn default() -> Self {
+        Self::from(&TextStyle::default())
+    }
+}
+
+impl From<&TextStyle> for TextDefaults {
+    fn from(style: &TextStyle) -> Self {
+        let text_box = style.text_box.clone().unwrap_or_else(usual_box);
+        Self {
+            font: style.font.clone(),
+            size: style.size,
+            color: style.color.to_text(),
+            text_box: style.text_box.is_some(),
+            rounded: text_box.shape == BoxShape::Rounded,
+            border_width: text_box.border_width as i32,
+            background: text_box.background.to_text(),
+            border: text_box.border.to_text(),
+        }
+    }
+}
+
+impl TextDefaults {
+    /// Values that cannot be read are the usual ones.
+    pub fn style(&self) -> TextStyle {
+        let usual = TextStyle::default();
+        let usual_box = usual_box();
+        let color = |text: &str, usual: Color| Color::parse(text).unwrap_or(usual);
+        let text_box = TextBox {
+            shape: if self.rounded { BoxShape::Rounded } else { BoxShape::Square },
+            border_width: f64::from(
+                self.border_width.clamp(*BORDER_WIDTHS.start(), *BORDER_WIDTHS.end()),
+            ),
+            background: color(&self.background, usual_box.background),
+            border: color(&self.border, usual_box.border),
+        };
+        TextStyle {
+            font: if self.font.is_empty() { usual.font } else { self.font.clone() },
+            size: self.size.clamp(*FONT_SIZES.start(), *FONT_SIZES.end()),
+            color: color(&self.color, usual.color),
+            text_box: self.text_box.then_some(text_box),
         }
     }
 }
@@ -178,6 +239,7 @@ struct State {
     snaps: bool,
     sidebar: Sidebar,
     new_map: NewMapDefaults,
+    text: TextDefaults,
     maps: HashMap<String, MapState>,
     /// Values that the files do not have yet, by key.
     changed: Map<String, Value>,
@@ -226,6 +288,7 @@ impl Settings {
                     take(&mut values, "snap", &mut state.snaps, &mut wrong);
                     take(&mut values, "sidebar", &mut state.sidebar, &mut wrong);
                     take(&mut values, "new_map", &mut state.new_map, &mut wrong);
+                    take(&mut values, "text", &mut state.text, &mut wrong);
                     if !wrong.is_empty() {
                         let text = format!("{SETTINGS}: {} cannot be used", wrong.join(", "));
                         state.problems.insert(SETTINGS, text);
@@ -300,6 +363,20 @@ impl Settings {
 
     pub fn new_map(&self) -> NewMapDefaults {
         lock(&self.inner.state).new_map.clone()
+    }
+
+    pub fn text(&self) -> TextStyle {
+        lock(&self.inner.state).text.style()
+    }
+
+    pub fn set_text(&self, style: &TextStyle) {
+        let text = TextDefaults::from(style);
+        if lock(&self.inner.state).text != text {
+            self.change(|state| {
+                state.changed.insert("text".into(), json!(text));
+                state.text = text;
+            });
+        }
     }
 
     pub fn set_new_map(&self, new_map: NewMapDefaults) {
@@ -573,6 +650,13 @@ mod tests {
             ..NewMapDefaults::default()
         };
         settings.set_new_map(new_map.clone());
+        let text = TextStyle {
+            font: "Courier".into(),
+            size: 48,
+            text_box: Some(usual_box()),
+            ..TextStyle::default()
+        };
+        settings.set_text(&text);
         settings.set_map("/map", state(3));
         settings.save();
 
@@ -586,6 +670,7 @@ mod tests {
         assert!(again.snaps() && again.favorite_objects() == [object(2)]);
         assert_eq!(again.sidebar(), Sidebar::Selection);
         assert_eq!(again.new_map(), new_map);
+        assert_eq!(again.text(), text);
         assert_eq!(again.map("/map"), Some(state(3)));
         assert_eq!(again.map("/other"), None);
     }

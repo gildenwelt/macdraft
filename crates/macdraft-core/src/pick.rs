@@ -1,7 +1,7 @@
-//! Finds elements below the pointer (REQ-018, REQ-022, REQ-024, REQ-027).
+//! Finds elements below the pointer (REQ-018, REQ-022, REQ-024, REQ-027, REQ-028).
 
 use crate::geometry;
-use crate::map::{Element, Level, Object, Path, Place, Portal, PortalPlace, Wall, WallKind};
+use crate::map::{Element, Level, Object, Path, Place, Portal, PortalPlace, Text, Wall, WallKind};
 use crate::scene::{self, Assets};
 use crate::variant::Vec2;
 
@@ -15,7 +15,7 @@ pub fn choosable(level: &Level) -> impl DoubleEndedIterator<Item = Element<'_>> 
             // Without a texture walls show a placeholder.
             Element::Wall(wall) => wall.texture.is_some(),
             // Without one a light is soft.
-            Element::Light(_) => true,
+            Element::Light(_) | Element::Text(_) => true,
             _ => element.texture().is_some_and(|texture| !texture.is_null()),
         };
         is_visible && !element.common().locked
@@ -29,7 +29,15 @@ pub fn outline(element: Element, assets: &dyn Assets) -> (Vec<Vec2>, bool) {
         Element::Object(object) => (corners(object, assets).to_vec(), true),
         Element::Wall(wall) => (wall.points.clone(), wall.closed),
         Element::Light(light) => (circle(light.position, LIGHT_MARK), true),
+        Element::Text(text) => (text_corners(text, assets).to_vec(), true),
     }
+}
+
+/// Corners of the field of a text, clockwise from the upper left one.
+pub fn text_corners(text: &Text, assets: &dyn Assets) -> [Vec2; 4] {
+    let shape = assets.text(&text.font_name, &text.text);
+    let (at, size) = scene::text_frame(text, &shape);
+    [at, at + Vec2::new(size.x, 0.0), at + size, at + Vec2::new(0.0, size.y)]
 }
 
 /// A circle as a polygon.
@@ -47,7 +55,7 @@ pub fn circle(middle: Vec2, radius: f64) -> Vec<Vec2> {
 pub fn bounds(element: Element, assets: &dyn Assets) -> Option<(Vec2, Vec2)> {
     let reach = match element {
         Element::Path(path) => path.width / 2.0,
-        Element::Object(_) => 0.0,
+        Element::Object(_) | Element::Text(_) => 0.0,
         // The frame of a light shows its range.
         Element::Light(light) => (light.range * scene::CELL - LIGHT_MARK).max(0.0),
         Element::Wall(wall) => wall_height(wall, assets) / 2.0,
@@ -140,8 +148,9 @@ pub fn at(level: &Level, assets: &dyn Assets, point: Vec2, tolerance: f64) -> Op
     elements.sort_by_key(|element| match element {
         Element::Wall(wall) if wall.kind == WallKind::Building => scene::layer::WALLS,
         Element::Wall(_) => scene::layer::LOW_WALLS,
-        // Their marks lie above everything.
-        Element::Light(_) => i32::MAX,
+        // Their marks lie above everything, and texts above them.
+        Element::Light(_) => i32::MAX - 1,
+        Element::Text(_) => i32::MAX,
         _ => element.layer().unwrap_or_default(),
     });
     let is_hit = |element: &Element| match *element {
@@ -156,6 +165,12 @@ pub fn at(level: &Level, assets: &dyn Assets, point: Vec2, tolerance: f64) -> Op
             is_near(&wall.points, &widths, wall.closed, point, tolerance)
         }
         Element::Light(light) => (light.position - point).length() <= LIGHT_MARK + tolerance,
+        Element::Text(text) => {
+            let [low, _, high, _] = text_corners(text, assets);
+            let is_within =
+                |at: f64, low: f64, high: f64| at >= low - tolerance && at <= high + tolerance;
+            is_within(point.x, low.x, high.x) && is_within(point.y, low.y, high.y)
+        }
     };
     elements.into_iter().rev().find(is_hit).map(|element| element.place())
 }

@@ -67,6 +67,8 @@ final class MapModel: ObservableObject {
             markLights()
         }
     }
+    /// Texts are chosen in the library: a click on the map writes one (REQ-028).
+    @Published var isWriting = false
     @Published var showsExport = false
     /// The entries of the export dialog.
     @Published var draft: ExportDraft

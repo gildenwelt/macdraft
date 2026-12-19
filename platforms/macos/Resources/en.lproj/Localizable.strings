@@ -294,3 +294,17 @@
 "Intensity" = "Intensity";
 "Lights" = "Lights";
 "Range in cells" = "Range in cells";
+"Background" = "Background";
+"Border" = "Border";
+"Border width" = "Border width";
+"Double-click a text on the map to type in it." = "Double-click a text on the map to type in it.";
+"Font" = "Font";
+"Font size" = "Font size";
+"Installed" = "Installed";
+"Rounded" = "Rounded";
+"Shape" = "Shape";
+"Square" = "Square";
+"Text" = "Text";
+"Text Box" = "Text Box";
+"Texts" = "Texts";
+"Click beside the texts to write; Return keeps the text, Escape discards it. Click a text to choose and drag it, double-click it to type in it." = "Click beside the texts to write; Return keeps the text, Escape discards it. Click a text to choose and drag it, double-click it to type in it.";

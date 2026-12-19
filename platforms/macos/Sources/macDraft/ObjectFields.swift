@@ -45,6 +45,7 @@ struct NumberField: View {
 /// The colours of the map, and a free choice. Colours are AARRGGBB.
 @MainActor
 struct ColorField: View {
+    var title: LocalizedStringKey = "Color"
     let palette: [UInt32]
     /// Nothing if several elements have different ones.
     let color: UInt32?
@@ -53,7 +54,11 @@ struct ColorField: View {
     /// Chosen freely, but not passed on yet.
     @State private var picked: UInt32?
 
-    init(palette: [UInt32], color: UInt32?, change: @escaping (UInt32) -> Void) {
+    init(
+        _ title: LocalizedStringKey = "Color", palette: [UInt32], color: UInt32?,
+        change: @escaping (UInt32) -> Void
+    ) {
+        self.title = title
         self.palette = palette
         self.color = color
         self.change = change
@@ -61,7 +66,7 @@ struct ColorField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ColorPicker("Color", selection: binding)
+            ColorPicker(title, selection: binding)
             if !palette.isEmpty {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 18), spacing: 4)], spacing: 4) {
                     ForEach(Array(palette.enumerated()), id: \.offset) { _, entry in

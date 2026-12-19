@@ -1319,6 +1319,23 @@ fn texts_have_their_place() {
 }
 
 #[test]
+fn a_written_text_appears_where_it_was_written() {
+    let fixture = Fixture::new();
+    let mut map = MapFile::from_bytes(map("texts", json!([])).to_string().as_bytes()).unwrap();
+    let red = macdraft_core::variant::Color { a: 255, r: 200, g: 0, b: 0 };
+    let style =
+        edit::TextStyle { font: fixtures::FONT.into(), size: 64, color: red, text_box: None };
+    let text = edit::NewText { content: "IO".into(), position: Vec2::new(64.0, 64.0), style };
+    let (written, _) = Editor::new(&map, 0).unwrap().insert_text(&text);
+    assert!(map.apply(&written));
+    let document: Value = serde_json::from_str(&map.to_text()).unwrap();
+    let image = fixture.draw(&document);
+    let start = 16 + 8;
+    assert_pixel(&image, (start + 2, 16 + 10), RED);
+    assert_pixel(&image, (start - 2, 40), GROUND);
+}
+
+#[test]
 fn texts_stay_bright_and_gaps_are_reported() {
     let fixture = Fixture::new();
     let at = (16 + 10, 40);
@@ -1451,4 +1468,15 @@ fn selected_elements_are_marked() {
         // An export never shows them.
         assert_eq!(whole(renderer), expected);
     });
+}
+
+#[test]
+fn installed_fonts_are_named_by_family_and_style() {
+    let fonts = Fonts::from_files(vec![fixtures::font()]);
+    let faces = fonts.faces();
+    assert_eq!(faces.len(), 1);
+    let face = &faces[0];
+    assert_eq!((face.family.as_str(), face.style.as_str()), (fixtures::FONT, "Regular"));
+    assert_eq!((face.name.as_str(), face.post_script.as_str()), (fixtures::FONT, "TestBlocks"));
+    assert_eq!(fonts.names(), vec![fixtures::FONT.to_owned()]);
 }

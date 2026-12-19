@@ -1,8 +1,8 @@
 import MacDraftCore
 import SwiftUI
 
-/// Shows and changes the chosen objects, paths, walls, doors and lights (REQ-018, REQ-022, REQ-024,
-/// REQ-027).
+/// Shows and changes the chosen objects, paths, walls, doors, lights and texts (REQ-018, REQ-022,
+/// REQ-024, REQ-027, REQ-028).
 @MainActor
 struct SelectionInspector: View {
     @ObservedObject var model: MapModel
@@ -17,8 +17,9 @@ struct SelectionInspector: View {
     private var hasPaths: Bool { selection.paths > 0 }
     private var hasWalls: Bool { selection.walls > 0 }
     private var hasLights: Bool { selection.lights > 0 }
+    private var hasTexts: Bool { selection.texts > 0 }
     private var hasObjects: Bool {
-        selection.count > selection.paths + selection.walls + selection.lights
+        selection.count > selection.paths + selection.walls + selection.lights + selection.texts
     }
     private var onlyLights: Bool { selection.count == selection.lights }
 
@@ -56,6 +57,9 @@ struct SelectionInspector: View {
                 }
                 if hasLights {
                     lightSection
+                }
+                if hasTexts {
+                    textSection
                 }
                 if !selection.showsPoints && selection.count > selection.fixed {
                     actionSection
@@ -247,6 +251,41 @@ struct SelectionInspector: View {
         }
     }
 
+    private var textSection: some View {
+        Section {
+            ContentField(content: selection.content) { line in
+                model.edit { $0.setText(change: .content(line: line)) }
+            }
+            FontPicker(model: model, font: selection.font) { name in
+                model.edit { $0.setText(change: .font(name: name)) }
+            }
+            NumberField(
+                title: "Font size", value: Double(selection.fontSize ?? 32), digits: 0, step: 1
+            ) { value in
+                let points = Int32(max(8, min(256, value.rounded())))
+                model.edit { $0.setText(change: .size(points: points)) }
+            }
+            TextBoxFields(
+                palette: model.palette, hasBox: selection.hasBox, rounded: selection.boxRounded,
+                width: selection.boxWidth, background: selection.boxBackground,
+                border: selection.boxBorder
+            ) { values in
+                let change: TextChange =
+                    if let values {
+                        .box(
+                            rounded: values.rounded, width: values.width,
+                            background: values.background, border: values.border)
+                    } else {
+                        .noBox
+                    }
+                model.edit { $0.setText(change: change) }
+            }
+            Text("Double-click a text on the map to type in it.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
     private var actionSection: some View {
         Section {
             HStack {
@@ -360,5 +399,31 @@ private struct LineTextures: View {
         guard !Task.isCancelled else { return }
         found = result
         shown = result.part(start: 0, count: UInt64(textureGridPart))
+    }
+}
+
+/// The line of the chosen texts, changed when it is confirmed.
+@MainActor
+private struct ContentField: View {
+    /// Nothing if the texts differ.
+    let content: String?
+    let change: (String) -> Void
+
+    @State private var draft = ""
+
+    init(content: String?, change: @escaping (String) -> Void) {
+        self.content = content
+        self.change = change
+    }
+
+    var body: some View {
+        TextField("Text", text: $draft, prompt: content == nil ? Text("Various") : nil)
+            .onSubmit {
+                if !draft.trimmingCharacters(in: .whitespaces).isEmpty && draft != content {
+                    change(draft)
+                }
+            }
+            .onAppear { draft = content ?? "" }
+            .onChange(of: content) { draft = content ?? "" }
     }
 }

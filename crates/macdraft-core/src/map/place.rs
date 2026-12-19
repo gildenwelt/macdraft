@@ -1,6 +1,6 @@
 //! Elements that can be edited, whatever their kind.
 
-use super::{Common, Level, Light, Object, Path, Portal, Wall, WallKind};
+use super::{Common, Level, Light, Object, Path, Portal, Text, Wall, WallKind};
 use crate::pack::Category;
 use crate::texture::TextureRef;
 
@@ -11,10 +11,11 @@ pub enum List {
     Objects,
     Walls,
     Lights,
+    Texts,
 }
 
 impl List {
-    pub const ALL: [Self; 4] = [Self::Paths, Self::Objects, Self::Walls, Self::Lights];
+    pub const ALL: [Self; 5] = [Self::Paths, Self::Objects, Self::Walls, Self::Lights, Self::Texts];
 
     /// Name in the file.
     pub fn key(self) -> &'static str {
@@ -23,23 +24,25 @@ impl List {
             Self::Objects => "objects",
             Self::Walls => "walls",
             Self::Lights => "lights",
+            Self::Texts => "texts",
         }
     }
 
-    /// Textures for these elements.
-    pub fn category(self) -> Category {
+    /// Textures for these elements. Texts have none.
+    pub fn category(self) -> Option<Category> {
         match self {
-            Self::Paths => Category::Paths,
-            Self::Objects => Category::Objects,
-            Self::Walls => Category::Walls,
-            Self::Lights => Category::Lights,
+            Self::Paths => Some(Category::Paths),
+            Self::Objects => Some(Category::Objects),
+            Self::Walls => Some(Category::Walls),
+            Self::Lights => Some(Category::Lights),
+            Self::Texts => None,
         }
     }
 
     /// The list for elements with a texture.
     pub fn of(texture: &TextureRef) -> Option<Self> {
         let category = texture.inner().and_then(Category::of)?;
-        Self::ALL.into_iter().find(|list| list.category() == category)
+        Self::ALL.into_iter().find(|list| list.category() == Some(category))
     }
 }
 
@@ -75,6 +78,7 @@ pub enum Element<'a> {
     Object(&'a Object),
     Wall(&'a Wall),
     Light(&'a Light),
+    Text(&'a Text),
 }
 
 impl<'a> Element<'a> {
@@ -84,6 +88,7 @@ impl<'a> Element<'a> {
             Self::Object(object) => Place::new(List::Objects, object.at),
             Self::Wall(wall) => Place::new(List::Walls, wall.at),
             Self::Light(light) => Place::new(List::Lights, light.at),
+            Self::Text(text) => Place::new(List::Texts, text.at),
         }
     }
 
@@ -93,6 +98,7 @@ impl<'a> Element<'a> {
             Self::Object(object) => &object.common,
             Self::Wall(wall) => &wall.common,
             Self::Light(light) => &light.common,
+            Self::Text(text) => &text.common,
         }
     }
 
@@ -102,6 +108,7 @@ impl<'a> Element<'a> {
             Self::Object(object) => object.texture.as_ref(),
             Self::Wall(wall) => wall.texture.as_ref(),
             Self::Light(light) => light.texture.as_ref(),
+            Self::Text(_) => None,
         }
     }
 
@@ -110,7 +117,7 @@ impl<'a> Element<'a> {
         match self {
             Self::Path(path) => Some(path.layer),
             Self::Object(object) => Some(object.layer),
-            Self::Wall(_) | Self::Light(_) => None,
+            Self::Wall(_) | Self::Light(_) | Self::Text(_) => None,
         }
     }
 
@@ -126,7 +133,8 @@ impl Level {
         let paths = self.paths.iter().map(Element::Path);
         let objects = self.objects.iter().map(Element::Object);
         let walls = self.walls.iter().map(Element::Wall);
-        paths.chain(objects).chain(walls).chain(self.lights.iter().map(Element::Light))
+        let lights = self.lights.iter().map(Element::Light);
+        paths.chain(objects).chain(walls).chain(lights).chain(self.texts.iter().map(Element::Text))
     }
 
     pub fn wall(&self, at: usize) -> Option<&Wall> {
@@ -145,6 +153,7 @@ impl Level {
             List::Objects => self.objects.iter().find(|e| e.at == at).map(Element::Object),
             List::Walls => self.walls.iter().find(|e| e.at == at).map(Element::Wall),
             List::Lights => self.lights.iter().find(|e| e.at == at).map(Element::Light),
+            List::Texts => self.texts.iter().find(|e| e.at == at).map(Element::Text),
         }
     }
 }

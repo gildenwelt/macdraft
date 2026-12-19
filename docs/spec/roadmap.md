@@ -74,6 +74,7 @@ Buildings, caves, water, materials, patterns, lights, roofs, texts, scatter, pre
 It is built in steps:
 
 - **M6a Lights:** place from the library, choose, move, change, marks, lit while placing: REQ-027.
+- **M6b Texts:** write on the map, choose, move, change font, size, colour and box: REQ-028.
 
 ## Feature coverage
 

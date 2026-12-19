@@ -1,4 +1,4 @@
-//! Choosing and changing elements in a window (REQ-018, REQ-022, REQ-024, REQ-027). While the pointer moves
+//! Choosing and changing elements in a window (REQ-018, REQ-022, REQ-024, REQ-027, REQ-028). While the pointer moves
 //! something, only the picture changes; the map changes when it is released. A door is chosen on its
 //! own (DEC-037).
 
@@ -12,7 +12,8 @@ use macdraft_core::edit::{
 };
 use macdraft_core::library::Library;
 use macdraft_core::map::{
-    Element, Joint, Level, Light, List, MapFile, Object, Path, Place, Placement, PortalPlace, Wall,
+    Element, Joint, Level, Light, List, MapFile, Object, Path, Place, Placement, PortalPlace,
+    TextBox, Wall,
 };
 use macdraft_core::pick;
 use macdraft_core::replace;
@@ -25,6 +26,7 @@ use crate::placing::{find_spot, portal_radius, snapped, Brush, Kind, NEAR_WALL, 
 use crate::session::{Session, Shared};
 use crate::terrain::{self, Painting};
 use crate::workspace::lock;
+use crate::writing::Writing;
 
 /// Steps that can be taken back, and the bytes they may hold together. Painted terrain is large.
 const MAX_STEPS: usize = 500;
@@ -133,7 +135,7 @@ impl Points {
             _ if element.is_fixed() || element.common().locked => return None,
             Element::Path(path) => (path.map_points(), path.closed),
             Element::Wall(wall) => (wall.points.clone(), wall.closed),
-            Element::Object(_) | Element::Light(_) => return None,
+            Element::Object(_) | Element::Light(_) | Element::Text(_) => return None,
         };
         let place = element.place();
         Some(Self { place, points, is_closed, chosen: None, moved: None })
@@ -189,6 +191,10 @@ pub(crate) struct Editing {
     lights: Vec<(Place, Vec2, f64)>,
     /// Whether the lights are marked (REQ-027).
     pub shows_lights: bool,
+    /// Whether the chosen elements can be turned and scaled. Texts cannot.
+    has_handles: bool,
+    /// The text that is being typed (REQ-028).
+    pub(crate) writing: Option<Writing>,
     undo: Vec<Step>,
     redo: Vec<Step>,
 }
@@ -244,6 +250,12 @@ pub struct Chosen {
     pub range: Option<f64>,
     pub intensity: Option<f64>,
     pub light_rotation: Option<f64>,
+    /// Of texts: the line, its font and size, and whether all have the same box.
+    pub texts: usize,
+    pub content: Option<String>,
+    pub font: Option<String>,
+    pub font_size: Option<i32>,
+    pub text_box: Option<Option<TextBox>>,
     /// The chosen door, if it is chosen. Nothing else is chosen then.
     pub portal: Option<ChosenPortal>,
 }
@@ -261,7 +273,7 @@ pub struct ChosenPortal {
 
 impl Chosen {
     pub fn objects(&self) -> usize {
-        self.count - self.paths - self.walls - self.lights
+        self.count - self.paths - self.walls - self.lights - self.texts
     }
 }
 
@@ -278,6 +290,7 @@ impl Editing {
         (self.portal, self.moved_portal, self.portal_pointer, self.ghost) =
             (None, None, None, None);
         self.transition = None;
+        self.writing = None;
         // Painting goes on, on another level as well.
         if let Some(painting) = &mut self.painting {
             (painting.pointer, painting.stroke) = (None, None);
@@ -289,7 +302,9 @@ impl Editing {
         let moves_point = self.points.as_ref().is_some_and(|points| points.moved.is_some());
         let moves_portal = self.moved_portal.is_some() || self.ghost.is_some();
         let paints = self.painting.as_ref().is_some_and(|p| p.stroke.is_some());
+        let hides_text = self.writing.as_ref().is_some_and(|w| w.place.is_some());
         paints
+            || hides_text
             || self.transition.is_some()
             || self.motion.is_some()
             || self.pointer.is_some()
@@ -327,6 +342,10 @@ impl Editing {
         }
         level.objects.extend(self.pointer.and_then(|at| self.brush.as_ref()?.ghost(at)));
         level.lights.extend(self.pointer.and_then(|at| self.brush.as_ref()?.ghost_light(at)));
+        // The field for typing shows it instead.
+        if let Some(place) = self.writing.as_ref().and_then(|w| w.place) {
+            level.texts.retain(|text| Place::new(List::Texts, text.at) != place);
+        }
         if let (Some(place), Some(spot)) = (self.portal, &self.moved_portal) {
             level.show_portal_moved(place, spot);
         }
@@ -347,7 +366,7 @@ impl Editing {
                 List::Walls => {
                     level.walls.extend(line.wall().map(|w| Wall { opacity: OPACITY, ..w }))
                 }
-                List::Objects | List::Lights => {}
+                List::Objects | List::Lights | List::Texts => {}
             }
         }
         Arc::new(map)
@@ -356,8 +375,8 @@ impl Editing {
     /// The frame as it is drawn, and the handle that turns it.
     fn handles(&self, distance: f64) -> Option<([Vec2; 4], Vec2)> {
         let motion = self.motion.unwrap_or(Motion::NONE);
-        let frame =
-            self.frame.filter(|_| self.points.is_none())?.map(|corner| motion.point(corner));
+        let frame = self.frame.filter(|_| self.points.is_none() && self.has_handles)?;
+        let frame = frame.map(|corner| motion.point(corner));
         let top = frame[0].lerp(frame[1], 0.5);
         let up = (top - frame[0].lerp(frame[2], 0.5)).normalized();
         Some((frame, top + up * distance))
@@ -460,6 +479,7 @@ impl Shared {
             (editing.chosen.clone(), editing.portal)
         };
         let (mut outlines, mut frame) = (Vec::new(), None);
+        let mut only_texts = false;
         let mut points = None;
         let mut portal_exists = false;
         if let Some(portal) = portal {
@@ -479,6 +499,9 @@ impl Shared {
                     chosen.iter().filter_map(|place| level.element(*place)).collect();
                 let movable: Vec<Element> =
                     elements.iter().copied().filter(|element| !element.is_fixed()).collect();
+                // Texts are neither turned nor scaled.
+                only_texts =
+                    !movable.is_empty() && movable.iter().all(|e| matches!(e, Element::Text(_)));
                 frame = match movable[..] {
                     [Element::Object(object)] => Some(pick::corners(object, &*images)),
                     _ => {
@@ -507,6 +530,7 @@ impl Shared {
                 state.editing.portal = None;
             }
             (state.editing.outlines, state.editing.frame) = (outlines, frame);
+            state.editing.has_handles = !only_texts;
             // While points are being changed, they follow the map.
             let before = state.editing.points.take();
             state.editing.points = before.and_then(|before| {
@@ -691,6 +715,7 @@ impl Session {
         let position = |hit| match level.element(hit)? {
             Element::Object(object) => Some(object.placement.position),
             Element::Light(light) => Some(light.position),
+            Element::Text(text) => Some(text.position),
             Element::Path(path) => nearest_point(&path.map_points(), start),
             Element::Wall(wall) => nearest_point(&wall.points, start),
         };
@@ -705,7 +730,7 @@ impl Session {
             }
             Some(hit) if chosen.contains(&hit) => Some(Grab::Move { only: Some(hit), anchor }),
             // Paths and walls are often below everything else. They are only moved on purpose.
-            Some(hit) if !matches!(hit.list, List::Objects | List::Lights) => {
+            Some(hit) if !matches!(hit.list, List::Objects | List::Lights | List::Texts) => {
                 chosen.clear();
                 Some(Grab::Frame { before: Vec::new(), hit: Some(hit), map: map.clone() })
             }
@@ -799,7 +824,7 @@ impl Session {
             return;
         }
         let shared = &self.shared;
-        let (grab, start, end, frame, images, index) = {
+        let (grab, start, end, frame, images, index, only_texts) = {
             let mut state = lock(&shared.state);
             let end = state.view.map_position(at);
             let threshold = START * state.density.unwrap_or(1.0) / state.view.scale();
@@ -811,9 +836,12 @@ impl Session {
             }
             let (grab, start) = (drag.grab.clone(), drag.start);
             let images = state.images.as_ref().map(|(_, images)| images.clone());
-            (grab, start, end, state.editing.frame, images, state.status.level)
+            let only_texts = !state.editing.has_handles;
+            (grab, start, end, state.editing.frame, images, state.status.level, only_texts)
         };
         let snaps = shared.workspace.settings().snaps() != invert;
+        // Texts do not snap to the grid on their own.
+        let moves_snapping = snaps && !only_texts;
         if let Grab::Portal = grab {
             self.drag_portal(end, snaps);
             return;
@@ -854,7 +882,7 @@ impl Session {
             Grab::Scale => {
                 Motion { center, factor: to.length() / from.length().max(1e-6), ..Motion::NONE }
             }
-            Grab::Move { anchor, .. } if snaps => {
+            Grab::Move { anchor, .. } if moves_snapping => {
                 Motion::shift(snapped(anchor + end - start) - anchor)
             }
             _ => Motion::shift(end - start),
@@ -1010,13 +1038,14 @@ impl Session {
             places.iter().filter_map(|place| level.element(*place)).collect();
         let (mut objects, mut paths, mut walls) = (Vec::new(), Vec::new(), Vec::new());
         let motion = state.editing.motion.unwrap_or(Motion::NONE);
-        let mut lights = Vec::new();
+        let (mut lights, mut texts) = (Vec::new(), Vec::new());
         for element in &elements {
             match element {
                 Element::Object(object) => objects.push(*object),
                 Element::Path(path) => paths.push(*path),
                 Element::Wall(wall) => walls.push(*wall),
                 Element::Light(light) => lights.push(light.moved(&motion)),
+                Element::Text(text) => texts.push(text.moved(&motion)),
             }
         }
         let shadows = objects.iter().map(|o| o.shadow).chain(walls.iter().map(|w| w.shadow));
@@ -1024,6 +1053,7 @@ impl Session {
         let colorable = objects.iter().filter(|o| is_colorable(library.as_deref(), o));
         let colors = colorable.map(|o| o.custom_color).chain(walls.iter().map(|w| Some(w.color)));
         let colors = colors.chain(lights.iter().map(|l| Some(l.color)));
+        let colors = colors.chain(texts.iter().map(|t| Some(t.color)));
         let colors: Vec<Option<Color>> = colors.collect();
         let closed = paths.iter().map(|p| p.closed).chain(walls.iter().map(|w| w.closed));
         let mut chosen = Chosen {
@@ -1049,6 +1079,11 @@ impl Session {
             range: common(lights.iter().map(|l| l.range)),
             intensity: common(lights.iter().map(|l| l.intensity)),
             light_rotation: common(lights.iter().map(|l| l.rotation.to_degrees())),
+            texts: texts.len(),
+            content: common(texts.iter().map(|t| t.text.clone())),
+            font: common(texts.iter().map(|t| t.font_name.clone())),
+            font_size: common(texts.iter().map(|t| t.font_size.round() as i32)),
+            text_box: common(texts.iter().map(|t| t.text_box.clone())),
             ..Default::default()
         };
         if let [Element::Object(object)] = elements[..] {
@@ -1060,6 +1095,9 @@ impl Session {
         }
         if let ([light], 1) = (&lights[..], elements.len()) {
             chosen.position = Some(light.position * (1.0 / CELL));
+        }
+        if let ([text], 1) = (&texts[..], elements.len()) {
+            chosen.position = Some(text.position * (1.0 / CELL));
         }
         chosen
     }
@@ -1116,6 +1154,9 @@ impl Session {
                 rotation: light.rotation,
                 scale: Vec2::new(0.0, 0.0),
             },
+            Some(Element::Text(text)) => {
+                Placement { position: text.position, rotation: 0.0, scale: Vec2::new(0.0, 0.0) }
+            }
             _ => return false,
         };
         let before = &before;
@@ -1185,7 +1226,7 @@ impl Session {
         self.change_chosen(|e, chosen| {
             let can_change = |place: &&Place| match level.element(**place) {
                 Some(Element::Object(object)) => is_colorable(library.as_deref(), object),
-                Some(Element::Wall(_) | Element::Light(_)) => true,
+                Some(Element::Wall(_) | Element::Light(_) | Element::Text(_)) => true,
                 _ => false,
             };
             let chosen: Places = chosen.iter().filter(can_change).copied().collect();

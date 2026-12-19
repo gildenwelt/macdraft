@@ -31,6 +31,25 @@ pub struct TextShape {
     pub unknown: usize,
 }
 
+/// Upper left corner and size of the field of a text, with its box (REQ-028).
+pub fn text_frame(text: &Text, shape: &TextShape) -> (Vec2, Vec2) {
+    let size = text.font_size * SCALE;
+    let border = text.text_box.as_ref().map_or(0.0, |b| limit(b.border_width)) * SCALE;
+    let inner =
+        Vec2::new((shape.width + shape.space) * size, (shape.ascent + shape.descent) * size);
+    let whole = inner + Vec2::new(border, border) * 2.0;
+    let is_usable = whole.x.is_finite() && whole.y.is_finite();
+    (text.position, if is_usable { whole } else { Vec2::default() })
+}
+
+fn limit(width: f64) -> f64 {
+    if width.is_finite() {
+        width.clamp(0.0, MAX_SIZE)
+    } else {
+        0.0
+    }
+}
+
 impl Builder<'_> {
     pub(super) fn texts(&mut self, texts: &[Text]) {
         let mut incomplete = 0;
@@ -56,7 +75,6 @@ impl Builder<'_> {
 
     fn text(&mut self, text: &Text, shape: &TextShape) {
         let size = text.font_size * SCALE;
-        let limit = |width: f64| if width.is_finite() { width.clamp(0.0, MAX_SIZE) } else { 0.0 };
         let border = text.text_box.as_ref().map_or(0.0, |b| limit(b.border_width)) * SCALE;
         if let Some(text_box) = &text.text_box {
             // The field is a space wider than the text, which is centred in it.

@@ -302,6 +302,9 @@ impl Level {
         for light in self.lights.iter_mut().filter(|e| can_move(Element::Light(e))) {
             *light = light.moved(motion);
         }
+        for text in self.texts.iter_mut().filter(|e| can_move(Element::Text(e))) {
+            *text = text.moved(motion);
+        }
     }
 
     /// Like [`Self::show_moved`] for a single point.

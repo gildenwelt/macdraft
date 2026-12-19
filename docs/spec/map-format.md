@@ -285,8 +285,16 @@ None of the analysed maps contains a light.
 
 ### 5.13 `texts` (D)
 
-`text`, `position`, `font_name`, `font_size`, `font_color`, `box_shape` (`0` none, `1` square, `2` rounded).
+`text`, `position` (upper left corner), `font_name`, `font_size`, `font_color`, `box_shape` (`0` none, `1` square, `2` rounded).
 With a box also `box_border_width`, `box_background_color`, `box_border_color`.
+
+The original writes the fields in this order, followed by `node_id` (D).
+`font_size` and `box_border_width` are whole numbers; the original reads them as such (D).
+A text is a single line (D).
+Its text tool offers sizes from 8 to 256, at first 32, and border widths from 0 to 16, at first 4 (D).
+New texts are black, without a box, in the font Libre Baskerville; a new box is white with a black border (D).
+`font_name` is the family of the font, followed by its style unless that is Regular (D).
+None of the analysed maps contains a text.
 
 ## 6. Organic outline distortion (`msi`)
 

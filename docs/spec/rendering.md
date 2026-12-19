@@ -209,6 +209,7 @@ Its field is a space wider than the text and as high as ascent and descent of th
 A box surrounds the field with a border of four times `box_border_width`.
 Rounded boxes have a corner radius of 256 units, or half the shorter side if that is less.
 Missing fonts fall back to a system font and are reported, see [DEC-023](../decisions/023-fonts-of-the-system.md).
+The field of a text, with its border, is also the area by which it is chosen ([REQ-028](../requirements/028-write-and-edit-texts.md)).
 
 ## 4. Lighting
 

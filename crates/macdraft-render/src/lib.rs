@@ -13,7 +13,7 @@ mod window;
 
 pub use compose::{Composition, Filter};
 pub use export::{export, Area, ExportError, ExportOptions, Format, Progress};
-pub use fonts::Fonts;
+pub use fonts::{FontFace, Fonts};
 pub use gpu::{Gpu, GpuError};
 pub use images::{light_preview, thumbnail, ImageError, Images};
 pub use marks::Marks;

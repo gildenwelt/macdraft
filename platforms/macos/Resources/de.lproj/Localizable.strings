@@ -294,3 +294,17 @@
 "Intensity" = "Stärke des Lichts";
 "Lights" = "Lichter";
 "Range in cells" = "Reichweite in Zellen";
+"Background" = "Hintergrund";
+"Border" = "Rand";
+"Border width" = "Randbreite";
+"Double-click a text on the map to type in it." = "Doppelklicke einen Text auf der Karte, um darin zu tippen.";
+"Font" = "Schrift";
+"Font size" = "Schriftgröße";
+"Installed" = "Installiert";
+"Rounded" = "Abgerundet";
+"Shape" = "Form";
+"Square" = "Eckig";
+"Text" = "Text";
+"Text Box" = "Textfeld";
+"Texts" = "Texte";
+"Click beside the texts to write; Return keeps the text, Escape discards it. Click a text to choose and drag it, double-click it to type in it." = "Klicke neben die Texte, um zu schreiben; Return übernimmt den Text, Escape verwirft ihn. Klicke einen Text an, um ihn zu wählen und zu ziehen, doppelklicke ihn, um darin zu tippen.";

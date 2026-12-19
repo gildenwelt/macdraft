@@ -647,6 +647,8 @@ pub struct TextBox {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Text {
+    /// Position in the list of the file.
+    pub at: usize,
     pub common: Common,
     pub text: String,
     pub position: Vec2,
@@ -670,6 +672,7 @@ impl Text {
             border: r.or(BOX[2], WHITE),
         });
         Some(Self {
+            at: r.index,
             common: Common::read(r),
             text: r.req("text")?,
             position: r.req("position")?,

@@ -8,7 +8,7 @@ mod areas;
 mod light;
 mod text;
 
-pub use text::TextShape;
+pub use text::{text_frame, TextShape};
 
 pub use crate::geometry::ShoreDistance;
 use crate::geometry::{self, Crowded, FloorPiece, Opening, RoofShape, Strip, Transform};

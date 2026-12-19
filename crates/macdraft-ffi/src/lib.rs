@@ -10,8 +10,10 @@ use macdraft_app::{
     ExportJob, ExportRequest, ExportState, Kind, LevelExport, Phase, PortalStyle, Session,
     Settings, Workspace,
 };
-use macdraft_core::edit::{LineStyle, Order, PortalProperty, Property, NO_TEXTURE};
-use macdraft_core::map::{Joint, MapError, MapFile, FORMAT};
+use macdraft_core::edit::{
+    usual_box, LineStyle, Order, PortalProperty, Property, TextStyle, NO_TEXTURE,
+};
+use macdraft_core::map::{BoxShape, Joint, MapError, MapFile, TextBox, FORMAT};
 use macdraft_core::replace::Choices;
 use macdraft_core::report::{Origin, Place};
 use macdraft_core::scene::CELL;
@@ -79,6 +81,8 @@ pub enum ElementKind {
     /// Only for finding textures: terrain is painted.
     Terrain,
     Lights,
+    /// Written on the map, without texture.
+    Texts,
 }
 
 impl From<Kind> for ElementKind {
@@ -90,6 +94,7 @@ impl From<Kind> for ElementKind {
             Kind::Portals => Self::Portals,
             Kind::Terrain => Self::Terrain,
             Kind::Lights => Self::Lights,
+            Kind::Texts => Self::Texts,
         }
     }
 }
@@ -103,6 +108,7 @@ impl From<ElementKind> for Kind {
             ElementKind::Portals => Self::Portals,
             ElementKind::Terrain => Self::Terrain,
             ElementKind::Lights => Self::Lights,
+            ElementKind::Texts => Self::Texts,
         }
     }
 }
@@ -144,6 +150,82 @@ impl From<LightChange> for Property {
             LightChange::Rotation { degrees } => Self::Rotation(degrees.to_radians()),
         }
     }
+}
+
+/// A value of the chosen texts (REQ-028).
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum TextChange {
+    /// A single line.
+    Content {
+        line: String,
+    },
+    Font {
+        name: String,
+    },
+    Size {
+        points: i32,
+    },
+    NoBox,
+    /// Colours as AARRGGBB.
+    Box {
+        rounded: bool,
+        width: i32,
+        background: u32,
+        border: u32,
+    },
+}
+
+impl From<TextChange> for Property {
+    fn from(change: TextChange) -> Self {
+        match change {
+            TextChange::Content { line } => Self::Content(line),
+            TextChange::Font { name } => Self::Font(name),
+            TextChange::Size { points } => Self::FontSize(points),
+            TextChange::NoBox => Self::TextBox(None),
+            TextChange::Box { rounded, width, background, border } => {
+                Self::TextBox(Some(text_box(rounded, width, background, border)))
+            }
+        }
+    }
+}
+
+fn text_box(rounded: bool, width: i32, background: u32, border: u32) -> TextBox {
+    TextBox {
+        shape: if rounded { BoxShape::Rounded } else { BoxShape::Square },
+        border_width: f64::from(width),
+        background: color_of(background),
+        border: color_of(border),
+    }
+}
+
+/// Where the window shows the field for typing a text, in pixels of the window.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct TypingField {
+    /// Upper left corner.
+    pub x: f64,
+    pub y: f64,
+    /// Height of the font.
+    pub size: f64,
+    pub content: String,
+    pub font: String,
+}
+
+/// An installed font that macDraft can draw.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FontFace {
+    pub family: String,
+    pub style: String,
+    /// As maps name it: the family, followed by the style unless that is "Regular".
+    pub name: String,
+    /// The name by which macOS knows it.
+    pub post_script: String,
+}
+
+/// Fonts to choose from: those of the map, then those installed, by family.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FontNames {
+    pub of_map: Vec<String>,
+    pub installed: Vec<FontFace>,
 }
 
 /// The chosen door, window or opening.
@@ -261,6 +343,19 @@ pub struct ChosenElements {
     pub intensity: Option<f64>,
     /// Of lights, in degrees.
     pub light_rotation: Option<f64>,
+    pub texts: u64,
+    /// Of texts.
+    pub content: Option<String>,
+    pub font: Option<String>,
+    pub font_size: Option<i32>,
+    /// Whether all texts have a box, or none.
+    pub has_box: Option<bool>,
+    /// Of the box, if all texts have the same.
+    pub box_rounded: Option<bool>,
+    pub box_width: Option<i32>,
+    /// As AARRGGBB.
+    pub box_background: Option<u32>,
+    pub box_border: Option<u32>,
     /// The chosen door, if it is chosen. Nothing else is chosen then.
     pub portal: Option<ChosenPortal>,
 }
@@ -321,6 +416,15 @@ pub struct Brush {
     /// As AARRGGBB.
     pub light_color: u32,
     pub light_shadows: bool,
+    /// Of new texts. Colours as AARRGGBB.
+    pub text_font: String,
+    pub text_size: i32,
+    pub text_color: u32,
+    pub text_box: bool,
+    pub text_box_rounded: bool,
+    pub text_box_width: i32,
+    pub text_background: u32,
+    pub text_border: u32,
 }
 
 /// What is shown next to a map (REQ-014).
@@ -1379,6 +1483,8 @@ impl MapSession {
 
     pub fn chosen(&self) -> ChosenElements {
         let chosen = self.session.chosen();
+        let same_box = chosen.text_box.clone().flatten();
+        let same_box = same_box.as_ref();
         ChosenElements {
             count: chosen.count as u64,
             paths: chosen.paths as u64,
@@ -1406,6 +1512,15 @@ impl MapSession {
             range: chosen.range,
             intensity: chosen.intensity,
             light_rotation: chosen.light_rotation,
+            texts: chosen.texts as u64,
+            content: chosen.content,
+            font: chosen.font,
+            font_size: chosen.font_size,
+            has_box: chosen.text_box.as_ref().map(Option::is_some),
+            box_rounded: same_box.map(|b| b.shape == BoxShape::Rounded),
+            box_width: same_box.map(|b| b.border_width.round() as i32),
+            box_background: same_box.map(|b| number_of(b.background)),
+            box_border: same_box.map(|b| number_of(b.border)),
             portal: chosen.portal.map(|portal| ChosenPortal {
                 texture: portal.texture.map(|texture| texture.path().to_owned()),
                 closed: portal.closed,
@@ -1465,6 +1580,52 @@ impl MapSession {
     /// Changes the chosen lights.
     pub fn set_light(&self, change: LightChange) -> bool {
         self.session.set_property(&change.into())
+    }
+
+    /// Changes the chosen texts.
+    pub fn set_text(&self, change: TextChange) -> bool {
+        self.session.set_property(&change.into())
+    }
+
+    /// Opens the field for typing at a point of the window: for the text there, or with
+    /// `create` for a new one. Nothing if there is nothing to type.
+    pub fn open_text(&self, x: f64, y: f64, create: bool) -> Option<TypingField> {
+        let field = self.session.open_text(Vec2::new(x, y), create)?;
+        Some(TypingField {
+            x: field.at.x,
+            y: field.at.y,
+            size: field.size,
+            content: field.content,
+            font: field.font,
+        })
+    }
+
+    /// Puts the typed line into the map and closes the field.
+    pub fn finish_text(&self, content: String) -> bool {
+        self.session.finish_text(&content)
+    }
+
+    /// Whether a text that can be changed is at a point of the window.
+    pub fn text_at(&self, x: f64, y: f64) -> bool {
+        self.session.text_at(Vec2::new(x, y))
+    }
+
+    pub fn cancel_text(&self) {
+        self.session.cancel_text();
+    }
+
+    pub fn is_writing(&self) -> bool {
+        self.session.is_writing()
+    }
+
+    /// Fonts of the map, then those installed.
+    pub fn font_names(&self) -> FontNames {
+        let (of_map, installed) = self.session.font_names();
+        let installed = installed.into_iter().map(|face| {
+            let macdraft_render::FontFace { family, style, name, post_script } = face;
+            FontFace { family, style, name, post_script }
+        });
+        FontNames { of_map, installed: installed.collect() }
     }
 
     /// Marks lights while they can be chosen or placed (REQ-027).
@@ -1585,6 +1746,7 @@ impl MapSession {
 
     pub fn brush(&self) -> Brush {
         let brush = self.session.brush();
+        let text_box = brush.text.text_box.clone().unwrap_or_else(usual_box);
         Brush {
             kind: brush.kind().into(),
             texture: brush.texture.map(|texture| texture.path().to_owned()),
@@ -1613,6 +1775,14 @@ impl MapSession {
             light_intensity: brush.light.intensity,
             light_color: number_of(brush.light.color),
             light_shadows: brush.light.shadows,
+            text_font: brush.text.font.clone(),
+            text_size: brush.text.size,
+            text_color: number_of(brush.text.color),
+            text_box: brush.text.text_box.is_some(),
+            text_box_rounded: text_box.shape == BoxShape::Rounded,
+            text_box_width: text_box.border_width.round() as i32,
+            text_background: number_of(text_box.background),
+            text_border: number_of(text_box.border),
         }
     }
 
@@ -1653,6 +1823,15 @@ impl MapSession {
                 intensity: brush.light_intensity,
                 color: color_of(brush.light_color),
                 shadows: brush.light_shadows,
+            },
+            text: TextStyle {
+                font: brush.text_font,
+                size: brush.text_size,
+                color: color_of(brush.text_color),
+                text_box: brush.text_box.then(|| {
+                    let (rounded, width) = (brush.text_box_rounded, brush.text_box_width);
+                    text_box(rounded, width, brush.text_background, brush.text_border)
+                }),
             },
         });
     }

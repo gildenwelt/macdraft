@@ -1361,3 +1361,57 @@ fn lights_are_placed_chosen_and_changed() {
     }
     assert_eq!(session.text().unwrap(), original);
 }
+
+#[test]
+fn texts_are_written_on_the_map() {
+    let (_folder, _workspace, session, _picture) = editable();
+    let original = session.text().unwrap();
+    // Nothing is opened beside a text without `create`.
+    assert_eq!(session.open_text(at(100.0, 20.0), false), None);
+    session.open_text(at(100.0, 20.0), true).unwrap();
+    session.cancel_text();
+    assert!(!session.is_writing());
+    session.open_text(at(100.0, 20.0), true).unwrap();
+    assert!(!session.finish_text(" \n "), "nothing to write");
+    assert_eq!(session.text().unwrap(), original);
+
+    let mut brush = session.brush();
+    brush.text.size = 40;
+    session.set_brush(brush);
+    let field = session.open_text(at(100.0, 20.0), true).unwrap();
+    assert_eq!((field.at, field.size, field.content.as_str()), (at(100.0, 20.0), 40.0, ""));
+    assert!(session.finish_text("Inn"));
+    let text = session.text().unwrap();
+    assert!(text.contains("\"text\": \"Inn\"") && text.contains("\"font_size\": 40"));
+
+    assert!(session.text_at(at(104.0, 24.0)) && !session.text_at(at(100.0, 70.0)));
+    // A new text gives up what was chosen.
+    session.press(at(104.0, 24.0), false);
+    assert!(!session.release());
+    assert_eq!(session.chosen().texts, 1);
+    session.open_text(at(100.0, 90.0), true).unwrap();
+    assert_eq!(session.chosen().count, 0);
+    session.cancel_text();
+    let field = session.open_text(at(104.0, 24.0), false).unwrap();
+    assert_eq!((field.at, field.content.as_str()), (at(100.0, 20.0), "Inn"));
+    assert!(session.is_writing());
+    assert!(session.finish_text("Old Inn"));
+    assert!(session.text().unwrap().contains("\"text\": \"Old Inn\""));
+
+    session.press(at(104.0, 24.0), false);
+    assert!(!session.release());
+    let chosen = session.chosen();
+    assert_eq!((chosen.texts, chosen.count, chosen.font_size), (1, 1, Some(40)));
+    assert_eq!(chosen.content.as_deref(), Some("Old Inn"));
+    assert!(session.set_property(&Property::FontSize(20)));
+    session.press(at(104.0, 24.0), false);
+    session.drag(at(120.0, 40.0), false, false);
+    session.drag(at(108.0, 56.0), false, false);
+    assert!(session.release());
+    let moved = session.text().unwrap();
+    assert!(moved.contains("\"position\": \"Vector2( 416, 208 )\""), "{moved}");
+    for _ in 0..4 {
+        assert!(session.undo());
+    }
+    assert_eq!(session.text().unwrap(), original);
+}

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use macdraft_core::browse::{self, Query};
 use macdraft_core::edit::{
-    self, Edit, Editor, LineStyle, NewLight, NewLine, NewObject, NewPortal, Spot,
+    self, Edit, Editor, LineStyle, NewLight, NewLine, NewObject, NewPortal, Spot, TextStyle,
     LIGHT_INTENSITIES, LIGHT_RANGES, NO_TEXTURE, RADII, WIDTHS,
 };
 use macdraft_core::library::Library;
@@ -52,6 +52,8 @@ pub enum Kind {
     /// Only for finding textures: terrain is painted, not placed.
     Terrain,
     Lights,
+    /// Texts have no texture: they are written on the map.
+    Texts,
 }
 
 impl Kind {
@@ -67,14 +69,15 @@ impl Kind {
         }
     }
 
-    pub fn category(self) -> Category {
+    pub fn category(self) -> Option<Category> {
         match self {
-            Self::Objects => Category::Objects,
-            Self::Paths => Category::Paths,
-            Self::Walls => Category::Walls,
-            Self::Portals => Category::Portals,
-            Self::Terrain => Category::Terrain,
-            Self::Lights => Category::Lights,
+            Self::Objects => Some(Category::Objects),
+            Self::Paths => Some(Category::Paths),
+            Self::Walls => Some(Category::Walls),
+            Self::Portals => Some(Category::Portals),
+            Self::Terrain => Some(Category::Terrain),
+            Self::Lights => Some(Category::Lights),
+            Self::Texts => None,
         }
     }
 }
@@ -86,6 +89,7 @@ impl From<List> for Kind {
             List::Paths => Self::Paths,
             List::Walls => Self::Walls,
             List::Lights => Self::Lights,
+            List::Texts => Self::Texts,
         }
     }
 }
@@ -149,6 +153,8 @@ pub struct Brush {
     pub portal: PortalStyle,
     pub terrain: TerrainStyle,
     pub light: LightStyle,
+    /// Kept in the settings.
+    pub text: TextStyle,
 }
 
 impl Brush {
@@ -177,6 +183,7 @@ impl Brush {
             portal: PortalStyle { closed: true, flip: false, width: OPENING },
             terrain: TerrainStyle::default(),
             light: LightStyle::new(map),
+            text: TextStyle::default(),
         }
     }
 
@@ -190,7 +197,9 @@ impl Brush {
         let list = match self.kind() {
             Kind::Paths => List::Paths,
             Kind::Walls => List::Walls,
-            Kind::Objects | Kind::Portals | Kind::Terrain | Kind::Lights => return None,
+            Kind::Objects | Kind::Portals | Kind::Terrain | Kind::Lights | Kind::Texts => {
+                return None
+            }
         };
         let style = LineStyle { layer: self.layer, ..self.line.clone() };
         Some(NewLine { list, texture: self.texture.clone()?, points, closed, style })
@@ -296,6 +305,7 @@ impl Session {
         tag: Option<&str>,
     ) -> Choices {
         let Some(library) = self.shared.workspace.library() else { return Choices::default() };
+        let Some(category) = kind.category() else { return Choices::default() };
         let settings = self.shared.workspace.settings();
         let only = match scope {
             Scope::All => None,
@@ -304,11 +314,7 @@ impl Session {
             Scope::Favorites => Some(settings.favorite_objects()),
         };
         let (pack, tag) = (pack.map(str::to_owned), tag.map(str::to_owned));
-        browse::textures(
-            &library,
-            kind.category(),
-            &Query { search: search.to_owned(), pack, tag, only },
-        )
+        browse::textures(&library, category, &Query { search: search.to_owned(), pack, tag, only })
     }
 
     fn textures_of_map(&self, kind: Kind) -> Vec<TextureRef> {
@@ -341,7 +347,8 @@ impl Session {
 
     pub fn brush(&self) -> Brush {
         let known = lock(&self.shared.state).editing.brush.clone();
-        known.unwrap_or_else(|| Brush::new(&self.shared.map()))
+        let brush = known.unwrap_or_else(|| Brush::new(&self.shared.map()));
+        Brush { text: self.shared.workspace.settings().text(), ..brush }
     }
 
     /// Changes everything but the texture.
@@ -370,6 +377,7 @@ impl Session {
         let width = (brush.portal.width / 2.0).clamp(*RADII.start(), *RADII.end()) * 2.0;
         let portal = PortalStyle { width, ..brush.portal };
         let Some(terrain) = brush.terrain.clamped() else { return };
+        self.shared.workspace.settings().set_text(&brush.text);
         let light = LightStyle {
             range: brush.light.range.clamp(*LIGHT_RANGES.start(), *LIGHT_RANGES.end()),
             intensity: brush
@@ -508,7 +516,7 @@ impl Session {
         match self.brush().kind() {
             Kind::Paths | Kind::Walls => return self.add_point(at),
             Kind::Portals => return self.place_portal(),
-            Kind::Terrain => return false,
+            Kind::Terrain | Kind::Texts => return false,
             Kind::Lights => return self.place_light(),
             Kind::Objects => {}
         }

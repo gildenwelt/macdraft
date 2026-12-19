@@ -23,6 +23,17 @@ const SUPPLEMENTS: [&str; 4] =
 /// Lines per curve.
 const CURVE_STEPS: u32 = 8;
 
+/// One installed font, named in English as maps name it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FontFace {
+    pub family: String,
+    pub style: String,
+    /// The family, followed by the style unless that is "Regular".
+    pub name: String,
+    /// The name by which the system knows it.
+    pub post_script: String,
+}
+
 pub struct Fonts {
     database: Database,
     /// The name consists of family and style, without the style "Regular".
@@ -74,6 +85,44 @@ impl Fonts {
         let supplements = SUPPLEMENTS.into_iter().map(Family::Name).chain([Family::SansSerif]);
         replacements.extend(supplements.filter_map(find));
         Self { database, names, replacements }
+    }
+
+    /// Every font once, by family and style.
+    pub fn faces(&self) -> Vec<FontFace> {
+        let mut faces: Vec<FontFace> = self
+            .database
+            .faces()
+            .filter_map(|info| {
+                let found = self.database.with_face_data(info.id, |data, index| {
+                    let face = Face::parse(data, index).ok()?;
+                    let family = english(&face, name_id::TYPOGRAPHIC_FAMILY)
+                        .or_else(|| english(&face, name_id::FAMILY))?;
+                    let style = english(&face, name_id::TYPOGRAPHIC_SUBFAMILY)
+                        .or_else(|| english(&face, name_id::SUBFAMILY))
+                        .unwrap_or_else(|| "Regular".to_owned());
+                    let name = if style == "Regular" {
+                        family.clone()
+                    } else {
+                        format!("{family} {style}")
+                    };
+                    let post_script = info.post_script_name.clone();
+                    Some(FontFace { family, style, name, post_script })
+                });
+                found.flatten()
+            })
+            .collect();
+        faces.sort_by_key(|face| {
+            (face.family.to_lowercase(), face.style != "Regular", face.style.clone())
+        });
+        faces.dedup_by(|a, b| a.name == b.name);
+        faces
+    }
+
+    /// Names of all fonts, as maps name them, sorted.
+    pub fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.names.keys().cloned().collect();
+        names.sort_by_key(|name| name.to_lowercase());
+        names
     }
 
     pub fn shape(&self, font: &str, text: &str) -> TextShape {
@@ -158,6 +207,16 @@ fn full_names(face: &Face) -> Vec<String> {
         })
     });
     names.collect()
+}
+
+/// The name in American English, or else the first one that can be read.
+fn english(face: &Face, id: u16) -> Option<String> {
+    let names: Vec<_> = face.names().into_iter().filter(|name| name.name_id == id).collect();
+    let is_english = |name: &&ttf_parser::name::Name| {
+        name.language() == ttf_parser::Language::English_UnitedStates
+    };
+    let english = names.iter().filter(is_english).find_map(|name| name.to_string());
+    english.or_else(|| names.iter().find_map(|name| name.to_string()))
 }
 
 fn kerning(face: &Face, left: GlyphId, right: GlyphId) -> f64 {

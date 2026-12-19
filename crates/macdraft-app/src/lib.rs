@@ -10,6 +10,7 @@ mod settings;
 mod terrain;
 mod view;
 mod workspace;
+mod writing;
 
 pub use editing::{Chosen, ChosenPortal, Grip};
 pub use export_job::{ExportJob, ExportRequest, ExportState, LevelExport};
@@ -23,3 +24,4 @@ pub use settings::{
 pub use terrain::{TerrainInfo, TerrainSlotInfo, TerrainStyle};
 pub use view::View;
 pub use workspace::{PackInfo, PackStatus, Workspace};
+pub use writing::TextField;

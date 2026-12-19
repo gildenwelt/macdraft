@@ -39,6 +39,8 @@ final class CanvasView: NSView {
     /// Paints where the pointer stays while it is pressed (REQ-025).
     private var holding: Timer?
     private var observers: [NSObjectProtocol] = []
+    /// The field in which a text is typed.
+    private var textInput: NSTextField?
 
     private var density: CGFloat { window?.backingScaleFactor ?? 1 }
 
@@ -249,7 +251,7 @@ final class CanvasView: NSView {
                 case .objects: brush.scale = scaled(brush.scale * 100) / 100
                 case .paths: brush.width = scaled(brush.width * 100) / 100
                 case .lights: brush.lightRange = scaled(brush.lightRange * 10) / 10
-                case .walls, .portals, .terrain: break
+                case .walls, .portals, .terrain, .texts: break
                 }
             }
         } else {
@@ -307,6 +309,11 @@ final class CanvasView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        if textInput != nil {
+            // A click beside the field keeps what was typed.
+            closeText(keep: true)
+            return
+        }
         window?.makeFirstResponder(self)
         if isSpaceDown {
             NSCursor.closedHand.set()
@@ -319,6 +326,20 @@ final class CanvasView: NSView {
             isEditing = true
             session.press(x: at.x, y: at.y, extend: false)
             startHolding()
+        } else if model.isWriting && !model.isPlacing {
+            // As in the original: a text is chosen and moved, typed in after a double-click, and
+            // a click beside all texts writes a new one.
+            let at = pixel(event)
+            let extend = event.modifierFlags.contains(.shift)
+            if event.clickCount == 2 && openText(at: at, create: false) {
+                return
+            }
+            if extend || session.textAt(x: at.x, y: at.y) {
+                isEditing = true
+                session.press(x: at.x, y: at.y, extend: extend)
+            } else {
+                openText(at: at, create: true)
+            }
         } else if model.isPlacing {
             let at = pixel(event)
             if event.clickCount > 1 && model.brush.kind != .objects {
@@ -330,6 +351,9 @@ final class CanvasView: NSView {
         } else {
             let at = pixel(event)
             if event.clickCount == 2 && !event.modifierFlags.contains(.shift) {
+                if openText(at: at, create: false) {
+                    return
+                }
                 model.edit { $0.openPoints(x: at.x, y: at.y) }
                 // A new point can be moved at once, but a press beside it would let go of it.
                 if model.selection.showsPoints && session.grip(x: at.x, y: at.y) != .point {
@@ -411,6 +435,66 @@ final class CanvasView: NSView {
         }
     }
 
+    // MARK: Texts (REQ-028)
+
+    /// Opens a field for typing at a point: for the text there, or a new one. Returns whether it
+    /// is open.
+    @discardableResult
+    private func openText(at: CGPoint, create: Bool) -> Bool {
+        guard let field = session.openText(x: at.x, y: at.y, create: create) else { return false }
+        let size = max(field.size / density, 6)
+        let font = Self.font(named: field.font, size: size)
+        let input = NSTextField(string: field.content)
+        input.font = font
+        input.isBordered = false
+        input.drawsBackground = true
+        input.backgroundColor = NSColor.textBackgroundColor.withAlphaComponent(0.85)
+        input.usesSingleLineMode = true
+        input.cell?.isScrollable = true
+        input.cell?.wraps = false
+        input.delegate = self
+        let height = ceil(font.ascender - font.descender + font.leading) + 4
+        let width = max(size * 10, 160)
+        input.frame = NSRect(x: field.x / density, y: field.y / density, width: width, height: height)
+        addSubview(input)
+        textInput = input
+        window?.makeFirstResponder(input)
+        return true
+    }
+
+    /// Closes the field, and puts what was typed into the map if `keep`.
+    fileprivate func closeText(keep: Bool) {
+        guard let input = textInput else { return }
+        textInput = nil
+        let content = input.stringValue
+        input.delegate = nil
+        input.removeFromSuperview()
+        window?.makeFirstResponder(self)
+        if keep {
+            model.edit { $0.finishText(content: content) }
+        } else {
+            session.cancelText()
+        }
+    }
+
+    /// The font as maps name it: its family and style. The system font if it is not installed.
+    private static func font(named name: String, size: CGFloat) -> NSFont {
+        if let font = NSFont(name: name, size: size) {
+            return font
+        }
+        let manager = NSFontManager.shared
+        for family in manager.availableFontFamilies where name.hasPrefix(family) {
+            let style = name.dropFirst(family.count).trimmingCharacters(in: .whitespaces)
+            let members = manager.availableMembers(ofFontFamily: family) ?? []
+            let wanted = style.isEmpty ? "regular" : style.lowercased()
+            let member = members.first { ($0[1] as? String)?.lowercased() == wanted } ?? members.first
+            if let postScript = member?[0] as? String, let font = NSFont(name: postScript, size: size) {
+                return font
+            }
+        }
+        return NSFont.systemFont(ofSize: size)
+    }
+
     // MARK: Keyboard
 
     private static let space: UInt16 = 49
@@ -482,5 +566,25 @@ final class CanvasView: NSView {
 extension CanvasView: NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         item.action == #selector(delete(_:)) ? model.canEdit : !model.isChoosing
+    }
+}
+
+extension CanvasView: NSTextFieldDelegate {
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)):
+            closeText(keep: true)
+            return true
+        case #selector(NSResponder.cancelOperation(_:)):
+            closeText(keep: false)
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// The field has lost the keyboard.
+    func controlTextDidEndEditing(_ notification: Notification) {
+        closeText(keep: true)
     }
 }
