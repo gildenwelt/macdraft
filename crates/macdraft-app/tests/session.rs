@@ -9,8 +9,8 @@ use macdraft_app::{
     back_up, backup_file, Brush, ExportJob, ExportRequest, ExportState, Grip, Kind, LevelExport,
     Output, Phase, Scope, Session, Settings, Status, Workspace,
 };
-use macdraft_core::edit::Order;
 use macdraft_core::edit::{LineStyle, PortalProperty, Property, TerrainSwitch};
+use macdraft_core::edit::{Order, LIGHT_SHAPES};
 use macdraft_core::map::MapFile;
 use macdraft_core::texture::TextureRef;
 use macdraft_core::variant::{Color, Vec2};
@@ -1311,5 +1311,53 @@ fn terrain_is_painted_in_one_step() {
     assert!(session.set_terrain_transition(0.3));
     assert!((session.terrain().unwrap().transition - 0.3).abs() < 1e-6);
     assert!(session.undo());
+    assert_eq!(session.text().unwrap(), original);
+}
+
+#[test]
+fn lights_are_placed_chosen_and_changed() {
+    let (_folder, workspace, session, _picture) = editable();
+    let original = session.text().unwrap();
+    for shape in LIGHT_SHAPES {
+        let preview = workspace.texture_preview(&TextureRef::new(shape)).unwrap();
+        assert!(preview.starts_with(b"\x89PNG"), "drawn by macDraft");
+    }
+    let shapes = session.textures(Kind::Lights, Scope::All, "", None, None).textures;
+    let shapes: Vec<&str> = shapes.iter().map(|choice| choice.texture.path()).collect();
+    assert_eq!(shapes, LIGHT_SHAPES);
+
+    session.start_placing(TextureRef::new(LIGHT_SHAPES[1]));
+    let mut brush = session.brush();
+    brush.light.range = 50.0;
+    session.set_brush(brush);
+    assert_eq!(session.brush().light.range, 20.0, "within what the original offers");
+    assert!(session.place(at(30.0, 34.0), false));
+    assert!(!session.place(at(300.0, 34.0), false), "outside of the map");
+    let text = session.text().unwrap();
+    assert!(text.contains("\"position\": \"Vector2( 128, 128 )\""), "snapped");
+    assert!(text.contains("\"range\": 20") && text.contains(LIGHT_SHAPES[1]));
+
+    assert!(session.stop_placing());
+    session.show_lights(true);
+    session.press(at(32.0, 32.0), false);
+    assert!(!session.release());
+    let chosen = session.chosen();
+    assert_eq!((chosen.lights, chosen.count, chosen.range), (1, 1, Some(20.0)));
+    assert!(session.set_property(&Property::Range(2.5)));
+    assert!(session.set_property(&Property::Intensity(2.0)));
+    assert_eq!((session.chosen().range, session.chosen().intensity), (Some(2.5), Some(2.0)));
+    session.press(at(32.0, 32.0), false);
+    session.drag(at(40.0, 50.0), false, false);
+    session.drag(at(96.0, 32.0), false, false);
+    assert!(session.release());
+    assert!(session.text().unwrap().contains("\"position\": \"Vector2( 384, 128 )\""));
+
+    // Only the window is lit.
+    let before = session.status().composition;
+    session.force_lighting(true);
+    assert_eq!(session.status().composition, before);
+    for _ in 0..4 {
+        assert!(session.undo());
+    }
     assert_eq!(session.text().unwrap(), original);
 }

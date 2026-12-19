@@ -1,5 +1,5 @@
-//! Finding new objects, paths, walls and doors, and placing them with the pointer (REQ-020,
-//! REQ-021, REQ-023, REQ-024). What is at the pointer is part of the picture only. A click puts an
+//! Finding new objects, paths, walls, doors and lights, and placing them with the pointer (REQ-020,
+//! REQ-021, REQ-023, REQ-024, REQ-027). What is at the pointer is part of the picture only. A click puts an
 //! object or a door into the map, or adds a point to a line.
 
 use std::cmp::Reverse;
@@ -7,10 +7,13 @@ use std::collections::HashMap;
 
 use macdraft_core::browse::{self, Query};
 use macdraft_core::edit::{
-    self, Edit, Editor, LineStyle, NewLine, NewObject, NewPortal, Spot, NO_TEXTURE, RADII, WIDTHS,
+    self, Edit, Editor, LineStyle, NewLight, NewLine, NewObject, NewPortal, Spot,
+    LIGHT_INTENSITIES, LIGHT_RANGES, NO_TEXTURE, RADII, WIDTHS,
 };
 use macdraft_core::library::Library;
-use macdraft_core::map::{is_portal, Joint, Level, List, MapFile, Object, Placement, PortalPlace};
+use macdraft_core::map::{
+    is_portal, Joint, Level, Light, List, MapFile, Object, Placement, PortalPlace,
+};
 use macdraft_core::pack::Category;
 use macdraft_core::replace::Choices;
 use macdraft_core::scene::{Assets as _, CELL};
@@ -48,6 +51,7 @@ pub enum Kind {
     Portals,
     /// Only for finding textures: terrain is painted, not placed.
     Terrain,
+    Lights,
 }
 
 impl Kind {
@@ -58,6 +62,7 @@ impl Kind {
         match List::of(texture) {
             Some(List::Paths) => Self::Paths,
             Some(List::Walls) => Self::Walls,
+            Some(List::Lights) => Self::Lights,
             _ => Self::Objects,
         }
     }
@@ -69,6 +74,7 @@ impl Kind {
             Self::Walls => Category::Walls,
             Self::Portals => Category::Portals,
             Self::Terrain => Category::Terrain,
+            Self::Lights => Category::Lights,
         }
     }
 }
@@ -79,6 +85,7 @@ impl From<List> for Kind {
             List::Objects => Self::Objects,
             List::Paths => Self::Paths,
             List::Walls => Self::Walls,
+            List::Lights => Self::Lights,
         }
     }
 }
@@ -92,6 +99,24 @@ pub struct PortalStyle {
     pub flip: bool,
     /// Of openings, in map units.
     pub width: f64,
+}
+
+/// What new lights look like (REQ-027). Their rotation is that of the brush.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LightStyle {
+    /// In cells.
+    pub range: f64,
+    pub intensity: f64,
+    pub color: Color,
+    pub shadows: bool,
+}
+
+impl LightStyle {
+    fn new(map: &MapFile) -> Self {
+        let usual = NewLight::usual(Vec2::default());
+        let color = map.header.light_colors.first().copied().unwrap_or(usual.color);
+        Self { range: usual.range, intensity: usual.intensity, color, shadows: usual.shadows }
+    }
 }
 
 /// Where to look for objects.
@@ -123,6 +148,7 @@ pub struct Brush {
     pub line: LineStyle,
     pub portal: PortalStyle,
     pub terrain: TerrainStyle,
+    pub light: LightStyle,
 }
 
 impl Brush {
@@ -150,6 +176,7 @@ impl Brush {
             },
             portal: PortalStyle { closed: true, flip: false, width: OPENING },
             terrain: TerrainStyle::default(),
+            light: LightStyle::new(map),
         }
     }
 
@@ -163,7 +190,7 @@ impl Brush {
         let list = match self.kind() {
             Kind::Paths => List::Paths,
             Kind::Walls => List::Walls,
-            Kind::Objects | Kind::Portals | Kind::Terrain => return None,
+            Kind::Objects | Kind::Portals | Kind::Terrain | Kind::Lights => return None,
         };
         let style = LineStyle { layer: self.layer, ..self.line.clone() };
         Some(NewLine { list, texture: self.texture.clone()?, points, closed, style })
@@ -186,6 +213,19 @@ impl Brush {
             shadow: self.shadow,
             color: self.is_colorable.then_some(self.color),
         })
+    }
+
+    /// The light that appears at a position of the map.
+    fn new_light(&self, position: Vec2) -> Option<NewLight> {
+        let texture = self.texture.clone().filter(|_| self.kind() == Kind::Lights)?;
+        let LightStyle { range, intensity, color, shadows } = self.light;
+        let rotation = self.rotation.to_radians();
+        Some(NewLight { texture, position, rotation, range, intensity, color, shadows })
+    }
+
+    /// The light for the picture.
+    pub(crate) fn ghost_light(&self, position: Vec2) -> Option<Light> {
+        self.new_light(position).map(|light| light.light())
     }
 
     /// The object for the picture.
@@ -313,6 +353,8 @@ impl Session {
             brush.line.width,
             brush.line.smoothness,
             brush.portal.width,
+            brush.light.range,
+            brush.light.intensity,
         ];
         if !numbers.iter().all(|number| number.is_finite()) {
             return;
@@ -328,6 +370,14 @@ impl Session {
         let width = (brush.portal.width / 2.0).clamp(*RADII.start(), *RADII.end()) * 2.0;
         let portal = PortalStyle { width, ..brush.portal };
         let Some(terrain) = brush.terrain.clamped() else { return };
+        let light = LightStyle {
+            range: brush.light.range.clamp(*LIGHT_RANGES.start(), *LIGHT_RANGES.end()),
+            intensity: brush
+                .light
+                .intensity
+                .clamp(*LIGHT_INTENSITIES.start(), *LIGHT_INTENSITIES.end()),
+            ..brush.light
+        };
         self.change_brush(Brush {
             texture,
             is_colorable,
@@ -336,6 +386,7 @@ impl Session {
             line,
             portal,
             terrain,
+            light,
             ..brush
         });
     }
@@ -441,7 +492,8 @@ impl Session {
             }
             state.editing.pointer = position;
             // Before its first point there is nothing to see of a line.
-            if kind != Kind::Objects && state.editing.line.is_empty() {
+            let is_line = matches!(kind, Kind::Paths | Kind::Walls);
+            if is_line && state.editing.line.is_empty() {
                 return;
             }
         }
@@ -457,6 +509,7 @@ impl Session {
             Kind::Paths | Kind::Walls => return self.add_point(at),
             Kind::Portals => return self.place_portal(),
             Kind::Terrain => return false,
+            Kind::Lights => return self.place_light(),
             Kind::Objects => {}
         }
         let map = self.shared.map();
@@ -471,6 +524,23 @@ impl Session {
         // The new object is easier to see without another one above it.
         lock(&self.shared.state).editing.pointer = None;
         self.insert(&object.texture, |editor, library| editor.insert(library, &object).0)
+    }
+
+    /// Puts the light at the pointer into the map. Like objects, only inside of it.
+    fn place_light(&self) -> bool {
+        let map = self.shared.map();
+        let position = lock(&self.shared.state).editing.pointer;
+        let size = Vec2::new(f64::from(map.world.width), f64::from(map.world.height)) * CELL;
+        let is_inside = |p: &Vec2| (0.0..=size.x).contains(&p.x) && (0.0..=size.y).contains(&p.y);
+        let Some(light) = position.filter(is_inside).and_then(|p| self.brush().new_light(p)) else {
+            return false;
+        };
+        self.insert(&light.texture, |editor, library| editor.insert_light(library, &light).0)
+    }
+
+    /// Colours that the map offers for lights.
+    pub fn light_palette(&self) -> Vec<Color> {
+        self.shared.map().header.light_colors.clone()
     }
 
     /// Puts the door at the pointer into its wall.

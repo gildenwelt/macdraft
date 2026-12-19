@@ -1,7 +1,8 @@
 import MacDraftCore
 import SwiftUI
 
-/// Shows and changes the chosen objects, paths, walls and doors (REQ-018, REQ-022, REQ-024).
+/// Shows and changes the chosen objects, paths, walls, doors and lights (REQ-018, REQ-022, REQ-024,
+/// REQ-027).
 @MainActor
 struct SelectionInspector: View {
     @ObservedObject var model: MapModel
@@ -15,7 +16,14 @@ struct SelectionInspector: View {
     private var selection: ChosenElements { model.selection }
     private var hasPaths: Bool { selection.paths > 0 }
     private var hasWalls: Bool { selection.walls > 0 }
-    private var hasObjects: Bool { selection.count > selection.paths + selection.walls }
+    private var hasLights: Bool { selection.lights > 0 }
+    private var hasObjects: Bool {
+        selection.count > selection.paths + selection.walls + selection.lights
+    }
+    private var onlyLights: Bool { selection.count == selection.lights }
+
+    /// The kind of texture that all chosen elements can take.
+    private var textureKind: ElementKind? { onlyLights ? .lights : lineKind }
 
     /// Only paths or only walls are chosen.
     private var lineKind: ElementKind? {
@@ -32,7 +40,7 @@ struct SelectionInspector: View {
             ContentUnavailableView(
                 "Nothing selected", systemImage: "cursorarrow",
                 description: Text(
-                    "Click an object, a path, a wall or a door on the map, or drag a frame around several."))
+                    "Click an object, a path, a wall, a door or the middle of a light on the map, or drag a frame around several."))
         } else {
             Form {
                 titleSection
@@ -45,6 +53,9 @@ struct SelectionInspector: View {
                 }
                 if hasWalls {
                     wallSection
+                }
+                if hasLights {
+                    lightSection
                 }
                 if !selection.showsPoints && selection.count > selection.fixed {
                     actionSection
@@ -109,10 +120,10 @@ struct SelectionInspector: View {
                     .truncationMode(.middle)
                     .help(Text(verbatim: texture))
             }
-            if let lineKind {
+            if let textureKind {
                 Button("Other Texture…") { showsTextures = true }
                     .popover(isPresented: $showsTextures, arrowEdge: .leading) {
-                        LineTextures(model: model, kind: lineKind)
+                        LineTextures(model: model, kind: textureKind)
                     }
             }
             if selection.showsPoints {
@@ -171,11 +182,12 @@ struct SelectionInspector: View {
                     }
                 }
             }
-            if hasObjects || hasWalls {
+            if hasObjects || hasWalls || hasLights {
                 Toggle("Shadow", isOn: shadow)
             }
             if selection.isColorable {
-                ColorField(palette: model.palette, color: selection.color) { color in
+                let palette = onlyLights ? model.lightPalette : model.palette
+                ColorField(palette: palette, color: selection.color) { color in
                     model.edit { $0.setColor(color: color) }
                 }
             }
@@ -212,6 +224,25 @@ struct SelectionInspector: View {
                     Text("Various").tag(WallJoint?.none)
                 }
                 jointOptions { Optional($0) }
+            }
+        }
+    }
+
+    private var lightSection: some View {
+        Section {
+            // Several lights with different values start from a usual one.
+            NumberField(title: "Range in cells", value: selection.range ?? 5, digits: 1, step: 0.5) {
+                value in
+                setLight(.range(cells: value))
+            }
+            NumberField(title: "Intensity", value: selection.intensity ?? 1, digits: 1, step: 0.1) {
+                value in
+                setLight(.intensity(strength: value))
+            }
+            NumberField(
+                title: "Angle in degrees", value: selection.lightRotation ?? 0, digits: 1, step: 5
+            ) { value in
+                setLight(.rotation(degrees: value))
             }
         }
     }
@@ -264,6 +295,10 @@ struct SelectionInspector: View {
         model.edit { $0.setProperty(property: property) }
     }
 
+    private func setLight(_ change: LightChange) {
+        model.edit { $0.setLight(change: change) }
+    }
+
     private func place(
         at position: CellPosition? = nil, rotation: Double? = nil, scale: Double? = nil
     ) {
@@ -271,7 +306,7 @@ struct SelectionInspector: View {
     }
 }
 
-/// Another texture for the chosen paths, walls or door.
+/// Another texture for the chosen paths, walls, door or lights.
 @MainActor
 private struct LineTextures: View {
     @ObservedObject var model: MapModel

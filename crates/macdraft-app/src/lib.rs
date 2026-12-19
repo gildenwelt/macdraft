@@ -14,7 +14,7 @@ mod workspace;
 pub use editing::{Chosen, ChosenPortal, Grip};
 pub use export_job::{ExportJob, ExportRequest, ExportState, LevelExport};
 pub use file_names::file_names;
-pub use placing::{Brush, Kind, PortalStyle, Scope};
+pub use placing::{Brush, Kind, LightStyle, PortalStyle, Scope};
 pub use save::{back_up, backup_file};
 pub use session::{LevelName, MapInfo, Output, Performance, Phase, Session, Status};
 pub use settings::{

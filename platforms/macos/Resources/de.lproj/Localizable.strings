@@ -206,7 +206,6 @@
 "Find objects, paths and walls and place them on the map" = "Objekte, Pfade und Wände suchen und auf die Karte setzen";
 "Show and change what is selected" = "Ausgewähltes zeigen und ändern";
 "Nothing selected" = "Nichts ausgewählt";
-"Click an object, a path, a wall or a door on the map, or drag a frame around several." = "Klicke ein Objekt, einen Pfad, eine Wand oder eine Tür auf der Karte an oder ziehe einen Rahmen um mehrere.";
 "%lld elements selected" = "%lld Elemente ausgewählt";
 "Kind" = "Art";
 "Objects" = "Objekte";
@@ -289,3 +288,9 @@
 "The size %lld × %lld can be chosen under this name." = "Die Größe %lld × %lld lässt sich unter diesem Namen wählen.";
 "Wall Shadows" = "Schatten von Wänden";
 "Width" = "Breite";
+"Click an object, a path, a wall, a door or the middle of a light on the map, or drag a frame around several." = "Klicke ein Objekt, einen Pfad, eine Wand, eine Tür oder die Mitte eines Lichts auf der Karte an oder ziehe einen Rahmen um mehrere.";
+"Casts Shadows" = "Wirft Schatten";
+"Click to place. Control and the mouse wheel change the range, Option and the wheel the angle." = "Klicke zum Setzen. Control und das Mausrad ändern die Reichweite, Option und das Mausrad den Winkel.";
+"Intensity" = "Stärke des Lichts";
+"Lights" = "Lichter";
+"Range in cells" = "Reichweite in Zellen";

@@ -206,7 +206,6 @@
 "Find objects, paths and walls and place them on the map" = "Find objects, paths and walls and place them on the map";
 "Show and change what is selected" = "Show and change what is selected";
 "Nothing selected" = "Nothing selected";
-"Click an object, a path, a wall or a door on the map, or drag a frame around several." = "Click an object, a path, a wall or a door on the map, or drag a frame around several.";
 "%lld elements selected" = "%lld elements selected";
 "Kind" = "Kind";
 "Objects" = "Objects";
@@ -289,3 +288,9 @@
 "The size %lld × %lld can be chosen under this name." = "The size %lld × %lld can be chosen under this name.";
 "Wall Shadows" = "Wall Shadows";
 "Width" = "Width";
+"Click an object, a path, a wall, a door or the middle of a light on the map, or drag a frame around several." = "Click an object, a path, a wall, a door or the middle of a light on the map, or drag a frame around several.";
+"Casts Shadows" = "Casts Shadows";
+"Click to place. Control and the mouse wheel change the range, Option and the wheel the angle." = "Click to place. Control and the mouse wheel change the range, Option and the wheel the angle.";
+"Intensity" = "Intensity";
+"Lights" = "Lights";
+"Range in cells" = "Range in cells";

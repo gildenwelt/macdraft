@@ -1,6 +1,6 @@
 //! Elements that can be edited, whatever their kind.
 
-use super::{Common, Level, Object, Path, Portal, Wall, WallKind};
+use super::{Common, Level, Light, Object, Path, Portal, Wall, WallKind};
 use crate::pack::Category;
 use crate::texture::TextureRef;
 
@@ -10,10 +10,11 @@ pub enum List {
     Paths,
     Objects,
     Walls,
+    Lights,
 }
 
 impl List {
-    pub const ALL: [Self; 3] = [Self::Paths, Self::Objects, Self::Walls];
+    pub const ALL: [Self; 4] = [Self::Paths, Self::Objects, Self::Walls, Self::Lights];
 
     /// Name in the file.
     pub fn key(self) -> &'static str {
@@ -21,6 +22,7 @@ impl List {
             Self::Paths => "paths",
             Self::Objects => "objects",
             Self::Walls => "walls",
+            Self::Lights => "lights",
         }
     }
 
@@ -30,6 +32,7 @@ impl List {
             Self::Paths => Category::Paths,
             Self::Objects => Category::Objects,
             Self::Walls => Category::Walls,
+            Self::Lights => Category::Lights,
         }
     }
 
@@ -71,6 +74,7 @@ pub enum Element<'a> {
     Path(&'a Path),
     Object(&'a Object),
     Wall(&'a Wall),
+    Light(&'a Light),
 }
 
 impl<'a> Element<'a> {
@@ -79,6 +83,7 @@ impl<'a> Element<'a> {
             Self::Path(path) => Place::new(List::Paths, path.at),
             Self::Object(object) => Place::new(List::Objects, object.at),
             Self::Wall(wall) => Place::new(List::Walls, wall.at),
+            Self::Light(light) => Place::new(List::Lights, light.at),
         }
     }
 
@@ -87,6 +92,7 @@ impl<'a> Element<'a> {
             Self::Path(path) => &path.common,
             Self::Object(object) => &object.common,
             Self::Wall(wall) => &wall.common,
+            Self::Light(light) => &light.common,
         }
     }
 
@@ -95,6 +101,7 @@ impl<'a> Element<'a> {
             Self::Path(path) => path.texture.as_ref(),
             Self::Object(object) => object.texture.as_ref(),
             Self::Wall(wall) => wall.texture.as_ref(),
+            Self::Light(light) => light.texture.as_ref(),
         }
     }
 
@@ -103,7 +110,7 @@ impl<'a> Element<'a> {
         match self {
             Self::Path(path) => Some(path.layer),
             Self::Object(object) => Some(object.layer),
-            Self::Wall(_) => None,
+            Self::Wall(_) | Self::Light(_) => None,
         }
     }
 
@@ -118,7 +125,8 @@ impl Level {
     pub fn elements(&self) -> impl DoubleEndedIterator<Item = Element<'_>> {
         let paths = self.paths.iter().map(Element::Path);
         let objects = self.objects.iter().map(Element::Object);
-        paths.chain(objects).chain(self.walls.iter().map(Element::Wall))
+        let walls = self.walls.iter().map(Element::Wall);
+        paths.chain(objects).chain(walls).chain(self.lights.iter().map(Element::Light))
     }
 
     pub fn wall(&self, at: usize) -> Option<&Wall> {
@@ -136,6 +144,7 @@ impl Level {
             List::Paths => self.paths.iter().find(|e| e.at == at).map(Element::Path),
             List::Objects => self.objects.iter().find(|e| e.at == at).map(Element::Object),
             List::Walls => self.walls.iter().find(|e| e.at == at).map(Element::Wall),
+            List::Lights => self.lights.iter().find(|e| e.at == at).map(Element::Light),
         }
     }
 }

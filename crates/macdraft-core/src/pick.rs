@@ -1,9 +1,12 @@
-//! Finds elements below the pointer (REQ-018, REQ-022, REQ-024).
+//! Finds elements below the pointer (REQ-018, REQ-022, REQ-024, REQ-027).
 
 use crate::geometry;
 use crate::map::{Element, Level, Object, Path, Place, Portal, PortalPlace, Wall, WallKind};
 use crate::scene::{self, Assets};
 use crate::variant::Vec2;
+
+/// Radius of the mark in the middle of a light, by which it is chosen.
+pub const LIGHT_MARK: f64 = 40.0;
 
 /// Elements that can be chosen.
 pub fn choosable(level: &Level) -> impl DoubleEndedIterator<Item = Element<'_>> {
@@ -11,6 +14,8 @@ pub fn choosable(level: &Level) -> impl DoubleEndedIterator<Item = Element<'_>> 
         let is_visible = match element {
             // Without a texture walls show a placeholder.
             Element::Wall(wall) => wall.texture.is_some(),
+            // Without one a light is soft.
+            Element::Light(_) => true,
             _ => element.texture().is_some_and(|texture| !texture.is_null()),
         };
         is_visible && !element.common().locked
@@ -23,7 +28,19 @@ pub fn outline(element: Element, assets: &dyn Assets) -> (Vec<Vec2>, bool) {
         Element::Path(path) => (path_line(path), path.closed),
         Element::Object(object) => (corners(object, assets).to_vec(), true),
         Element::Wall(wall) => (wall.points.clone(), wall.closed),
+        Element::Light(light) => (circle(light.position, LIGHT_MARK), true),
     }
+}
+
+/// A circle as a polygon.
+pub fn circle(middle: Vec2, radius: f64) -> Vec<Vec2> {
+    let steps = 24;
+    (0..steps)
+        .map(|i| {
+            let angle = std::f64::consts::TAU * f64::from(i) / f64::from(steps);
+            middle + Vec2::new(angle.cos(), angle.sin()) * radius
+        })
+        .collect()
 }
 
 /// Upper left and lower right corner of the area of an element.
@@ -31,6 +48,8 @@ pub fn bounds(element: Element, assets: &dyn Assets) -> Option<(Vec2, Vec2)> {
     let reach = match element {
         Element::Path(path) => path.width / 2.0,
         Element::Object(_) => 0.0,
+        // The frame of a light shows its range.
+        Element::Light(light) => (light.range * scene::CELL - LIGHT_MARK).max(0.0),
         Element::Wall(wall) => wall_height(wall, assets) / 2.0,
     };
     let reach = Vec2::new(reach, reach);
@@ -121,6 +140,8 @@ pub fn at(level: &Level, assets: &dyn Assets, point: Vec2, tolerance: f64) -> Op
     elements.sort_by_key(|element| match element {
         Element::Wall(wall) if wall.kind == WallKind::Building => scene::layer::WALLS,
         Element::Wall(_) => scene::layer::LOW_WALLS,
+        // Their marks lie above everything.
+        Element::Light(_) => i32::MAX,
         _ => element.layer().unwrap_or_default(),
     });
     let is_hit = |element: &Element| match *element {
@@ -134,6 +155,7 @@ pub fn at(level: &Level, assets: &dyn Assets, point: Vec2, tolerance: f64) -> Op
             let widths = vec![wall_height(wall, assets); wall.points.len()];
             is_near(&wall.points, &widths, wall.closed, point, tolerance)
         }
+        Element::Light(light) => (light.position - point).length() <= LIGHT_MARK + tolerance,
     };
     elements.into_iter().rev().find(is_hit).map(|element| element.place())
 }

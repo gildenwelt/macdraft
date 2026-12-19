@@ -17,6 +17,8 @@ final class MapModel: ObservableObject {
     @Published private(set) var edits = 0
     /// Colours that the map offers for objects.
     let palette: [UInt32]
+    /// Colours that the map offers for lights (REQ-027).
+    let lightPalette: [UInt32]
     /// Gives the keyboard to the map.
     var focusMap: (() -> Void)?
     /// Cell below the pointer.
@@ -48,6 +50,7 @@ final class MapModel: ObservableObject {
                 showsLibrary = false
             }
             rememberSidebar()
+            markLights()
         }
     }
     /// New objects next to the map.
@@ -61,6 +64,7 @@ final class MapModel: ObservableObject {
                 stopPainting()
             }
             rememberSidebar()
+            markLights()
         }
     }
     @Published var showsExport = false
@@ -94,6 +98,7 @@ final class MapModel: ObservableObject {
         brush = session.brush()
         terrain = session.terrain()
         palette = session.palette()
+        lightPalette = session.lightPalette()
         let (info, status) = (session.info(), session.status())
         self.info = info
         self.status = status
@@ -107,6 +112,17 @@ final class MapModel: ObservableObject {
         case .selection: showsSelection = true
         case .none: break
         }
+        markLights()
+    }
+
+    /// Lights are marked while they can be chosen or placed.
+    private func markLights() {
+        session.showLights(shown: showsLibrary || showsSelection)
+    }
+
+    /// Shows the level lit while lights are being placed, whatever the composition says.
+    func forceLighting(_ forced: Bool) {
+        session.forceLighting(forced: forced)
     }
 
     /// After the undo manager has finished with a step.

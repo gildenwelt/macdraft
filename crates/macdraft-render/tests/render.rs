@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use image::{ImageFormat, Rgba, RgbaImage};
-use macdraft_core::edit::{self, Editor, NewPortal, TerrainBrush, TerrainWeights};
+use macdraft_core::edit::{self, Editor, NewLight, NewPortal, TerrainBrush, TerrainWeights};
 use macdraft_core::library::Library;
 use macdraft_core::map::{MapFile, NewMap};
 use macdraft_core::scene::{Scene, SceneOptions};
@@ -1149,6 +1149,25 @@ fn lights_add_up() {
         assert_pixel(&image, (96 - 46, 64 - 46), DARK);
         assert_same(&settled(renderer, &WINDOW), &image);
     });
+}
+
+#[test]
+fn a_placed_light_shines_where_it_was_placed() {
+    let fixture = Fixture::new();
+    let mut map = MapFile::from_bytes(night(json!([])).to_string().as_bytes()).unwrap();
+    for shape in edit::LIGHT_SHAPES {
+        let light = NewLight {
+            texture: TextureRef::new(shape),
+            range: 2.0,
+            ..NewLight::usual(Vec2::new(128.0, 256.0))
+        };
+        let (edit, _) = Editor::new(&map, 0).unwrap().insert_light(&Library::default(), &light);
+        assert!(map.apply(&edit));
+    }
+    let document: Value = serde_json::from_str(&map.to_text()).unwrap();
+    let image = fixture.draw(&document);
+    assert!(image.get_pixel(32, 64).0[1] > 100, "lit where it was placed");
+    assert_pixel(&image, (170, 64), DARK);
 }
 
 #[test]

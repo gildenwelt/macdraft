@@ -2,9 +2,9 @@ import AppKit
 import MacDraftCore
 import SwiftUI
 
-/// Finds objects, paths, walls, doors and terrain in the packs (REQ-020, REQ-023, REQ-024,
-/// REQ-025). A click on an object or door puts it at the pointer, a click on a path or wall starts to
-/// draw, a click on terrain puts it into the chosen slot.
+/// Finds objects, paths, walls, doors, terrain and lights in the packs (REQ-020, REQ-023, REQ-024,
+/// REQ-025, REQ-027). A click on an object, door or light puts it at the pointer, a click on a path
+/// or wall starts to draw, a click on terrain puts it into the chosen slot.
 @MainActor
 struct ObjectLibrary: View {
     @ObservedObject var model: MapModel
@@ -68,7 +68,10 @@ struct ObjectLibrary: View {
             tag = nil
             model.stopPlacing()
             model.stopPainting()
+            model.forceLighting(kind == .lights)
         }
+        .onAppear { model.forceLighting(kind == .lights) }
+        .onDisappear { model.forceLighting(false) }
         .task(id: request) { await load(request) }
     }
 
@@ -80,6 +83,7 @@ struct ObjectLibrary: View {
                 Text("Walls").tag(ElementKind.walls)
                 Text("Doors").tag(ElementKind.portals)
                 Text("Terrain").tag(ElementKind.terrain)
+                Text("Lights").tag(ElementKind.lights)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -323,6 +327,7 @@ private struct BrushControls: View {
             case .walls: wallControls
             case .portals: portalControls
             case .terrain: terrainControls
+            case .lights: lightControls
             }
             if kind != .terrain {
                 Toggle("Snap to Grid", isOn: $library.snaps)
@@ -400,6 +405,22 @@ private struct BrushControls: View {
         }
     }
 
+    @ViewBuilder private var lightControls: some View {
+        NumberField(title: "Range in cells", value: brush.lightRange, digits: 1, step: 0.5) { value in
+            model.changeBrush { $0.lightRange = value }
+        }
+        NumberField(title: "Intensity", value: brush.lightIntensity, digits: 1, step: 0.1) { value in
+            model.changeBrush { $0.lightIntensity = value }
+        }
+        NumberField(title: "Angle in degrees", value: brush.rotation, digits: 1, step: 5) { value in
+            model.changeBrush { $0.rotation = value }
+        }
+        Toggle("Casts Shadows", isOn: value(\.lightShadows))
+        ColorField(palette: model.lightPalette, color: brush.lightColor) { color in
+            model.changeBrush { $0.lightColor = color }
+        }
+    }
+
     @ViewBuilder private var terrainControls: some View {
         NumberField(title: "Brush size in cells", value: brush.terrainSize, digits: 0, step: 1) {
             value in
@@ -444,6 +465,10 @@ private struct BrushControls: View {
             )
         case .portals:
             Text("Point at a wall and click to place. F turns it around.")
+        case .lights:
+            Text(
+                "Click to place. Control and the mouse wheel change the range, Option and the wheel the angle."
+            )
         case .paths, .walls, .terrain:
             Text(
                 "Each click adds a point. Double-click or Return finishes, a click on the first point closes, Delete removes the last point."

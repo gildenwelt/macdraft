@@ -78,6 +78,7 @@ pub enum ElementKind {
     Portals,
     /// Only for finding textures: terrain is painted.
     Terrain,
+    Lights,
 }
 
 impl From<Kind> for ElementKind {
@@ -88,6 +89,7 @@ impl From<Kind> for ElementKind {
             Kind::Walls => Self::Walls,
             Kind::Portals => Self::Portals,
             Kind::Terrain => Self::Terrain,
+            Kind::Lights => Self::Lights,
         }
     }
 }
@@ -100,6 +102,7 @@ impl From<ElementKind> for Kind {
             ElementKind::Walls => Self::Walls,
             ElementKind::Portals => Self::Portals,
             ElementKind::Terrain => Self::Terrain,
+            ElementKind::Lights => Self::Lights,
         }
     }
 }
@@ -121,6 +124,24 @@ impl From<PortalChange> for PortalProperty {
             PortalChange::Closed { on } => Self::Closed(on),
             PortalChange::Flip { on } => Self::Flip(on),
             PortalChange::Width { cells } => Self::Radius(cells * CELL / 2.0),
+        }
+    }
+}
+
+/// A value of the chosen lights (REQ-027).
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum LightChange {
+    Range { cells: f64 },
+    Intensity { strength: f64 },
+    Rotation { degrees: f64 },
+}
+
+impl From<LightChange> for Property {
+    fn from(change: LightChange) -> Self {
+        match change {
+            LightChange::Range { cells } => Self::Range(cells),
+            LightChange::Intensity { strength } => Self::Intensity(strength),
+            LightChange::Rotation { degrees } => Self::Rotation(degrees.to_radians()),
         }
     }
 }
@@ -206,6 +227,7 @@ pub struct ChosenElements {
     pub count: u64,
     pub paths: u64,
     pub walls: u64,
+    pub lights: u64,
     /// Walls of buildings, whose shape cannot be changed.
     pub fixed: u64,
     /// The points of the chosen path or wall can be changed.
@@ -234,6 +256,11 @@ pub struct ChosenElements {
     pub closed: Option<bool>,
     /// Of walls.
     pub joint: Option<WallJoint>,
+    /// Of lights, in cells.
+    pub range: Option<f64>,
+    pub intensity: Option<f64>,
+    /// Of lights, in degrees.
+    pub light_rotation: Option<f64>,
     /// The chosen door, if it is chosen. Nothing else is chosen then.
     pub portal: Option<ChosenPortal>,
 }
@@ -288,6 +315,12 @@ pub struct Brush {
     pub terrain_size: f64,
     /// Share of the way to the slot per second, in the middle of the brush.
     pub terrain_strength: f64,
+    /// Of new lights, in cells.
+    pub light_range: f64,
+    pub light_intensity: f64,
+    /// As AARRGGBB.
+    pub light_color: u32,
+    pub light_shadows: bool,
 }
 
 /// What is shown next to a map (REQ-014).
@@ -1350,6 +1383,7 @@ impl MapSession {
             count: chosen.count as u64,
             paths: chosen.paths as u64,
             walls: chosen.walls as u64,
+            lights: chosen.lights as u64,
             fixed: chosen.fixed as u64,
             shows_points: chosen.shows_points,
             texture: chosen.texture.map(|texture| texture.path().to_owned()),
@@ -1369,6 +1403,9 @@ impl MapSession {
             shrink: chosen.shrink,
             closed: chosen.closed,
             joint: chosen.joint.map(WallJoint::from),
+            range: chosen.range,
+            intensity: chosen.intensity,
+            light_rotation: chosen.light_rotation,
             portal: chosen.portal.map(|portal| ChosenPortal {
                 texture: portal.texture.map(|texture| texture.path().to_owned()),
                 closed: portal.closed,
@@ -1423,6 +1460,21 @@ impl MapSession {
     /// Changes the chosen paths and walls that have this property.
     pub fn set_property(&self, property: LineProperty) -> bool {
         self.session.set_property(&property.into())
+    }
+
+    /// Changes the chosen lights.
+    pub fn set_light(&self, change: LightChange) -> bool {
+        self.session.set_property(&change.into())
+    }
+
+    /// Marks lights while they can be chosen or placed (REQ-027).
+    pub fn show_lights(&self, shown: bool) {
+        self.session.show_lights(shown);
+    }
+
+    /// Shows the level lit in the window, not in exports, while lights are being placed.
+    pub fn force_lighting(&self, forced: bool) {
+        self.session.force_lighting(forced);
     }
 
     /// The terrain of the shown level, if it has one.
@@ -1526,6 +1578,11 @@ impl MapSession {
         self.session.palette().into_iter().map(number_of).collect()
     }
 
+    /// Colours that the map offers for lights, as AARRGGBB.
+    pub fn light_palette(&self) -> Vec<u32> {
+        self.session.light_palette().into_iter().map(number_of).collect()
+    }
+
     pub fn brush(&self) -> Brush {
         let brush = self.session.brush();
         Brush {
@@ -1552,6 +1609,10 @@ impl MapSession {
             opening_width: brush.portal.width / CELL,
             terrain_size: brush.terrain.size,
             terrain_strength: brush.terrain.strength,
+            light_range: brush.light.range,
+            light_intensity: brush.light.intensity,
+            light_color: number_of(brush.light.color),
+            light_shadows: brush.light.shadows,
         }
     }
 
@@ -1586,6 +1647,12 @@ impl MapSession {
             terrain: macdraft_app::TerrainStyle {
                 size: brush.terrain_size,
                 strength: brush.terrain_strength,
+            },
+            light: macdraft_app::LightStyle {
+                range: brush.light_range,
+                intensity: brush.light_intensity,
+                color: color_of(brush.light_color),
+                shadows: brush.light_shadows,
             },
         });
     }

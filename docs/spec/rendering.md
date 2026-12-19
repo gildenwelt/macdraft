@@ -228,6 +228,8 @@ Walls are lit up to their centre line.
 Procedure: [DEC-022](../decisions/022-light-as-visible-area.md).
 
 Lighting can be switched off for each level, see [REQ-007](../requirements/007-grid-and-lighting.md).
+While lights are being placed, the window shows the level lit, whatever that switch says; exports follow the switch ([REQ-027](../requirements/027-place-and-edit-lights.md)).
+The marks of lights, a small circle in the middle and a ring for the range, are drawn with the other marks of the window and never appear in an export.
 
 ## 5. Helper textures
 

@@ -1,12 +1,16 @@
-//! Finds objects, paths and walls in the packs (REQ-020, REQ-023).
+//! Finds objects, paths, walls and lights in the packs (REQ-020, REQ-023, REQ-027).
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
+use crate::edit::LIGHT_SHAPES;
 use crate::library::Library;
 use crate::pack::{Category, Pack};
 use crate::replace::{Choice, Choices};
-use crate::texture::TextureRef;
+use crate::texture::{Source, TextureRef};
+
+/// What the shapes of lights that macDraft draws itself show as their pack.
+pub const BUILT_IN: &str = "Built in";
 
 /// What the user is looking for. Everything has to apply.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -67,10 +71,21 @@ pub fn textures(library: &Library, kind: Category, query: &Query) -> Choices {
         fitting.map(|(_, pack)| (pack.id().to_owned(), pack.description.name.clone())).collect();
     let is_wanted = |pack: &Pack| query.pack.as_deref().is_none_or(|id| id == pack.id());
     let mut choices = Choices { packs: names, ..Choices::default() };
+    // The shapes of lights need no pack, and come first.
+    let built_in = |texture: &TextureRef| {
+        let is_shape = kind == Category::Lights && LIGHT_SHAPES.contains(&texture.path());
+        let fits = query.pack.is_none() && query.tag.is_none();
+        (is_shape && fits && words.fit(texture, &BUILT_IN.to_lowercase()))
+            .then(|| Choice { texture: texture.clone(), pack: BUILT_IN.into() })
+    };
 
     if let Some(only) = &query.only {
         let of_kind = |t: &&TextureRef| t.inner().and_then(Category::of) == Some(kind);
         for texture in only.iter().filter(of_kind) {
+            if matches!(texture.source(), Source::BuiltIn) {
+                choices.textures.extend(built_in(texture));
+                continue;
+            }
             let Ok(pack) = library.resolve(texture, None) else {
                 choices.unavailable += 1;
                 continue;
@@ -87,6 +102,8 @@ pub fn textures(library: &Library, kind: Category, query: &Query) -> Choices {
         return choices;
     }
 
+    let shapes = LIGHT_SHAPES.map(TextureRef::new);
+    choices.textures.extend(shapes.iter().filter_map(built_in));
     let mut known = Known::new(library);
     for (lower_name, pack) in packs.iter().filter(|(_, pack)| is_wanted(pack)) {
         let name: Arc<str> = pack.description.name.as_str().into();

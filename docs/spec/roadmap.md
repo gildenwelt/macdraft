@@ -71,6 +71,10 @@ Criteria for all steps:
 
 Buildings, caves, water, materials, patterns, lights, roofs, texts, scatter, prefabs, tags, trace image, map size, Universal VTT, JPEG, pack creation, map wizard.
 
+It is built in steps:
+
+- **M6a Lights:** place from the library, choose, move, change, marks, lit while placing: REQ-027.
+
 ## Feature coverage
 
 | Feature of the original | Milestone |

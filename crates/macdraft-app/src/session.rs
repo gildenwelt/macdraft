@@ -176,6 +176,8 @@ pub(crate) struct State {
     close: bool,
     /// The drawing thread has ended.
     is_finished: bool,
+    /// Lights are being placed: the window shows them, whatever the composition says (REQ-027).
+    is_lighting_forced: bool,
 }
 
 pub(crate) struct Shared {
@@ -256,6 +258,7 @@ impl Session {
             gaps: HashMap::new(),
             preparation: 0,
             is_updating: false,
+            is_lighting_forced: false,
             is_outdated: false,
             prepared: None,
             attach: None,
@@ -596,6 +599,16 @@ impl Session {
 
     pub fn set_composition(&self, composition: Composition) {
         self.shared.change(|state| state.status.composition = composition.sanitized());
+    }
+
+    /// Shows the level lit in the window, but not in exports, while lights are being placed.
+    pub fn force_lighting(&self, forced: bool) {
+        self.shared.change(|state| state.is_lighting_forced = forced);
+    }
+
+    /// Marks lights while they can be chosen or placed.
+    pub fn show_lights(&self, shown: bool) {
+        self.shared.change(|state| state.editing.shows_lights = shown);
     }
 
     /// Draws again, for example because the window has become visible.
@@ -943,7 +956,8 @@ impl Shared {
                     output = Some(new);
                 }
                 state.redraw = false;
-                let composition = state.status.composition;
+                let mut composition = state.status.composition;
+                composition.light |= state.is_lighting_forced;
                 let marks = state.editing.marks(state.view.scale(), state.density.unwrap_or(1.0));
                 let (prepared, viewport) = (state.prepared.take(), state.viewport());
                 (prepared, viewport, composition, state.is_measuring, marks)

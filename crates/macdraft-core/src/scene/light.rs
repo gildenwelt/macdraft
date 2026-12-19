@@ -143,7 +143,7 @@ fn portal_box(portal: &Portal) -> Vec<Vec2> {
 }
 
 /// The images that the original brings along are calculated instead (DEC-004).
-fn built_in(texture: &TextureRef) -> Option<Falloff> {
+pub(super) fn built_in(texture: &TextureRef) -> Option<Falloff> {
     if !matches!(texture.source(), Source::BuiltIn) {
         return None;
     }

@@ -270,7 +270,14 @@ Most objects are on layer 100.
 
 ### 5.11 `lights` (D)
 
-`position`, `rotation`, `range` (radius in cells), `intensity`, `color`, `texture`, `shadows`.
+`position` (centre), `rotation` (radians), `range` (radius in cells), `intensity`, `color`, `texture`, `shadows`.
+
+The original writes the fields in this order, followed by `node_id`, and `prefab_id` for lights of a group (D).
+Its light tool offers a range from 0.5 to 20 cells in steps of 0.1, at first 5, and an intensity from 0.5 to 3 in steps of 0.1, at first 1 (D).
+New lights cast shadows, have the colour `ffeccd8b` and the shape `res://textures/lights/fragments.png` at first (D).
+The colours offered for lights are the palette `light_colors` of the header (C).
+The built-in shapes are `soft`, `point` and `fragments` in `res://textures/lights/`; packs bring others in `textures/lights/` (D).
+None of the analysed maps contains a light.
 
 ### 5.12 `roofs`
 

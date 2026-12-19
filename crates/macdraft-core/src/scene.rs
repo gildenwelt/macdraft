@@ -131,6 +131,31 @@ pub enum Falloff {
     Fragments,
 }
 
+impl Falloff {
+    /// Of a texture of the original that macDraft draws itself.
+    pub fn of(texture: &TextureRef) -> Option<Self> {
+        light::built_in(texture)
+    }
+
+    /// Strength at a distance from 0 in the middle to 1 at the edge, as the shader draws it.
+    pub fn strength(self, distance: f64) -> f64 {
+        let step = |low: f64, high: f64| {
+            let t = ((distance - low) / (high - low)).clamp(0.0, 1.0);
+            1.0 - t * t * (3.0 - 2.0 * t)
+        };
+        let even = (1.0 - distance).max(0.0);
+        match self {
+            Self::Point => 0.62 * even + 0.38 * step(0.04, 0.25),
+            Self::Fragments => {
+                let steps =
+                    0.18 * step(0.1, 0.22) + 0.2 * step(0.5, 0.56) + 0.12 * step(0.79, 0.85);
+                0.5 * even + steps
+            }
+            Self::Soft | Self::Image => even,
+        }
+    }
+}
+
 /// What a batch is part of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Stage {

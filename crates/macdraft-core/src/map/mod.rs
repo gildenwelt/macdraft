@@ -63,6 +63,8 @@ pub struct Header {
     pub camera_zoom: Option<f64>,
     /// Palette for objects.
     pub object_colors: Vec<Color>,
+    /// Palette for lights.
+    pub light_colors: Vec<Color>,
 }
 
 /// A pack that was enabled for the map. It is not necessarily used.
@@ -243,6 +245,7 @@ fn read_list(document: &Value, level: &mut Level, list: List, context: Context) 
         List::Paths => level.paths = r.list("paths", Path::read),
         List::Objects => level.objects = r.list("objects", Object::read),
         List::Walls => level.walls = r.list("walls", |r| Wall::read(r, context)),
+        List::Lights => level.lights = r.list("lights", Light::read),
     }
 }
 
@@ -286,18 +289,22 @@ impl Header {
                 "path_library_memory",
                 "sharpen_fonts",
             ]);
-            let colors = r.raw("color_palettes").and_then(|p| p.get("object_custom_colors"));
-            let colors = colors.map(<Vec<Color>>::from_json).map(|colors| {
-                colors.unwrap_or_else(|| {
-                    let expected = <Vec<Color>>::EXPECTED;
-                    r.issue("color_palettes", IssueKind::InvalidValue { expected });
-                    Vec::new()
-                })
-            });
+            let palette = |key: &str| {
+                let colors = r.raw("color_palettes").and_then(|p| p.get(key));
+                let colors = colors.map(<Vec<Color>>::from_json).map(|colors| {
+                    colors.unwrap_or_else(|| {
+                        let expected = <Vec<Color>>::EXPECTED;
+                        r.issue("color_palettes", IssueKind::InvalidValue { expected });
+                        Vec::new()
+                    })
+                });
+                colors.unwrap_or_default()
+            };
+            let colors = (palette("object_custom_colors"), palette("light_colors"));
             let camera = (r.opt("camera_position"), r.opt("camera_zoom"));
-            Some((r.or("current_level", 0), camera, colors.unwrap_or_default()))
+            Some((r.or("current_level", 0), camera, colors))
         });
-        let (current_level, (camera_position, camera_zoom), object_colors) =
+        let (current_level, (camera_position, camera_zoom), (object_colors, light_colors)) =
             state.unwrap_or_default();
         Self {
             creation_build: r.opt("creation_build"),
@@ -307,6 +314,7 @@ impl Header {
             camera_position,
             camera_zoom,
             object_colors,
+            light_colors,
         }
     }
 }

@@ -12,7 +12,7 @@ use macdraft_core::library::Library;
 use macdraft_core::map::{BitGrid, MapFile};
 use macdraft_core::pack::PackError;
 use macdraft_core::report;
-use macdraft_core::scene::{Assets, Effect, TextShape};
+use macdraft_core::scene::{Assets, Effect, Falloff, TextShape};
 use macdraft_core::texture::{Source, TextureRef};
 use macdraft_core::variant::Vec2;
 use rayon::prelude::*;
@@ -68,6 +68,23 @@ pub fn thumbnail(bytes: &[u8], side: u32, is_opaque: bool) -> Result<Vec<u8>, Im
         Ok(file.into_inner())
     };
     catch_unwind(AssertUnwindSafe(shrink)).unwrap_or(Err(ImageError::Panic))
+}
+
+/// A picture of a shape of light that macDraft draws itself, on a dark ground, as a PNG file.
+pub fn light_preview(falloff: Falloff, side: u32) -> Result<Vec<u8>, ImageError> {
+    const GROUND: f64 = 32.0;
+    const LIGHT: [f64; 3] = [236.0, 205.0, 139.0];
+    let side = side.clamp(1, 512);
+    let half = f64::from(side) / 2.0;
+    let image = image::RgbaImage::from_fn(side, side, |x, y| {
+        let at = Vec2::new(f64::from(x) + 0.5 - half, f64::from(y) + 0.5 - half);
+        let strength = falloff.strength(at.length() / half);
+        let channel = |light: f64| (GROUND + light * strength).clamp(0.0, 255.0) as u8;
+        image::Rgba([channel(LIGHT[0]), channel(LIGHT[1]), channel(LIGHT[2]), 255])
+    });
+    let mut file = Cursor::new(Vec::new());
+    image.write_to(&mut file, image::ImageFormat::Png)?;
+    Ok(file.into_inner())
 }
 
 /// All images a map can refer to.

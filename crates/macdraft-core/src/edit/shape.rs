@@ -299,6 +299,9 @@ impl Level {
         for wall in self.walls.iter_mut().filter(|e| can_move(Element::Wall(e))) {
             *wall = wall.moved(motion);
         }
+        for light in self.lights.iter_mut().filter(|e| can_move(Element::Light(e))) {
+            *light = light.moved(motion);
+        }
     }
 
     /// Like [`Self::show_moved`] for a single point.

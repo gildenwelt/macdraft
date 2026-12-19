@@ -550,6 +550,8 @@ impl Object {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Light {
+    /// Position in the list of the file. Ids may be missing or used twice.
+    pub at: usize,
     pub common: Common,
     pub position: Vec2,
     pub rotation: f64,
@@ -564,6 +566,7 @@ pub struct Light {
 impl Light {
     pub(super) fn read(r: &Reader) -> Option<Self> {
         Some(Self {
+            at: r.index,
             common: Common::read(r),
             position: r.req("position")?,
             rotation: r.or("rotation", 0.0),

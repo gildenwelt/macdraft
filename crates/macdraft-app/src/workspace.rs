@@ -8,8 +8,9 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use macdraft_core::library::Library;
 use macdraft_core::pack::{Category, Pack};
+use macdraft_core::scene::Falloff;
 use macdraft_core::texture::TextureRef;
-use macdraft_render::{thumbnail, Gpu};
+use macdraft_render::{light_preview, thumbnail, Gpu};
 
 use crate::session::Shared;
 use crate::settings::Settings;
@@ -207,6 +208,10 @@ impl Workspace {
     pub fn texture_preview(&self, texture: &TextureRef) -> Option<Arc<Vec<u8>>> {
         if let Some(known) = lock(&self.inner.previews).files.get(texture) {
             return known.clone();
+        }
+        // The shapes of lights that macDraft draws itself.
+        if let Some(falloff) = Falloff::of(texture) {
+            return light_preview(falloff, TEXTURE_SIDE).ok().map(Arc::new);
         }
         let library = self.library()?;
         let read = || {

@@ -116,7 +116,7 @@ fn every_element_can_be_edited() {
                 let count = match level.element(place).unwrap() {
                     Element::Path(path) => path.edit_points.len(),
                     Element::Wall(wall) => wall.points.len(),
-                    Element::Object(_) => 0,
+                    Element::Object(_) | Element::Light(_) => 0,
                 };
                 let to = Vec2::new(1234.5, 678.9);
                 for change in [
