@@ -157,6 +157,25 @@ Numbers in `cells` are only valid together with the `lookup` of the same file.
 `tiles` may be a plain integer-list string in very old files (D).
 Cells are visible only inside the polygons.
 
+How the original changes floors (D):
+
+- Outlines are whole numbers; new points are cut to whole numbers.
+  A new shape is joined with all outlines, or taken away from them, by the non-zero rule.
+  A moved corner changes only its own outline, without joining.
+- An ellipse in a rectangle of width `w` and height `h` has `4 * round(0.24 * n)` corners, with `n = max(24, floor((w + h) / 64))`, and `n / 2 + 16` instead if `n` is below 32.
+  Its first corner lies on the right, the next ones follow at equal angles.
+- Cells are 256 units.
+  In the rectangle around the change, a cell gets the tileset when an edge of an outline crosses a side of the cell, shrunk by half a unit on every side, or the upper left corner of the shrunk cell lies inside an outline.
+  Holes count as outlines of their own here.
+  Every cell of the rectangle gets the colour of the brush, also an empty one.
+- `cells` is written as `PoolIntArray( … )`, `colors` as a list of AARRGGBB texts for every cell, and `lookup` names every tileset the original has loaded, not only those in use.
+- Walls run along every outline, closed, and are cut where the cave of the level lies.
+  For each such line the original looks for the first generated wall with as many points that shares a point with it:
+  if all points are the same, the wall stays; otherwise a new wall gets its texture and colour.
+  Without such a wall a new one gets the texture and colour of the tool, but after drawing a shape only where it touches that shape.
+  Walls that are not kept are removed; their doors move to the nearest fitting place on the walls, within 64 units, and keep their ids.
+- Generated walls have `type` 0, `normalize_uv` true, `shadow` as `wall_shadow` of the map and `joint` from the tool.
+
 ### 5.2 `patterns` (D)
 
 `position`, `shape_rotation`, `scale` (default `1, 1`), `points`, `layer`, `color`, `outline` (bool), `texture`, `rotation`.

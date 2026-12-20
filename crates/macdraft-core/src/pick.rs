@@ -1,7 +1,9 @@
-//! Finds elements below the pointer (REQ-018, REQ-022, REQ-024, REQ-027, REQ-028).
+//! Finds elements below the pointer (REQ-018, REQ-022, REQ-024, REQ-027, REQ-028, REQ-030).
 
 use crate::geometry;
-use crate::map::{Element, Level, Object, Path, Place, Portal, PortalPlace, Text, Wall, WallKind};
+use crate::map::{
+    Element, Level, List, Object, Path, Place, Portal, PortalPlace, Text, Wall, WallKind,
+};
 use crate::scene::{self, Assets};
 use crate::variant::Vec2;
 
@@ -143,7 +145,19 @@ fn is_inside(corners: &[Vec2], point: Vec2, tolerance: f64) -> bool {
 
 /// The topmost element whose picture is at most `tolerance` away.
 pub fn at(level: &Level, assets: &dyn Assets, point: Vec2, tolerance: f64) -> Option<Place> {
-    let mut elements: Vec<Element> = choosable(level).collect();
+    at_in(level, assets, point, tolerance, &|_| true)
+}
+
+/// The same among the elements of the lists for which `keep` holds (REQ-030).
+pub fn at_in(
+    level: &Level,
+    assets: &dyn Assets,
+    point: Vec2,
+    tolerance: f64,
+    keep: &dyn Fn(List) -> bool,
+) -> Option<Place> {
+    let mut elements: Vec<Element> =
+        choosable(level).filter(|element| keep(element.place().list)).collect();
     // Stable: within a layer the order of the kinds and of the list counts.
     elements.sort_by_key(|element| match element {
         Element::Wall(wall) if wall.kind == WallKind::Building => scene::layer::WALLS,

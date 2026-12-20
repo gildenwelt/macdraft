@@ -29,6 +29,9 @@ final class CanvasView: NSView {
     private var dragStart: CGPoint?
     /// The pointer chooses or changes objects, paths and walls.
     private var isEditing = false
+    /// A rectangle or ellipse is being drawn, or a corner of a floor moved (REQ-029).
+    private var isShaping = false
+    private var sizeLabel: NSTextField?
     private var isOverGrip = false
     /// Where the pointer is, while it is above the map.
     private var lastPoint: CGPoint?
@@ -158,18 +161,50 @@ final class CanvasView: NSView {
         hover(event)
     }
 
+    /// Whether the pointer works on buildings: the library shows them, or a tileset is chosen.
+    private var drawsFloors: Bool {
+        model.focus == .buildings || (model.isPlacing && model.brush.kind == .buildings)
+    }
+
+    /// Grabs a corner, begins a shape or chooses a building (REQ-029). Returns whether the press
+    /// was taken.
+    private func pressBuilding(_ event: NSEvent) -> Bool {
+        let at = pixel(event)
+        session.setSubtracting(on: event.modifierFlags.contains(.option))
+        return session.pressBuilding(x: at.x, y: at.y, invert: invertsSnapping(event))
+    }
+
+    /// Shows the size of the shape being dragged next to the pointer.
+    private func showSize(at point: CGPoint) {
+        guard let size = session.buildingSize() else { return }
+        let label = sizeLabel ?? NSTextField(labelWithString: "")
+        if sizeLabel == nil {
+            label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            label.drawsBackground = true
+            label.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.8)
+            addSubview(label)
+            sizeLabel = label
+        }
+        label.stringValue = String(format: "%g × %g", size.columns, size.rows)
+        label.sizeToFit()
+        label.setFrameOrigin(CGPoint(x: point.x + 14, y: point.y + 14))
+    }
+
     /// Command turns snapping on or off as long as it is held.
     private func invertsSnapping(_ event: NSEvent) -> Bool {
         event.modifierFlags.contains(.command)
     }
 
     private func hover(_ event: NSEvent) {
-        if model.isPlacing || model.isPainting, let lastPoint {
+        if model.isPlacing || model.isPainting || drawsFloors, let lastPoint {
             session.hover(x: lastPoint.x, y: lastPoint.y, invert: invertsSnapping(event))
         }
     }
 
     override func flagsChanged(with event: NSEvent) {
+        if drawsFloors {
+            session.setSubtracting(on: event.modifierFlags.contains(.option))
+        }
         hover(event)
         super.flagsChanged(with: event)
     }
@@ -251,7 +286,7 @@ final class CanvasView: NSView {
                 case .objects: brush.scale = scaled(brush.scale * 100) / 100
                 case .paths: brush.width = scaled(brush.width * 100) / 100
                 case .lights: brush.lightRange = scaled(brush.lightRange * 10) / 10
-                case .walls, .portals, .terrain, .texts: break
+                case .walls, .portals, .terrain, .texts, .buildings: break
                 }
             }
         } else {
@@ -340,8 +375,15 @@ final class CanvasView: NSView {
             } else {
                 openText(at: at, create: true)
             }
+        } else if drawsFloors && !session.isDrawing() && pressBuilding(event) {
+            // Rectangles and ellipses are dragged, corners are grabbed, buildings are chosen
+            // (REQ-029).
+            isShaping = true
         } else if model.isPlacing {
             let at = pixel(event)
+            if drawsFloors {
+                session.setSubtracting(on: event.modifierFlags.contains(.option))
+            }
             if event.clickCount > 1 && model.brush.kind != .objects {
                 // The first click has added the last point, or closed the line.
                 model.edit { $0.finishLine() }
@@ -366,7 +408,12 @@ final class CanvasView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        if isEditing {
+        if isShaping {
+            let at = pixel(event)
+            session.dragBuilding(x: at.x, y: at.y, invert: invertsSnapping(event))
+            showSize(at: convert(event.locationInWindow, from: nil))
+            updatePointer(event)
+        } else if isEditing {
             let at = pixel(event)
             session.drag(
                 x: at.x, y: at.y, steps: event.modifierFlags.contains(.shift),
@@ -386,6 +433,13 @@ final class CanvasView: NSView {
     override func mouseUp(with event: NSEvent) {
         if isSpaceDown {
             NSCursor.openHand.set()
+        }
+        if isShaping {
+            isShaping = false
+            sizeLabel?.removeFromSuperview()
+            sizeLabel = nil
+            model.edit { $0.releaseBuilding() }
+            return
         }
         if isEditing {
             isEditing = false
@@ -536,6 +590,8 @@ final class CanvasView: NSView {
     @objc func delete(_ sender: Any?) {
         if session.isDrawing() {
             session.removeLastPoint()
+        } else if drawsFloors && session.hasChosenBuilding(), let lastPoint {
+            model.edit { $0.removeBuildingCorner(x: lastPoint.x, y: lastPoint.y) }
         } else {
             model.edit { $0.deleteChosen() }
         }

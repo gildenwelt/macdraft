@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use macdraft_app::{
-    ExportJob, ExportRequest, ExportState, Kind, LevelExport, Phase, PortalStyle, Session,
-    Settings, Workspace,
+    BuildingBrush, BuildingShape, ExportJob, ExportRequest, ExportState, Kind, LevelExport, Phase,
+    PortalStyle, Session, Settings, Workspace,
 };
 use macdraft_core::edit::{
     usual_box, LineStyle, Order, PortalProperty, Property, TextStyle, NO_TEXTURE,
@@ -83,6 +83,8 @@ pub enum ElementKind {
     Lights,
     /// Written on the map, without texture.
     Texts,
+    /// Floors of buildings, by their tileset.
+    Buildings,
 }
 
 impl From<Kind> for ElementKind {
@@ -95,6 +97,7 @@ impl From<Kind> for ElementKind {
             Kind::Terrain => Self::Terrain,
             Kind::Lights => Self::Lights,
             Kind::Texts => Self::Texts,
+            Kind::Buildings => Self::Buildings,
         }
     }
 }
@@ -109,6 +112,7 @@ impl From<ElementKind> for Kind {
             ElementKind::Terrain => Self::Terrain,
             ElementKind::Lights => Self::Lights,
             ElementKind::Texts => Self::Texts,
+            ElementKind::Buildings => Self::Buildings,
         }
     }
 }
@@ -243,6 +247,41 @@ pub struct ChosenPortal {
 #[uniffi::export]
 pub fn opening_texture() -> String {
     NO_TEXTURE.to_owned()
+}
+
+/// How the pointer draws floors (REQ-029).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum FloorShape {
+    Rectangle,
+    Ellipse,
+    Polygon,
+}
+
+impl From<BuildingShape> for FloorShape {
+    fn from(shape: BuildingShape) -> Self {
+        match shape {
+            BuildingShape::Rectangle => Self::Rectangle,
+            BuildingShape::Ellipse => Self::Ellipse,
+            BuildingShape::Polygon => Self::Polygon,
+        }
+    }
+}
+
+impl From<FloorShape> for BuildingShape {
+    fn from(shape: FloorShape) -> Self {
+        match shape {
+            FloorShape::Rectangle => Self::Rectangle,
+            FloorShape::Ellipse => Self::Ellipse,
+            FloorShape::Polygon => Self::Polygon,
+        }
+    }
+}
+
+/// Size of a shape in cells.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct CellSize {
+    pub columns: f64,
+    pub rows: f64,
 }
 
 /// Corners of walls.
@@ -425,6 +464,12 @@ pub struct Brush {
     pub text_box_width: i32,
     pub text_background: u32,
     pub text_border: u32,
+    pub floor_shape: FloorShape,
+    pub floor_color: u32,
+    /// Nothing for floors without walls.
+    pub floor_wall: Option<String>,
+    pub floor_wall_color: u32,
+    pub floor_bevel: bool,
 }
 
 /// What is shown next to a map (REQ-014).
@@ -1614,6 +1659,55 @@ impl MapSession {
         self.session.cancel_text();
     }
 
+    /// Floors are taken away instead of added while this is on (REQ-029).
+    pub fn set_subtracting(&self, on: bool) {
+        self.session.set_subtracting(on);
+    }
+
+    /// Grabs a corner of the chosen building, begins a rectangle or ellipse, or chooses a
+    /// building. Returns whether the press was taken.
+    pub fn press_building(&self, x: f64, y: f64, invert: bool) -> bool {
+        self.session.press_building(Vec2::new(x, y), invert)
+    }
+
+    pub fn drag_building(&self, x: f64, y: f64, invert: bool) {
+        self.session.drag_building(Vec2::new(x, y), invert);
+    }
+
+    /// Puts the shape or the moved corner into the map, or chooses the building that was clicked.
+    /// Returns whether the map has changed.
+    pub fn release_building(&self) -> bool {
+        self.session.release_building()
+    }
+
+    /// Removes the corner of the chosen building under a point. Returns whether the map has
+    /// changed.
+    pub fn remove_building_corner(&self, x: f64, y: f64) -> bool {
+        self.session.remove_building_corner(Vec2::new(x, y))
+    }
+
+    /// Gives the chosen building the floor and walls of the brush. Returns whether the map has
+    /// changed.
+    pub fn restyle_building(&self) -> bool {
+        self.session.restyle_building()
+    }
+
+    pub fn has_chosen_building(&self) -> bool {
+        self.session.has_chosen_building()
+    }
+
+    /// While the library shows a kind, only elements of that kind are chosen; nothing means all
+    /// (REQ-030).
+    pub fn set_focus(&self, kind: Option<ElementKind>) {
+        self.session.set_focus(kind.map(Into::into));
+    }
+
+    /// Size of the shape being dragged.
+    pub fn building_size(&self) -> Option<CellSize> {
+        let size = self.session.building_size()?;
+        Some(CellSize { columns: size.x, rows: size.y })
+    }
+
     pub fn is_writing(&self) -> bool {
         self.session.is_writing()
     }
@@ -1783,6 +1877,11 @@ impl MapSession {
             text_box_width: text_box.border_width.round() as i32,
             text_background: number_of(text_box.background),
             text_border: number_of(text_box.border),
+            floor_shape: brush.building.shape.into(),
+            floor_color: number_of(brush.building.floor_color),
+            floor_wall: brush.building.wall.as_ref().map(|wall| wall.path().to_owned()),
+            floor_wall_color: number_of(brush.building.wall_color),
+            floor_bevel: brush.building.bevel,
         }
     }
 
@@ -1832,6 +1931,13 @@ impl MapSession {
                     let (rounded, width) = (brush.text_box_rounded, brush.text_box_width);
                     text_box(rounded, width, brush.text_background, brush.text_border)
                 }),
+            },
+            building: BuildingBrush {
+                shape: brush.floor_shape.into(),
+                floor_color: color_of(brush.floor_color),
+                wall: brush.floor_wall.map(TextureRef::new),
+                wall_color: color_of(brush.floor_wall_color),
+                bevel: brush.floor_bevel,
             },
         });
     }

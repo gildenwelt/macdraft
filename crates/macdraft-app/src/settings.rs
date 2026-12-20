@@ -18,6 +18,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use crate::building::{BuildingBrush, BuildingShape};
 use crate::workspace::lock;
 
 const SETTINGS: &str = "settings.json";
@@ -152,6 +153,49 @@ impl TextDefaults {
     }
 }
 
+/// What new floors look like: the last choice (REQ-029). Colours are AARRGGBB texts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BuildingDefaults {
+    pub shape: BuildingShape,
+    pub floor_color: String,
+    pub wall: Option<TextureRef>,
+    pub wall_color: String,
+    pub bevel: bool,
+}
+
+impl Default for BuildingDefaults {
+    fn default() -> Self {
+        Self::from(&BuildingBrush::default())
+    }
+}
+
+impl From<&BuildingBrush> for BuildingDefaults {
+    fn from(brush: &BuildingBrush) -> Self {
+        Self {
+            shape: brush.shape,
+            floor_color: brush.floor_color.to_text(),
+            wall: brush.wall.clone(),
+            wall_color: brush.wall_color.to_text(),
+            bevel: brush.bevel,
+        }
+    }
+}
+
+impl BuildingDefaults {
+    /// Colours that cannot be read are white.
+    pub fn brush(&self) -> BuildingBrush {
+        let color = |text: &str| Color::parse(text).unwrap_or(Color::WHITE);
+        BuildingBrush {
+            shape: self.shape,
+            floor_color: color(&self.floor_color),
+            wall: self.wall.clone(),
+            wall_color: color(&self.wall_color),
+            bevel: self.bevel,
+        }
+    }
+}
+
 /// Where a window looks at.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Place {
@@ -240,6 +284,7 @@ struct State {
     sidebar: Sidebar,
     new_map: NewMapDefaults,
     text: TextDefaults,
+    building: BuildingDefaults,
     maps: HashMap<String, MapState>,
     /// Values that the files do not have yet, by key.
     changed: Map<String, Value>,
@@ -289,6 +334,7 @@ impl Settings {
                     take(&mut values, "sidebar", &mut state.sidebar, &mut wrong);
                     take(&mut values, "new_map", &mut state.new_map, &mut wrong);
                     take(&mut values, "text", &mut state.text, &mut wrong);
+                    take(&mut values, "building", &mut state.building, &mut wrong);
                     if !wrong.is_empty() {
                         let text = format!("{SETTINGS}: {} cannot be used", wrong.join(", "));
                         state.problems.insert(SETTINGS, text);
@@ -367,6 +413,20 @@ impl Settings {
 
     pub fn text(&self) -> TextStyle {
         lock(&self.inner.state).text.style()
+    }
+
+    pub fn building(&self) -> BuildingBrush {
+        lock(&self.inner.state).building.brush()
+    }
+
+    pub fn set_building(&self, brush: &BuildingBrush) {
+        let building = BuildingDefaults::from(brush);
+        if lock(&self.inner.state).building != building {
+            self.change(|state| {
+                state.changed.insert("building".into(), json!(building));
+                state.building = building;
+            });
+        }
     }
 
     pub fn set_text(&self, style: &TextStyle) {
@@ -657,6 +717,14 @@ mod tests {
             ..TextStyle::default()
         };
         settings.set_text(&text);
+        let building = BuildingBrush {
+            shape: BuildingShape::Ellipse,
+            floor_color: Color { a: 255, r: 1, g: 2, b: 3 },
+            wall: Some(object(8)),
+            wall_color: Color { a: 255, r: 4, g: 5, b: 6 },
+            bevel: false,
+        };
+        settings.set_building(&building);
         settings.set_map("/map", state(3));
         settings.save();
 
@@ -671,8 +739,20 @@ mod tests {
         assert_eq!(again.sidebar(), Sidebar::Selection);
         assert_eq!(again.new_map(), new_map);
         assert_eq!(again.text(), text);
+        assert_eq!(again.building(), building);
         assert_eq!(again.map("/map"), Some(state(3)));
         assert_eq!(again.map("/other"), None);
+    }
+
+    #[test]
+    fn the_former_way_of_moving_corners_is_read_as_rectangle() {
+        let (_folder, path) = folder();
+        fs::create_dir_all(&path).unwrap();
+        let text = r#"{"building": {"shape": "points", "floor_color": "ffffffff", "wall": null, "wall_color": "ffffffff", "bevel": true}}"#;
+        fs::write(path.join(SETTINGS), text).unwrap();
+        let settings = Settings::open(Some(path));
+        assert!(settings.problems().is_empty(), "{:?}", settings.problems());
+        assert_eq!(settings.building().shape, BuildingShape::Rectangle);
     }
 
     #[test]

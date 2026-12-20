@@ -22,6 +22,7 @@ use macdraft_core::texture::TextureRef;
 use macdraft_core::variant::{Color, Vec2};
 use macdraft_render::{Images, Marks};
 
+use crate::building::Building;
 use crate::placing::{find_spot, portal_radius, snapped, Brush, Kind, NEAR_WALL, OPACITY};
 use crate::session::{Session, Shared};
 use crate::terrain::{self, Painting};
@@ -195,6 +196,10 @@ pub(crate) struct Editing {
     has_handles: bool,
     /// The text that is being typed (REQ-028).
     pub(crate) writing: Option<Writing>,
+    /// Floors being drawn or changed (REQ-029).
+    pub(crate) building: Building,
+    /// While the library shows a kind, only elements of that kind are chosen (REQ-030).
+    pub(crate) focus: Option<Kind>,
     undo: Vec<Step>,
     redo: Vec<Step>,
 }
@@ -277,6 +282,19 @@ impl Chosen {
     }
 }
 
+/// Whether elements of a list can be chosen while the library shows a kind (REQ-030).
+pub(crate) fn keeps(focus: Option<Kind>, list: List) -> bool {
+    match focus {
+        None => true,
+        Some(Kind::Objects) => list == List::Objects,
+        Some(Kind::Paths) => list == List::Paths,
+        Some(Kind::Walls) => list == List::Walls,
+        Some(Kind::Lights) => list == List::Lights,
+        Some(Kind::Texts) => list == List::Texts,
+        Some(Kind::Portals | Kind::Terrain | Kind::Buildings) => false,
+    }
+}
+
 /// The value, if it is the same everywhere.
 fn common<T: PartialEq>(mut values: impl Iterator<Item = T>) -> Option<T> {
     let first = values.next()?;
@@ -291,6 +309,7 @@ impl Editing {
             (None, None, None, None);
         self.transition = None;
         self.writing = None;
+        self.building = Building { subtracts: self.building.subtracts, ..Building::default() };
         // Painting goes on, on another level as well.
         if let Some(painting) = &mut self.painting {
             (painting.pointer, painting.stroke) = (None, None);
@@ -390,6 +409,20 @@ impl Editing {
         if let Some(painting) = &self.painting {
             let size = self.brush.as_ref().map_or(terrain::SIZE, |brush| brush.terrain.size);
             marks.lines = painting.circle(size);
+            return marks;
+        }
+        let draws_floors =
+            self.brush.as_ref().is_some_and(|b| b.kind() == Kind::Buildings && b.texture.is_some());
+        if draws_floors || self.focus == Some(Kind::Buildings) {
+            if !self.line.is_empty() {
+                // Polygons have no picture before they are finished.
+                let mut points = self.line.clone();
+                points.extend(self.pointer);
+                marks.lines = polyline(&points, false);
+                marks.handles.clone_from(&self.line);
+                return marks;
+            }
+            (marks.lines, marks.handles, marks.chosen) = self.building.marks();
             return marks;
         }
         if !self.line.is_empty() {
@@ -552,6 +585,11 @@ impl Shared {
     }
 
     fn choose_all_of(&self, mut choice: Choice) {
+        let focus = lock(&self.state).editing.focus;
+        choice.places.retain(|place| keeps(focus, place.list));
+        if !matches!(focus, None | Some(Kind::Portals)) {
+            choice.portal = None;
+        }
         choice.places.sort_unstable();
         choice.places.dedup();
         let is_new = {
@@ -695,13 +733,16 @@ impl Session {
             let editing = &lock(&shared.state).editing;
             (editing.chosen.clone(), editing.points.as_ref().map(|points| points.place))
         };
-        let hit = pick::at(level, &*images, start, NEAR_OBJECT * density / scale);
+        let focus = lock(&shared.state).editing.focus;
+        let keep = |list| keeps(focus, list);
+        let hit = pick::at_in(level, &*images, start, NEAR_OBJECT * density / scale, &keep);
         // Doors lie above their walls, but below objects above the walls.
         let is_above_walls = |place: Place| {
             let element = level.element(place);
             element.and_then(|e| e.layer()).is_some_and(|layer| layer > scene::WALL_LAYER)
         };
-        let door = pick::portal_at(level, &*images, start, NEAR_OBJECT * density / scale);
+        let door = pick::portal_at(level, &*images, start, NEAR_OBJECT * density / scale)
+            .filter(|_| matches!(focus, None | Some(Kind::Portals)));
         if let Some(door) = door.filter(|_| !extend && !hit.is_some_and(is_above_walls)) {
             lock(&shared.state).editing.drag = Some(drag(Grab::Portal));
             shared.choose_portal(door);
@@ -769,7 +810,9 @@ impl Session {
             let points = state.editing.points.as_ref();
             points.map(|p| (p.place, p.points.clone(), p.is_closed))
         };
-        let hit = pick::at(level, &*images, point, NEAR_OBJECT * density / scale);
+        let focus = lock(&shared.state).editing.focus;
+        let keep = |list| keeps(focus, list);
+        let hit = pick::at_in(level, &*images, point, NEAR_OBJECT * density / scale, &keep);
         if let Some((place, points, is_closed)) = shown {
             if points.iter().any(|known| (*known - point).length() <= reach) {
                 return false;
@@ -972,8 +1015,11 @@ impl Session {
     /// Stops the first of these that is going on: what the pointer is doing, drawing a line, placing,
     /// changing points. Otherwise chooses nothing.
     pub fn cancel_editing(&self) {
-        let is_done =
-            self.stop_drag() || self.discard_line() || self.stop_placing() || self.stop_painting();
+        let is_done = self.stop_drag()
+            || self.discard_line()
+            || self.stop_placing()
+            || self.forget_building()
+            || self.stop_painting();
         if !is_done && !self.close_points() {
             self.shared.choose(Vec::new());
         }
@@ -1009,6 +1055,23 @@ impl Session {
         } else {
             Grip::Nothing
         }
+    }
+
+    /// Only elements of this kind can be chosen while the library shows it; nothing means all
+    /// (REQ-030). Of the chosen elements those of other kinds are no longer chosen.
+    pub fn set_focus(&self, focus: Option<Kind>) {
+        let choice = {
+            let editing = &mut lock(&self.shared.state).editing;
+            if editing.focus == focus {
+                return;
+            }
+            editing.focus = focus;
+            Choice { places: editing.chosen.clone(), portal: editing.portal }
+        };
+        if focus != Some(Kind::Buildings) {
+            _ = self.forget_building();
+        }
+        self.shared.choose_all_of(choice);
     }
 
     pub fn choose_all(&self) {

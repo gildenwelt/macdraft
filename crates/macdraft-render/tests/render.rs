@@ -1480,3 +1480,26 @@ fn installed_fonts_are_named_by_family_and_style() {
     assert_eq!((face.name.as_str(), face.post_script.as_str()), (fixtures::FONT, "TestBlocks"));
     assert_eq!(fonts.names(), vec![fixtures::FONT.to_owned()]);
 }
+
+#[test]
+fn a_drawn_building_has_a_floor_and_a_wall() {
+    let fixture = Fixture::new();
+    let mut map = MapFile::from_bytes(map("texts", json!([])).to_string().as_bytes()).unwrap();
+    let white = macdraft_core::variant::Color::WHITE;
+    let style = edit::BuildingStyle {
+        tileset: TextureRef::new(texture("tilesets/simple/plain.png")),
+        floor_color: white,
+        wall: Some(TextureRef::new(texture("walls/brick.png"))),
+        wall_color: white,
+        bevel: true,
+    };
+    let points = edit::rectangle(Vec2::new(128.0, 64.0), Vec2::new(640.0, 448.0));
+    let drawn =
+        Editor::new(&map, 0).unwrap().draw_building(&fixture.library, &points, false, &style);
+    assert!(map.apply(&drawn));
+    let document: Value = serde_json::from_str(&map.to_text()).unwrap();
+    let image = fixture.draw(&document);
+    assert_pixel(&image, MIDDLE, WHITE);
+    assert_pixel(&image, (32, 64), BLUE);
+    assert_pixel(&image, (12, 64), GROUND);
+}

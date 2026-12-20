@@ -9,50 +9,11 @@ import SwiftUI
 @MainActor
 struct ObjectLibrary: View {
     @ObservedObject var model: MapModel
-    @ObservedObject private var library = PackLibrary.shared
 
     @State private var kind = ElementKind.objects
-    @State private var scope = ObjectScope.all
-    @State private var search = ""
-    @State private var pack: String?
-    @State private var tag: String?
-    @State private var showsTags = false
-    @State private var found: TextureChoices?
-    @State private var shown: [TextureChoice] = []
-    /// What `found` belongs to.
-    @State private var loaded: Request?
-
-    private struct Request: Equatable {
-        let kind: ElementKind
-        let scope: ObjectScope
-        let search: String
-        let pack: String?
-        let tag: String?
-        let packs: [String]
-        /// Counts what changes the lists, so that they are read again.
-        var version: Int
-
-        func isSameSearch(as other: Request?) -> Bool {
-            var other = other
-            other?.version = version
-            return self == other
-        }
-    }
 
     init(model: MapModel) {
         self.model = model
-    }
-
-    private var request: Request {
-        let version =
-            switch scope {
-            case .all: 0
-            case .map, .recent: model.edits
-            case .favorites: library.favorites.count
-            }
-        return Request(
-            kind: kind, scope: scope, search: search, pack: pack, tag: tag,
-            packs: library.packs.map(\.file), version: version)
     }
 
     var body: some View {
@@ -67,31 +28,50 @@ struct ObjectLibrary: View {
                     ))
                 Spacer()
             } else {
-                filters.padding([.horizontal, .bottom], 12).padding(.top, 8)
-                Divider()
-                results
+                TextureBrowser(model: model, kind: kind) {
+                    if kind == .portals {
+                        openingButton
+                    }
+                    if kind == .terrain {
+                        TerrainSlots(model: model)
+                        Divider()
+                    }
+                } tile: { choice in
+                    ObjectTile(model: model, choice: choice, kind: kind)
+                }
+                if kind == .buildings {
+                    // The walls of new floors, and of the chosen building (REQ-029).
+                    Divider()
+                    Text("Walls").font(.headline)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding([.horizontal, .top], 12)
+                    TextureBrowser(model: model, kind: .walls) {
+                        noWallButton
+                    } tile: { choice in
+                        ObjectTile(model: model, choice: choice, kind: .walls, forFloors: true)
+                    }
+                }
             }
             Divider()
             BrushControls(model: model, kind: model.isPlacing ? model.brush.kind : kind)
         }
         .onChange(of: kind) {
-            // Other kinds have other packs, and only objects have tags.
-            pack = nil
-            tag = nil
             model.stopPlacing()
             model.stopPainting()
             model.forceLighting(kind == .lights)
             model.isWriting = kind == .texts
+            model.setFocus(kind)
         }
         .onAppear {
             model.forceLighting(kind == .lights)
             model.isWriting = kind == .texts
+            model.setFocus(kind)
         }
         .onDisappear {
             model.forceLighting(false)
             model.isWriting = false
+            model.setFocus(nil)
         }
-        .task(id: request) { await load(request) }
     }
 
     private var kindPicker: some View {
@@ -103,86 +83,10 @@ struct ObjectLibrary: View {
             Text("Terrain").tag(ElementKind.terrain)
             Text("Lights").tag(ElementKind.lights)
             Text("Texts").tag(ElementKind.texts)
+            Text("Buildings").tag(ElementKind.buildings)
         }
         .pickerStyle(.segmented)
         .labelsHidden()
-    }
-
-    private var filters: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Picker("Show", selection: $scope) {
-                Text("Everything").tag(ObjectScope.all)
-                Text("On this map").tag(ObjectScope.map)
-                Text("Recently used").tag(ObjectScope.recent)
-                Text("Favorites").tag(ObjectScope.favorites)
-            }
-            TextField("Search by name, folder or pack", text: $search)
-                .textFieldStyle(.roundedBorder)
-            Picker("Pack", selection: $pack) {
-                Text("All packs").tag(String?.none)
-                ForEach(found?.packs() ?? [], id: \.id) { pack in
-                    Text(verbatim: pack.name).tag(Optional(pack.id))
-                }
-            }
-            if kind == .objects {
-                tags
-            }
-        }
-    }
-
-    private var tags: some View {
-        HStack {
-            Text("Tag")
-            Button {
-                showsTags = true
-            } label: {
-                if let tag {
-                    Text(verbatim: tag).lineLimit(1)
-                } else {
-                    Text("All tags")
-                }
-            }
-            .popover(isPresented: $showsTags, arrowEdge: .bottom) {
-                TagList(pack: pack, tag: $tag)
-            }
-            if tag != nil {
-                Button("Remove Tag", systemImage: "xmark.circle.fill") { tag = nil }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-            }
-        }
-    }
-
-    @ViewBuilder private var results: some View {
-        if let found {
-            let count = Int(found.count())
-            let lostCount = Int(found.unavailable())
-            VStack(spacing: 0) {
-                if kind == .portals {
-                    openingButton
-                }
-                if kind == .terrain {
-                    TerrainSlots(model: model)
-                    Divider()
-                }
-                if shown.isEmpty {
-                    ContentUnavailableView(
-                        "No fitting textures", systemImage: "photo.on.rectangle.angled")
-                } else {
-                    TextureGrid(title: "\(count) textures", choices: found, shown: $shown) { choice in
-                        ObjectTile(model: model, choice: choice, kind: kind)
-                    }
-                }
-                if lostCount > 0 {
-                    Label("\(lostCount) textures not available", systemImage: "exclamationmark.triangle")
-                        .font(.caption)
-                        .help("No pack in your folders contains them.")
-                        .padding(8)
-                }
-            }
-        } else {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
     }
 
     /// An opening has no image, so it is not among the textures.
@@ -200,24 +104,21 @@ struct ObjectLibrary: View {
         .padding(8)
     }
 
-    private func load(_ request: Request) async {
-        // Not for every letter.
-        if found != nil {
-            try? await Task.sleep(for: .milliseconds(200))
+    /// Floors without walls (REQ-029).
+    private var noWallButton: some View {
+        Toggle(
+            isOn: Binding(
+                get: { model.brush.floorWall == nil },
+                set: { on in
+                    if on {
+                        model.changeFloors { $0.floorWall = nil }
+                    }
+                })
+        ) {
+            Label("No Wall", systemImage: "nosign").frame(maxWidth: .infinity)
         }
-        guard !Task.isCancelled else { return }
-        let session = model.session
-        let result = await Task.detached {
-            session.textures(
-                kind: request.kind, scope: request.scope, search: request.search,
-                pack: request.pack, tag: request.tag)
-        }.value
-        guard !Task.isCancelled else { return }
-        // The same list must not jump back to its start.
-        let known = request.isSameSearch(as: loaded) ? shown.count : 0
-        found = result
-        loaded = request
-        shown = result.part(start: 0, count: UInt64(max(known, textureGridPart)))
+        .toggleStyle(.button)
+        .padding(8)
     }
 }
 
@@ -228,19 +129,25 @@ private struct ObjectTile: View {
     @ObservedObject private var library = PackLibrary.shared
     let choice: TextureChoice
     let kind: ElementKind
+    /// A wall for floors, which does not start drawing walls (REQ-029).
+    let forFloors: Bool
 
     @State private var isHovered = false
 
-    init(model: MapModel, choice: TextureChoice, kind: ElementKind) {
+    init(model: MapModel, choice: TextureChoice, kind: ElementKind, forFloors: Bool = false) {
         self.model = model
         self.choice = choice
         self.kind = kind
+        self.forFloors = forFloors
     }
 
     private var isFavorite: Bool { library.favorites.contains(choice.path) }
 
     /// Terrain: the texture of the slot being painted.
     private var isChosen: Bool {
+        if forFloors {
+            return choice.path == model.brush.floorWall
+        }
         guard kind == .terrain else { return choice.path == model.brush.texture }
         guard let terrain = model.terrain, let slot = terrain.painting.map(Int.init) else {
             return false
@@ -250,12 +157,19 @@ private struct ObjectTile: View {
 
     var body: some View {
         TextureTile(choice: choice, isChosen: isChosen) {
-            if kind == .terrain {
+            if forFloors {
+                let path = choice.path
+                model.changeFloors { $0.floorWall = path }
+            } else if kind == .terrain {
                 let path = choice.path
                 model.edit { $0.paintWith(texture: path) }
                 model.focusMap?()
             } else {
                 model.startPlacing(choice.path)
+                if kind == .buildings {
+                    // A chosen building takes on the tileset.
+                    model.edit { $0.restyleBuilding() }
+                }
             }
         }
         .overlay(alignment: .topTrailing) {
@@ -279,7 +193,7 @@ private struct ObjectTile: View {
 
 /// There are too many tags for a menu.
 @MainActor
-private struct TagList: View {
+struct TagList: View {
     let pack: String?
     @Binding var tag: String?
 
@@ -352,15 +266,18 @@ private struct BrushControls: View {
             case .terrain: terrainControls
             case .lights: lightControls
             case .texts: textControls
+            case .buildings: buildingControls
             }
             if kind != .terrain && kind != .texts {
                 Toggle("Snap to Grid", isOn: $library.snaps)
             }
-            if model.isPlacing {
+            if model.isPlacing || kind == .buildings {
                 HStack {
                     hint.font(.caption).foregroundStyle(.secondary)
                     Spacer()
-                    Button("Stop Placing") { model.stopPlacing() }
+                    if model.isPlacing {
+                        Button("Stop Placing") { model.stopPlacing() }
+                    }
                 }
             }
             if model.isPainting {
@@ -442,6 +359,29 @@ private struct BrushControls: View {
         Toggle("Casts Shadows", isOn: value(\.lightShadows))
         ColorField(palette: model.lightPalette, color: brush.lightColor) { color in
             model.changeBrush { $0.lightColor = color }
+        }
+    }
+
+    /// The chosen building takes every change but that of the shape.
+    @ViewBuilder private var buildingControls: some View {
+        Picker("Shape", selection: value(\.floorShape)) {
+            Text("Rectangle").tag(FloorShape.rectangle)
+            Text("Ellipse").tag(FloorShape.ellipse)
+            Text("Polygon").tag(FloorShape.polygon)
+        }
+        .pickerStyle(.segmented)
+        ColorField("Floor Color", palette: model.palette, color: brush.floorColor) { color in
+            model.changeFloors { $0.floorColor = color }
+        }
+        if brush.floorWall != nil {
+            ColorField("Wall Color", palette: model.palette, color: brush.floorWallColor) { color in
+                model.changeFloors { $0.floorWallColor = color }
+            }
+            Toggle(
+                "Bevelled Corners",
+                isOn: Binding(
+                    get: { brush.floorBevel },
+                    set: { on in model.changeFloors { $0.floorBevel = on } }))
         }
     }
 
@@ -557,6 +497,17 @@ private struct BrushControls: View {
             Text(
                 "Click to place. Control and the mouse wheel change the range, Option and the wheel the angle."
             )
+        case .buildings:
+            switch brush.floorShape {
+            case .rectangle, .ellipse:
+                Text(
+                    "Choose a tileset and drag on the map to draw a floor; hold Option to take the shape away. Click a building to choose it and take on its look, then drag its corners and edges; Delete removes the corner under the pointer."
+                )
+            case .polygon:
+                Text(
+                    "Each click adds a corner. Double-click or a click on the first corner finishes the floor; hold Option to take it away. Delete removes the last corner. A click on a building chooses it."
+                )
+            }
         case .paths, .walls, .terrain:
             Text(
                 "Each click adds a point. Double-click or Return finishes, a click on the first point closes, Delete removes the last point."

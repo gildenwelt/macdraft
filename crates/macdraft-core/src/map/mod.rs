@@ -207,6 +207,11 @@ impl MapFile {
                     read_terrain(&self.document, level, context);
                 }
             }
+            for index in parts.floors {
+                if let Some(level) = self.world.levels.iter_mut().find(|l| l.index == index) {
+                    read_floors(&self.document, level, context);
+                }
+            }
             return true;
         }
         let Ok(changed) = Self::from_document(document) else { return false };
@@ -231,6 +236,16 @@ fn read_terrain(document: &Value, level: &mut Level, context: Context) {
     let issues = Issues::default();
     if let Some(r) = value.and_then(|value| Reader::new(value, String::new(), &issues)) {
         level.terrain = r.child("terrain", |r| Terrain::read(r, context));
+    }
+}
+
+fn read_floors(document: &Value, level: &mut Level, context: Context) {
+    let levels = document.get("world").and_then(|world| world.get("levels"));
+    let value = levels.and_then(|levels| levels.get(level.index.to_string()));
+    let issues = Issues::default();
+    if let Some(r) = value.and_then(|value| Reader::new(value, String::new(), &issues)) {
+        level.shapes = r.child("shapes", Shapes::read).unwrap_or_default();
+        level.tiles = read_tiles(&r, context);
     }
 }
 

@@ -308,3 +308,13 @@
 "Text Box" = "Textfeld";
 "Texts" = "Texte";
 "Click beside the texts to write; Return keeps the text, Escape discards it. Click a text to choose and drag it, double-click it to type in it." = "Klicke neben die Texte, um zu schreiben; Return übernimmt den Text, Escape verwirft ihn. Klicke einen Text an, um ihn zu wählen und zu ziehen, doppelklicke ihn, um darin zu tippen.";
+"Buildings" = "Gebäude";
+"Rectangle" = "Rechteck";
+"Ellipse" = "Ellipse";
+"Polygon" = "Polygon";
+"Floor Color" = "Bodenfarbe";
+"No Wall" = "Keine Wand";
+"Wall Color" = "Wandfarbe";
+"Bevelled Corners" = "Abgeschrägte Ecken";
+"Choose a tileset and drag on the map to draw a floor; hold Option to take the shape away. Click a building to choose it and take on its look, then drag its corners and edges; Delete removes the corner under the pointer." = "Wähle ein Bodenset und ziehe auf der Karte, um einen Boden zu zeichnen; mit gedrückter Wahltaste wird die Form abgezogen. Klicke ein Gebäude an, um es zu wählen und sein Aussehen zu übernehmen, und ziehe dann an seinen Ecken und Kanten; Löschen entfernt die Ecke unter dem Zeiger.";
+"Each click adds a corner. Double-click or a click on the first corner finishes the floor; hold Option to take it away. Delete removes the last corner. A click on a building chooses it." = "Jeder Klick setzt eine Ecke. Ein Doppelklick oder ein Klick auf die erste Ecke beendet den Boden; mit gedrückter Wahltaste wird er abgezogen. Löschen entfernt die letzte Ecke. Ein Klick auf ein Gebäude wählt es.";

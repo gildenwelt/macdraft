@@ -1,5 +1,6 @@
 //! What the app does behind its windows: open maps, shared packs and the view of each window.
 
+mod building;
 mod editing;
 mod export_job;
 mod file_names;
@@ -12,6 +13,7 @@ mod view;
 mod workspace;
 mod writing;
 
+pub use building::{BuildingBrush, BuildingShape};
 pub use editing::{Chosen, ChosenPortal, Grip};
 pub use export_job::{ExportJob, ExportRequest, ExportState, LevelExport};
 pub use file_names::file_names;

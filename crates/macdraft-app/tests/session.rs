@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use macdraft_app::{
-    back_up, backup_file, Brush, ExportJob, ExportRequest, ExportState, Grip, Kind, LevelExport,
-    Output, Phase, Scope, Session, Settings, Status, Workspace,
+    back_up, backup_file, Brush, BuildingShape, ExportJob, ExportRequest, ExportState, Grip, Kind,
+    LevelExport, Output, Phase, Scope, Session, Settings, Status, Workspace,
 };
 use macdraft_core::edit::{LineStyle, PortalProperty, Property, TerrainSwitch};
 use macdraft_core::edit::{Order, LIGHT_SHAPES};
@@ -1414,4 +1414,117 @@ fn texts_are_written_on_the_map() {
         assert!(session.undo());
     }
     assert_eq!(session.text().unwrap(), original);
+}
+
+#[test]
+fn buildings_are_drawn_and_changed() {
+    let (folder, workspace, session, _picture) = drawable();
+    let red = image([250, 0, 0]);
+    let files = [("textures/tilesets/simple/red.png", red.as_slice())];
+    fs::write(folder.path().join("c.dungeondraft_pack"), fixtures::pack("Floors", "1", &files))
+        .unwrap();
+    workspace.set_packs(vec![folder.path().to_owned()], Vec::new());
+    let start = Instant::now();
+    while session.textures(Kind::Buildings, Scope::All, "", None, None).textures.is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    wait(&session, "a picture", is_settled);
+    let original = session.text().unwrap();
+    let tileset_path = "res://packs/Floors/textures/tilesets/simple/red.png";
+    let tileset = TextureRef::new(tileset_path);
+    session.start_placing(tileset);
+    assert_eq!(session.brush().kind(), Kind::Buildings);
+    let mut brush = session.brush();
+    brush.building.wall = Some(line_texture("walls/stone.png"));
+    session.set_brush(brush.clone());
+    assert_eq!(workspace.settings().building().wall, brush.building.wall, "kept");
+
+    // A rectangle over the first cell.
+    workspace.settings().set_snaps(true);
+    assert!(session.press_building(at(2.0, 2.0), false));
+    session.drag_building(at(63.0, 62.0), false);
+    assert_eq!(session.building_size(), Some(Vec2::new(1.0, 1.0)));
+    assert!(session.release_building());
+    let text = session.text().unwrap();
+    assert!(text.contains("PoolIntArray( 1, -1, -1, -1, -1, -1 )"), "{text}");
+    assert!(text.contains("res://packs/Lines/textures/walls/stone.png"));
+    assert!(!session.press_building(at(2.0, 2.0), false) || !session.release_building());
+
+    // A polygon around it takes it away again.
+    brush.building.shape = BuildingShape::Polygon;
+    session.set_brush(brush.clone());
+    session.set_subtracting(true);
+    for point in [(-4.0, -4.0), (70.0, -4.0), (70.0, 70.0), (-4.0, 70.0)] {
+        assert!(!session.place(at(point.0, point.1), false));
+    }
+    assert!(session.place(at(-3.0, -3.0), false), "the first point closes it");
+    let text = session.text().unwrap();
+    assert!(text.contains("PoolIntArray( -1, -1, -1, -1, -1, -1 )"), "{text}");
+    session.set_subtracting(false);
+    assert!(session.undo());
+
+    // Without a tileset, a click on the building chooses it and takes on its look.
+    assert!(session.stop_placing());
+    session.set_focus(Some(Kind::Buildings));
+    brush.building.shape = BuildingShape::Rectangle;
+    brush.building.wall = None;
+    session.set_brush(brush.clone());
+    assert!(session.press_building(at(30.0, 30.0), false));
+    assert!(!session.release_building());
+    assert!(session.has_chosen_building());
+    let brush = session.brush();
+    assert_eq!(brush.texture.as_ref().map(TextureRef::path), Some(tileset_path));
+    assert_eq!(brush.building.wall, Some(line_texture("walls/stone.png")));
+
+    // A corner is moved, and the building keeps its tileset.
+    session.hover(Some(at(64.0, 64.0)), false);
+    assert!(session.press_building(at(64.0, 64.0), false));
+    session.drag_building(at(128.0, 64.0), false);
+    assert!(session.release_building());
+    let text = session.text().unwrap();
+    assert!(text.contains("512, 256"), "{text}");
+    assert!(text.contains("PoolIntArray( 1, 1, -1, -1, -1, -1 )"), "{text}");
+
+    // The library changes its look.
+    let mut changed = brush.clone();
+    changed.building.floor_color = Color { a: 255, r: 0x12, g: 0x34, b: 0x56 };
+    session.set_brush(changed.clone());
+    assert!(session.restyle_building());
+    assert!(session.text().unwrap().contains("ff123456"));
+    assert!(!session.restyle_building(), "nothing more to change");
+    changed.building.wall = None;
+    session.set_brush(changed);
+    assert!(session.restyle_building());
+    assert!(!session.text().unwrap().contains("walls/stone.png"));
+
+    // Escape chooses nothing.
+    session.cancel_editing();
+    assert!(!session.has_chosen_building());
+    for _ in 0..4 {
+        assert!(session.undo());
+    }
+    assert_eq!(session.text().unwrap(), original);
+}
+
+#[test]
+fn the_library_chooses_only_its_kind() {
+    let (_folder, _workspace, session, _picture) = editable();
+    let click = |x: f64| {
+        session.press(at(x, 32.0), false);
+        assert!(!session.release());
+        session.chosen().count
+    };
+    assert_eq!(click(32.0), 1);
+    session.set_focus(Some(Kind::Walls));
+    assert_eq!(session.chosen().count, 0, "objects are no longer chosen");
+    assert_eq!(click(32.0), 0);
+    session.choose_all();
+    assert_eq!(session.chosen().count, 0);
+    session.set_focus(Some(Kind::Objects));
+    assert_eq!(click(32.0), 1);
+    session.choose_all();
+    assert_eq!(session.chosen().count, 2);
+    session.set_focus(None);
+    assert_eq!(session.chosen().count, 2);
 }

@@ -1,6 +1,7 @@
 //! Changes of a map and their opposites (REQ-018, REQ-022, DEC-030). An edit replaces single values of the
 //! document, everything else stays as it is in the file.
 
+mod building;
 mod light;
 mod portal;
 mod shape;
@@ -20,6 +21,10 @@ use crate::map::{
 use crate::replace::Replaced;
 use crate::texture::{Source, TextureRef};
 use crate::variant::{self, Color, Vec2};
+pub use building::{
+    building_at, building_look, corner_at, ellipse, rectangle, BuildingLook, BuildingStyle, Corner,
+    FLOOR_CELL,
+};
 pub use light::{NewLight, LIGHT_INTENSITIES, LIGHT_RANGES, LIGHT_SHAPES};
 pub use portal::{spot, NewPortal, PortalProperty, Spot, NO_TEXTURE, RADII};
 pub use shape::{least, nearest, PointChange, WIDTHS};
@@ -47,6 +52,8 @@ pub struct Parts {
     pub lists: BTreeSet<(u32, List)>,
     /// Levels whose terrain changes.
     pub terrains: BTreeSet<u32>,
+    /// Levels whose building outlines or floor cells change.
+    pub floors: BTreeSet<u32>,
 }
 
 /// Changes that belong together, in order.
@@ -101,9 +108,9 @@ impl Edit {
     }
 
     /// The lists of elements that change, with their levels. Nothing if anything else changes in the
-    /// typed view.
+    /// typed view, floors included.
     pub fn lists(&self) -> Option<BTreeSet<(u32, List)>> {
-        self.parts().map(|parts| parts.lists)
+        self.parts().filter(|parts| parts.floors.is_empty()).map(|parts| parts.lists)
     }
 
     /// The lists and terrains that change. Nothing if anything else changes in the typed view.
@@ -120,6 +127,13 @@ impl Edit {
                         if world == "world" && levels == "levels" && terrain == "terrain" =>
                     {
                         _ = parts.terrains.insert(level.parse().ok()?);
+                    }
+                    [world, levels, level, floor]
+                        if world == "world"
+                            && levels == "levels"
+                            && (floor == "shapes" || floor == "tiles") =>
+                    {
+                        _ = parts.floors.insert(level.parse().ok()?);
                     }
                     _ => return None,
                 },

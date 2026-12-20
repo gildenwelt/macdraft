@@ -211,6 +211,21 @@ final class MapModel: ObservableObject {
         refresh()
     }
 
+    /// Changes the look of floors, and that of the chosen building (REQ-029).
+    func changeFloors(_ change: (inout Brush) -> Void) {
+        changeBrush(change)
+        edit { $0.restyleBuilding() }
+    }
+
+    /// The kind the library shows; only elements of that kind are chosen (REQ-030).
+    @Published private(set) var focus: ElementKind?
+
+    func setFocus(_ kind: ElementKind?) {
+        focus = kind
+        session.setFocus(kind: kind)
+        refresh()
+    }
+
     /// After a step was taken back or repeated.
     func steppedBack() {
         edits += 1

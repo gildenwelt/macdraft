@@ -21,6 +21,7 @@ use macdraft_core::texture::TextureRef;
 use macdraft_core::variant::{Color, Vec2};
 use macdraft_render::Images;
 
+use crate::building::{BuildingBrush, BuildingShape};
 use crate::editing::NEAR_HANDLE;
 use crate::session::Session;
 use crate::terrain::TerrainStyle;
@@ -54,12 +55,17 @@ pub enum Kind {
     Lights,
     /// Texts have no texture: they are written on the map.
     Texts,
+    /// Floors of buildings, by their tileset (REQ-029).
+    Buildings,
 }
 
 impl Kind {
     pub fn of(texture: &TextureRef) -> Self {
         if texture.path() == NO_TEXTURE || is_portal(texture) {
             return Self::Portals;
+        }
+        if is_tileset(texture) {
+            return Self::Buildings;
         }
         match List::of(texture) {
             Some(List::Paths) => Self::Paths,
@@ -78,6 +84,7 @@ impl Kind {
             Self::Terrain => Some(Category::Terrain),
             Self::Lights => Some(Category::Lights),
             Self::Texts => None,
+            Self::Buildings => Some(Category::SmartTilesets),
         }
     }
 }
@@ -155,6 +162,8 @@ pub struct Brush {
     pub light: LightStyle,
     /// Kept in the settings.
     pub text: TextStyle,
+    /// Kept in the settings.
+    pub building: BuildingBrush,
 }
 
 impl Brush {
@@ -184,6 +193,7 @@ impl Brush {
             terrain: TerrainStyle::default(),
             light: LightStyle::new(map),
             text: TextStyle::default(),
+            building: BuildingBrush::default(),
         }
     }
 
@@ -197,9 +207,12 @@ impl Brush {
         let list = match self.kind() {
             Kind::Paths => List::Paths,
             Kind::Walls => List::Walls,
-            Kind::Objects | Kind::Portals | Kind::Terrain | Kind::Lights | Kind::Texts => {
-                return None
-            }
+            Kind::Objects
+            | Kind::Portals
+            | Kind::Terrain
+            | Kind::Lights
+            | Kind::Texts
+            | Kind::Buildings => return None,
         };
         let style = LineStyle { layer: self.layer, ..self.line.clone() };
         Some(NewLine { list, texture: self.texture.clone()?, points, closed, style })
@@ -254,6 +267,14 @@ impl Brush {
             opacity: OPACITY,
         })
     }
+}
+
+/// The categories of floor textures.
+const TILESETS: [Category; 3] =
+    [Category::SimpleTilesets, Category::SmartTilesets, Category::DoubleSmartTilesets];
+
+fn is_tileset(texture: &TextureRef) -> bool {
+    texture.inner().and_then(Category::of).is_some_and(|category| TILESETS.contains(&category))
 }
 
 /// Half the width of a door: that of its image, or the chosen one for openings.
@@ -314,7 +335,23 @@ impl Session {
             Scope::Favorites => Some(settings.favorite_objects()),
         };
         let (pack, tag) = (pack.map(str::to_owned), tag.map(str::to_owned));
-        browse::textures(&library, category, &Query { search: search.to_owned(), pack, tag, only })
+        let query = Query { search: search.to_owned(), pack, tag, only };
+        if kind != Kind::Buildings {
+            return browse::textures(&library, category, &query);
+        }
+        let mut all = Choices::default();
+        for category in TILESETS {
+            let choices = browse::textures(&library, category, &query);
+            all.textures.extend(choices.textures);
+            all.unavailable += choices.unavailable;
+            for pack in choices.packs {
+                if !all.packs.contains(&pack) {
+                    all.packs.push(pack);
+                }
+            }
+        }
+        all.packs.sort_by_key(|(_, name)| name.to_lowercase());
+        all
     }
 
     fn textures_of_map(&self, kind: Kind) -> Vec<TextureRef> {
@@ -324,6 +361,8 @@ impl Session {
         let textures: Vec<&TextureRef> = if kind == Kind::Portals {
             let walls = levels.flat_map(|level| &level.walls);
             walls.flat_map(|wall| &wall.portals).filter_map(|p| p.texture.as_ref()).collect()
+        } else if kind == Kind::Buildings {
+            levels.flat_map(|level| level.tiles.lookup.values()).collect()
         } else if kind == Kind::Terrain {
             let slots = levels.flat_map(|level| level.terrain.iter().flat_map(|t| &t.slots));
             slots.filter_map(|slot| slot.texture.as_ref()).collect()
@@ -348,7 +387,8 @@ impl Session {
     pub fn brush(&self) -> Brush {
         let known = lock(&self.shared.state).editing.brush.clone();
         let brush = known.unwrap_or_else(|| Brush::new(&self.shared.map()));
-        Brush { text: self.shared.workspace.settings().text(), ..brush }
+        let settings = self.shared.workspace.settings();
+        Brush { text: settings.text(), building: settings.building(), ..brush }
     }
 
     /// Changes everything but the texture.
@@ -378,6 +418,7 @@ impl Session {
         let portal = PortalStyle { width, ..brush.portal };
         let Some(terrain) = brush.terrain.clamped() else { return };
         self.shared.workspace.settings().set_text(&brush.text);
+        self.shared.workspace.settings().set_building(&brush.building);
         let light = LightStyle {
             range: brush.light.range.clamp(*LIGHT_RANGES.start(), *LIGHT_RANGES.end()),
             intensity: brush
@@ -399,7 +440,7 @@ impl Session {
         });
     }
 
-    fn change_brush(&self, brush: Brush) {
+    pub(crate) fn change_brush(&self, brush: Brush) {
         self.shared.change(|state| {
             state.editing.brush = Some(brush);
             state.status.selection += 1;
@@ -454,6 +495,14 @@ impl Session {
             let size = images.and_then(|(_, images)| images.size(&texture));
             brush.line.width = size.map_or(WIDTH, |(_, height)| f64::from(height));
         }
+        if brush.texture.as_ref() != Some(&texture) && Kind::of(&texture) == Kind::Buildings {
+            // As in the original, a tileset brings its own colour.
+            let library = self.shared.workspace.library();
+            let pack = library.as_ref().and_then(|l| l.resolve(&texture, None).ok());
+            let color = pack.and_then(|p| p.tilesets.get(texture.path()).and_then(|t| t.color));
+            brush.building.floor_color = color.unwrap_or(WHITE);
+            self.shared.workspace.settings().set_building(&brush.building);
+        }
         lock(&self.shared.state).editing.line.clear();
         self.change_brush(Brush { texture: Some(texture), is_colorable, ..brush });
     }
@@ -464,6 +513,7 @@ impl Session {
         if brush.texture.is_none() {
             return false;
         }
+        _ = self.forget_building();
         {
             let editing = &mut lock(&self.shared.state).editing;
             editing.pointer = None;
@@ -480,6 +530,9 @@ impl Session {
     pub fn hover(&self, at: Option<Vec2>, invert: bool) {
         if self.hover_painting(at) {
             return;
+        }
+        if self.works_on_buildings() {
+            self.hover_building(at);
         }
         let snaps = self.shared.workspace.settings().snaps() != invert;
         {
@@ -500,7 +553,7 @@ impl Session {
             }
             state.editing.pointer = position;
             // Before its first point there is nothing to see of a line.
-            let is_line = matches!(kind, Kind::Paths | Kind::Walls);
+            let is_line = matches!(kind, Kind::Paths | Kind::Walls | Kind::Buildings);
             if is_line && state.editing.line.is_empty() {
                 return;
             }
@@ -517,6 +570,10 @@ impl Session {
             Kind::Paths | Kind::Walls => return self.add_point(at),
             Kind::Portals => return self.place_portal(),
             Kind::Terrain | Kind::Texts => return false,
+            Kind::Buildings if self.brush().building.shape == BuildingShape::Polygon => {
+                return self.add_point(at)
+            }
+            Kind::Buildings => return false,
             Kind::Lights => return self.place_light(),
             Kind::Objects => {}
         }
@@ -611,6 +668,14 @@ impl Session {
 
     fn end_line(&self, closed: bool) -> bool {
         let points = lock(&self.shared.state).editing.line.clone();
+        if self.brush().kind() == Kind::Buildings {
+            let is_changed = points.len() >= 3 && self.draw_polygon(&points);
+            if is_changed {
+                lock(&self.shared.state).editing.line.clear();
+                self.line_has_changed();
+            }
+            return is_changed;
+        }
         let Some(line) = self.brush().line(points, closed) else { return false };
         let is_changed =
             self.insert(&line.texture, |editor, library| editor.insert_line(library, &line).0);

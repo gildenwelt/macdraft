@@ -75,6 +75,8 @@ It is built in steps:
 
 - **M6a Lights:** place from the library, choose, move, change, marks, lit while placing: REQ-027.
 - **M6b Texts:** write on the map, choose, move, change font, size, colour and box: REQ-028.
+- **M6c Buildings:** draw floors as rectangles, ellipses and polygons, take them away, choose a building by a click, move its corners and change its look; floor cells and walls follow: REQ-029.
+  While the library is open, only elements of its kind are chosen: REQ-030.
 
 ## Feature coverage
 
