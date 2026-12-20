@@ -99,6 +99,7 @@ final class MapModel: ObservableObject {
         selection = session.chosen()
         brush = session.brush()
         terrain = session.terrain()
+        cave = session.cave()
         palette = session.palette()
         lightPalette = session.lightPalette()
         let (info, status) = (session.info(), session.status())
@@ -154,6 +155,9 @@ final class MapModel: ObservableObject {
         if status.revision != before.revision {
             missing = session.missing()
             replaced = session.replaced()
+        }
+        if status.revision != before.revision || status.selection != before.selection {
+            cave = session.cave()
         }
         if status.selection != before.selection {
             selection = session.chosen()
@@ -216,6 +220,9 @@ final class MapModel: ObservableObject {
         changeBrush(change)
         edit { $0.restyleBuilding() }
     }
+
+    /// The cave of the shown level (REQ-031).
+    @Published private(set) var cave: CaveLook?
 
     /// The kind the library shows; only elements of that kind are chosen (REQ-030).
     @Published private(set) var focus: ElementKind?

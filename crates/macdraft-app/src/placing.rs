@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use macdraft_core::browse::{self, Query};
 use macdraft_core::edit::{
     self, Edit, Editor, LineStyle, NewLight, NewLine, NewObject, NewPortal, Spot, TextStyle,
-    LIGHT_INTENSITIES, LIGHT_RANGES, NO_TEXTURE, RADII, WIDTHS,
+    CAVE_SIZES, LIGHT_INTENSITIES, LIGHT_RANGES, NO_TEXTURE, RADII, WIDTHS,
 };
 use macdraft_core::library::Library;
 use macdraft_core::map::{
@@ -24,6 +24,7 @@ use macdraft_render::Images;
 use crate::building::{BuildingBrush, BuildingShape};
 use crate::editing::NEAR_HANDLE;
 use crate::session::Session;
+use crate::settings::CaveStyle;
 use crate::terrain::TerrainStyle;
 use crate::workspace::lock;
 
@@ -57,6 +58,8 @@ pub enum Kind {
     Texts,
     /// Floors of buildings, by their tileset (REQ-029).
     Buildings,
+    /// Caves are painted; their textures are those of the cave of a level (REQ-031).
+    Caves,
 }
 
 impl Kind {
@@ -66,6 +69,9 @@ impl Kind {
         }
         if is_tileset(texture) {
             return Self::Buildings;
+        }
+        if texture.inner().and_then(Category::of) == Some(Category::Caves) {
+            return Self::Caves;
         }
         match List::of(texture) {
             Some(List::Paths) => Self::Paths,
@@ -85,6 +91,7 @@ impl Kind {
             Self::Lights => Some(Category::Lights),
             Self::Texts => None,
             Self::Buildings => Some(Category::SmartTilesets),
+            Self::Caves => Some(Category::Caves),
         }
     }
 }
@@ -164,6 +171,8 @@ pub struct Brush {
     pub text: TextStyle,
     /// Kept in the settings.
     pub building: BuildingBrush,
+    /// Kept in the settings.
+    pub cave: CaveStyle,
 }
 
 impl Brush {
@@ -194,6 +203,7 @@ impl Brush {
             light: LightStyle::new(map),
             text: TextStyle::default(),
             building: BuildingBrush::default(),
+            cave: CaveStyle::default(),
         }
     }
 
@@ -212,7 +222,8 @@ impl Brush {
             | Kind::Terrain
             | Kind::Lights
             | Kind::Texts
-            | Kind::Buildings => return None,
+            | Kind::Buildings
+            | Kind::Caves => return None,
         };
         let style = LineStyle { layer: self.layer, ..self.line.clone() };
         Some(NewLine { list, texture: self.texture.clone()?, points, closed, style })
@@ -363,6 +374,8 @@ impl Session {
             walls.flat_map(|wall| &wall.portals).filter_map(|p| p.texture.as_ref()).collect()
         } else if kind == Kind::Buildings {
             levels.flat_map(|level| level.tiles.lookup.values()).collect()
+        } else if kind == Kind::Caves {
+            levels.filter_map(|level| level.cave.as_ref()?.texture.as_ref()).collect()
         } else if kind == Kind::Terrain {
             let slots = levels.flat_map(|level| level.terrain.iter().flat_map(|t| &t.slots));
             slots.filter_map(|slot| slot.texture.as_ref()).collect()
@@ -388,7 +401,9 @@ impl Session {
         let known = lock(&self.shared.state).editing.brush.clone();
         let brush = known.unwrap_or_else(|| Brush::new(&self.shared.map()));
         let settings = self.shared.workspace.settings();
-        Brush { text: settings.text(), building: settings.building(), ..brush }
+        let cave = settings.cave();
+        let cave = CaveStyle { size: cave.size.min(CAVE_SIZES - 1), ..cave };
+        Brush { text: settings.text(), building: settings.building(), cave, ..brush }
     }
 
     /// Changes everything but the texture.
@@ -419,6 +434,8 @@ impl Session {
         let Some(terrain) = brush.terrain.clamped() else { return };
         self.shared.workspace.settings().set_text(&brush.text);
         self.shared.workspace.settings().set_building(&brush.building);
+        let cave = CaveStyle { size: brush.cave.size.min(CAVE_SIZES - 1), ..brush.cave };
+        self.shared.workspace.settings().set_cave(cave);
         let light = LightStyle {
             range: brush.light.range.clamp(*LIGHT_RANGES.start(), *LIGHT_RANGES.end()),
             intensity: brush
@@ -438,6 +455,7 @@ impl Session {
             light,
             ..brush
         });
+        self.follow_blasted();
     }
 
     pub(crate) fn change_brush(&self, brush: Brush) {
@@ -534,6 +552,9 @@ impl Session {
         if self.works_on_buildings() {
             self.hover_building(at);
         }
+        if self.paints_caves() {
+            self.hover_cave(at);
+        }
         let snaps = self.shared.workspace.settings().snaps() != invert;
         {
             let mut state = lock(&self.shared.state);
@@ -569,7 +590,7 @@ impl Session {
         match self.brush().kind() {
             Kind::Paths | Kind::Walls => return self.add_point(at),
             Kind::Portals => return self.place_portal(),
-            Kind::Terrain | Kind::Texts => return false,
+            Kind::Terrain | Kind::Texts | Kind::Caves => return false,
             Kind::Buildings if self.brush().building.shape == BuildingShape::Polygon => {
                 return self.add_point(at)
             }

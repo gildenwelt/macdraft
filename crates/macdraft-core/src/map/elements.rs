@@ -100,6 +100,11 @@ impl BitGrid {
     pub fn is_empty(&self) -> bool {
         self.bytes.iter().all(|byte| *byte == 0)
     }
+
+    /// One bit per point, row by row, least significant bit first.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
 }
 
 fn check_size(r: &Reader, key: &str, expected: u64, found: usize) -> Option<()> {

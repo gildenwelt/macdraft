@@ -1528,3 +1528,66 @@ fn the_library_chooses_only_its_kind() {
     session.set_focus(None);
     assert_eq!(session.chosen().count, 2);
 }
+
+#[test]
+fn caves_are_painted() {
+    let (_folder, _workspace, session, _picture) = editable();
+    wait(&session, "a picture", is_settled);
+    let original = session.text().unwrap();
+    assert!(!session.press_cave(at(32.0, 32.0), false), "only while the library shows caves");
+    session.set_focus(Some(Kind::Caves));
+    let bitmap = |session: &Session| {
+        let text = session.text().unwrap();
+        let document: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let cave = &document["world"]["levels"]["0"]["cave"];
+        (cave["bitmap"].clone(), cave["entrance_bitmap"].clone())
+    };
+    let (before, _) = bitmap(&session);
+
+    // A stroke is one step.
+    assert!(session.press_cave(at(32.0, 32.0), false));
+    session.drag_cave(at(48.0, 32.0));
+    session.drag_cave(at(64.0, 32.0));
+    assert_eq!(session.text().unwrap(), original, "only the picture changes");
+    assert!(session.release_cave());
+    let (dug, _) = bitmap(&session);
+    assert_ne!(dug, before);
+
+    // Filled again with Option.
+    assert!(session.press_cave(at(32.0, 32.0), true));
+    session.drag_cave(at(48.0, 32.0));
+    session.drag_cave(at(64.0, 32.0));
+    assert!(session.release_cave());
+    assert_eq!(bitmap(&session).0, before);
+
+    // Blasted open.
+    let mut brush = session.brush();
+    brush.cave.blast = true;
+    brush.cave.size = 9;
+    session.set_brush(brush);
+    assert_eq!(session.brush().cave.size, 4, "the largest");
+    assert!(session.press_cave(at(32.0, 32.0), false));
+    assert!(session.release_cave());
+    let (_, blasted) = bitmap(&session);
+    assert!(blasted.as_str().is_some_and(|text| text.contains('1') || text.contains('2')));
+
+    // Colours and texture.
+    let red = Color { a: 255, r: 200, g: 0, b: 0 };
+    let cave = session.cave().unwrap();
+    assert!(session.set_cave_colors(red, cave.wall_color));
+    assert!(!session.set_cave_colors(red, cave.wall_color));
+    assert_eq!(session.cave().unwrap().ground_color, red);
+    let rock = TextureRef::new("res://packs/Other/textures/caves/rock/floor.png");
+    assert!(session.set_cave_texture(rock.clone()));
+    assert_eq!(session.cave().unwrap().texture, Some(rock));
+
+    // Nothing is chosen with the cave brush.
+    session.press(at(32.0, 32.0), false);
+    assert!(!session.release());
+    assert_eq!(session.chosen().count, 0);
+
+    for _ in 0..5 {
+        assert!(session.undo());
+    }
+    assert_eq!(session.text().unwrap(), original);
+}

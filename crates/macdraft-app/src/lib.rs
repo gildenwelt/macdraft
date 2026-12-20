@@ -1,6 +1,7 @@
 //! What the app does behind its windows: open maps, shared packs and the view of each window.
 
 mod building;
+mod cave;
 mod editing;
 mod export_job;
 mod file_names;
@@ -14,6 +15,7 @@ mod workspace;
 mod writing;
 
 pub use building::{BuildingBrush, BuildingShape};
+pub use cave::CaveInfo;
 pub use editing::{Chosen, ChosenPortal, Grip};
 pub use export_job::{ExportJob, ExportRequest, ExportState, LevelExport};
 pub use file_names::file_names;
@@ -21,7 +23,8 @@ pub use placing::{Brush, Kind, LightStyle, PortalStyle, Scope};
 pub use save::{back_up, backup_file};
 pub use session::{LevelName, MapInfo, Output, Performance, Phase, Session, Status};
 pub use settings::{
-    ExportDefaults, MapState, NewMapDefaults, PackFolder, Place, Settings, Sidebar, SizeTemplate,
+    CaveStyle, ExportDefaults, MapState, NewMapDefaults, PackFolder, Place, Settings, Sidebar,
+    SizeTemplate,
 };
 pub use terrain::{TerrainInfo, TerrainSlotInfo, TerrainStyle};
 pub use view::View;

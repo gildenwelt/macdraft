@@ -23,6 +23,7 @@ use macdraft_core::variant::{Color, Vec2};
 use macdraft_render::{Images, Marks};
 
 use crate::building::Building;
+use crate::cave::Caving;
 use crate::placing::{find_spot, portal_radius, snapped, Brush, Kind, NEAR_WALL, OPACITY};
 use crate::session::{Session, Shared};
 use crate::terrain::{self, Painting};
@@ -200,6 +201,8 @@ pub(crate) struct Editing {
     pub(crate) building: Building,
     /// While the library shows a kind, only elements of that kind are chosen (REQ-030).
     pub(crate) focus: Option<Kind>,
+    /// The cave brush (REQ-031).
+    pub(crate) caving: Caving,
     undo: Vec<Step>,
     redo: Vec<Step>,
 }
@@ -291,7 +294,7 @@ pub(crate) fn keeps(focus: Option<Kind>, list: List) -> bool {
         Some(Kind::Walls) => list == List::Walls,
         Some(Kind::Lights) => list == List::Lights,
         Some(Kind::Texts) => list == List::Texts,
-        Some(Kind::Portals | Kind::Terrain | Kind::Buildings) => false,
+        Some(Kind::Portals | Kind::Terrain | Kind::Buildings | Kind::Caves) => false,
     }
 }
 
@@ -310,6 +313,7 @@ impl Editing {
         self.transition = None;
         self.writing = None;
         self.building = Building { subtracts: self.building.subtracts, ..Building::default() };
+        self.caving = Caving::default();
         // Painting goes on, on another level as well.
         if let Some(painting) = &mut self.painting {
             (painting.pointer, painting.stroke) = (None, None);
@@ -323,6 +327,7 @@ impl Editing {
         let paints = self.painting.as_ref().is_some_and(|p| p.stroke.is_some());
         let hides_text = self.writing.as_ref().is_some_and(|w| w.place.is_some());
         paints
+            || self.caving.stroke.is_some()
             || hides_text
             || self.transition.is_some()
             || self.motion.is_some()
@@ -374,6 +379,7 @@ impl Editing {
         if let Some(stroke) = self.painting.as_ref().and_then(|p| p.stroke.as_ref()) {
             level.show_terrain_weights(&stroke.weights);
         }
+        self.caving.show(level);
         if let (Some(width), Some(terrain)) = (self.transition, level.terrain.as_mut()) {
             terrain.transition = width;
         }
@@ -409,6 +415,12 @@ impl Editing {
         if let Some(painting) = &self.painting {
             let size = self.brush.as_ref().map_or(terrain::SIZE, |brush| brush.terrain.size);
             marks.lines = painting.circle(size);
+            return marks;
+        }
+        if self.focus == Some(Kind::Caves) {
+            let size = self.brush.as_ref().map_or(1, |brush| brush.cave.size);
+            marks.lines = self.caving.circle(size);
+            marks.lines.extend_from_slice(&self.caving.blasted);
             return marks;
         }
         let draws_floors =
@@ -1071,6 +1083,7 @@ impl Session {
         if focus != Some(Kind::Buildings) {
             _ = self.forget_building();
         }
+        self.follow_blasted();
         self.shared.choose_all_of(choice);
     }
 

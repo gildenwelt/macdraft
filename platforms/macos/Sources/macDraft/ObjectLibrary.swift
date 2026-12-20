@@ -84,6 +84,7 @@ struct ObjectLibrary: View {
             Text("Lights").tag(ElementKind.lights)
             Text("Texts").tag(ElementKind.texts)
             Text("Buildings").tag(ElementKind.buildings)
+            Text("Caves").tag(ElementKind.caves)
         }
         .pickerStyle(.segmented)
         .labelsHidden()
@@ -148,6 +149,9 @@ private struct ObjectTile: View {
         if forFloors {
             return choice.path == model.brush.floorWall
         }
+        if kind == .caves {
+            return choice.path == model.cave?.texture
+        }
         guard kind == .terrain else { return choice.path == model.brush.texture }
         guard let terrain = model.terrain, let slot = terrain.painting.map(Int.init) else {
             return false
@@ -160,6 +164,10 @@ private struct ObjectTile: View {
             if forFloors {
                 let path = choice.path
                 model.changeFloors { $0.floorWall = path }
+            } else if kind == .caves {
+                // Caves are painted; a texture is that of the cave of the level (REQ-031).
+                let path = choice.path
+                model.edit { $0.setCaveTexture(texture: path) }
             } else if kind == .terrain {
                 let path = choice.path
                 model.edit { $0.paintWith(texture: path) }
@@ -267,11 +275,12 @@ private struct BrushControls: View {
             case .lights: lightControls
             case .texts: textControls
             case .buildings: buildingControls
+            case .caves: caveControls
             }
-            if kind != .terrain && kind != .texts {
+            if kind != .terrain && kind != .texts && kind != .caves {
                 Toggle("Snap to Grid", isOn: $library.snaps)
             }
-            if model.isPlacing || kind == .buildings {
+            if model.isPlacing || kind == .buildings || kind == .caves {
                 HStack {
                     hint.font(.caption).foregroundStyle(.secondary)
                     Spacer()
@@ -383,6 +392,30 @@ private struct BrushControls: View {
                     get: { brush.floorBevel },
                     set: { on in model.changeFloors { $0.floorBevel = on } }))
         }
+    }
+
+    /// The size and mode of the brush are kept; the colours are those of the cave of the level.
+    @ViewBuilder private var caveControls: some View {
+        Picker("Size", selection: value(\.caveSize)) {
+            ForEach(0..<5) { size in
+                Text(verbatim: "\(size + 1)").tag(UInt32(size))
+            }
+        }
+        .pickerStyle(.segmented)
+        Picker("Mode", selection: value(\.caveBlast)) {
+            Text("Dig").tag(false)
+            Text("Blast Open").tag(true)
+        }
+        .pickerStyle(.segmented)
+        if let cave = model.cave {
+            ColorField("Ground Color", palette: model.palette, color: cave.groundColor) { color in
+                model.edit { $0.setCaveColors(ground: color, wall: cave.wallColor) }
+            }
+            ColorField("Wall Color", palette: model.palette, color: cave.wallColor) { color in
+                model.edit { $0.setCaveColors(ground: cave.groundColor, wall: color) }
+            }
+        }
+        Toggle("Show Blasted Areas", isOn: value(\.caveShowsBlasted))
     }
 
     /// Chosen texts show their values here and take the changes, as in the original. The next
@@ -508,6 +541,10 @@ private struct BrushControls: View {
                     "Each click adds a corner. Double-click or a click on the first corner finishes the floor; hold Option to take it away. Delete removes the last corner. A click on a building chooses it."
                 )
             }
+        case .caves:
+            Text(
+                "Drag on the map to dig a cave, or to blast its walls open; hold Option to fill it or to close them. Control and the mouse wheel change the size."
+            )
         case .paths, .walls, .terrain:
             Text(
                 "Each click adds a point. Double-click or Return finishes, a click on the first point closes, Delete removes the last point."

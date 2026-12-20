@@ -196,6 +196,25 @@ impl BuildingDefaults {
     }
 }
 
+/// How the cave brush paints (REQ-031). Colours and texture belong to the map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CaveStyle {
+    /// 0 to 4.
+    pub size: usize,
+    /// Blasts walls open instead of digging.
+    pub blast: bool,
+    /// Marks the areas that are blasted open.
+    pub shows_blasted: bool,
+}
+
+impl Default for CaveStyle {
+    /// As in the original.
+    fn default() -> Self {
+        Self { size: 1, blast: false, shows_blasted: false }
+    }
+}
+
 /// Where a window looks at.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Place {
@@ -285,6 +304,7 @@ struct State {
     new_map: NewMapDefaults,
     text: TextDefaults,
     building: BuildingDefaults,
+    cave: CaveStyle,
     maps: HashMap<String, MapState>,
     /// Values that the files do not have yet, by key.
     changed: Map<String, Value>,
@@ -335,6 +355,7 @@ impl Settings {
                     take(&mut values, "new_map", &mut state.new_map, &mut wrong);
                     take(&mut values, "text", &mut state.text, &mut wrong);
                     take(&mut values, "building", &mut state.building, &mut wrong);
+                    take(&mut values, "cave", &mut state.cave, &mut wrong);
                     if !wrong.is_empty() {
                         let text = format!("{SETTINGS}: {} cannot be used", wrong.join(", "));
                         state.problems.insert(SETTINGS, text);
@@ -425,6 +446,19 @@ impl Settings {
             self.change(|state| {
                 state.changed.insert("building".into(), json!(building));
                 state.building = building;
+            });
+        }
+    }
+
+    pub fn cave(&self) -> CaveStyle {
+        lock(&self.inner.state).cave
+    }
+
+    pub fn set_cave(&self, style: CaveStyle) {
+        if lock(&self.inner.state).cave != style {
+            self.change(|state| {
+                state.changed.insert("cave".into(), json!(style));
+                state.cave = style;
             });
         }
     }
@@ -725,6 +759,8 @@ mod tests {
             bevel: false,
         };
         settings.set_building(&building);
+        let cave = CaveStyle { size: 4, blast: true, shows_blasted: true };
+        settings.set_cave(cave);
         settings.set_map("/map", state(3));
         settings.save();
 
@@ -740,6 +776,7 @@ mod tests {
         assert_eq!(again.new_map(), new_map);
         assert_eq!(again.text(), text);
         assert_eq!(again.building(), building);
+        assert_eq!(again.cave(), cave);
         assert_eq!(again.map("/map"), Some(state(3)));
         assert_eq!(again.map("/other"), None);
     }

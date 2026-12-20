@@ -219,6 +219,19 @@ Byte length is `floor(bits / 8) + 1`.
 An `entrance_bitmap` of the wrong length is ignored with a warning.
 The grid has a margin of one cell on each side; the cell size is 64 units.
 
+Bit `(x, y)` is the point `((x - 1) * 64, (y - 1) * 64)` of the map.
+
+How the original changes caves (D unless marked):
+
+- Its cave brush has five sizes.
+  For digging they are discs of 3, 4, 5, 6 and 11 points, for blasting of 3, 4, 5, 6 and 7 points; the outline at the pointer has a radius of the size times 64 units.
+- The brush sets the points of `bitmap` when digging and of `entrance_bitmap` when blasting; with Alt held it clears them.
+- While the button is held, it paints again only when the pointer has moved at least 32 units.
+- Where exactly the disc lies at the pointer is decided by the engine; macDraft puts its middle on the pointer (C).
+- A stroke is one step to take back.
+  After digging, the walls of the buildings are cut anew by the cave, matched to the old ones as when buildings are drawn (section 5.1), in the same step.
+- New caves have the colour `ff7f7e71` for ground and walls and the texture `res://textures/caves/colorable/floor.png`.
+
 ### 5.6 `terrain`
 
 | Field | Default | Meaning |

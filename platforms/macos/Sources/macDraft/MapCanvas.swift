@@ -31,6 +31,8 @@ final class CanvasView: NSView {
     private var isEditing = false
     /// A rectangle or ellipse is being drawn, or a corner of a floor moved (REQ-029).
     private var isShaping = false
+    /// A stroke of the cave brush is being painted (REQ-031).
+    private var isCaving = false
     private var sizeLabel: NSTextField?
     private var isOverGrip = false
     /// Where the pointer is, while it is above the map.
@@ -161,6 +163,9 @@ final class CanvasView: NSView {
         hover(event)
     }
 
+    /// Whether the pointer paints caves (REQ-031).
+    private var paintsCaves: Bool { model.focus == .caves }
+
     /// Whether the pointer works on buildings: the library shows them, or a tileset is chosen.
     private var drawsFloors: Bool {
         model.focus == .buildings || (model.isPlacing && model.brush.kind == .buildings)
@@ -196,7 +201,7 @@ final class CanvasView: NSView {
     }
 
     private func hover(_ event: NSEvent) {
-        if model.isPlacing || model.isPainting || drawsFloors, let lastPoint {
+        if model.isPlacing || model.isPainting || drawsFloors || paintsCaves, let lastPoint {
             session.hover(x: lastPoint.x, y: lastPoint.y, invert: invertsSnapping(event))
         }
     }
@@ -268,6 +273,15 @@ final class CanvasView: NSView {
             steps = delta > 0 ? 1 : delta < 0 ? -1 : 0
         }
         guard steps != 0 else { return }
+        if paintsCaves {
+            // Five sizes, as in the original.
+            guard event.modifierFlags.contains(.control) else { return }
+            model.changeBrush { brush in
+                let size = Int(brush.caveSize) + (steps > 0 ? 1 : -1)
+                brush.caveSize = UInt32(min(max(size, 0), 4))
+            }
+            return
+        }
         if event.modifierFlags.contains(.control) {
             let factor = pow(isPrecise ? 1.01 : 1.05, steps)
             /// In whole steps. Small sizes have to change as well.
@@ -286,7 +300,7 @@ final class CanvasView: NSView {
                 case .objects: brush.scale = scaled(brush.scale * 100) / 100
                 case .paths: brush.width = scaled(brush.width * 100) / 100
                 case .lights: brush.lightRange = scaled(brush.lightRange * 10) / 10
-                case .walls, .portals, .terrain, .texts, .buildings: break
+                case .walls, .portals, .terrain, .texts, .buildings, .caves: break
                 }
             }
         } else {
@@ -299,7 +313,7 @@ final class CanvasView: NSView {
         let isMomentum = !event.momentumPhase.isEmpty
         if !isMomentum {
             let modifiers = event.modifierFlags.intersection([.control, .option])
-            let paints = model.isPainting && modifiers.contains(.control)
+            let paints = (model.isPainting || paintsCaves) && modifiers.contains(.control)
             scrollsBrush = (model.isPlacing && !modifiers.isEmpty) || paints
         }
         if scrollsBrush {
@@ -361,6 +375,10 @@ final class CanvasView: NSView {
             isEditing = true
             session.press(x: at.x, y: at.y, extend: false)
             startHolding()
+        } else if paintsCaves {
+            let at = pixel(event)
+            let erases = event.modifierFlags.contains(.option)
+            isCaving = session.pressCave(x: at.x, y: at.y, erases: erases)
         } else if model.isWriting && !model.isPlacing {
             // As in the original: a text is chosen and moved, typed in after a double-click, and
             // a click beside all texts writes a new one.
@@ -408,7 +426,11 @@ final class CanvasView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        if isShaping {
+        if isCaving {
+            let at = pixel(event)
+            session.dragCave(x: at.x, y: at.y)
+            updatePointer(event)
+        } else if isShaping {
             let at = pixel(event)
             session.dragBuilding(x: at.x, y: at.y, invert: invertsSnapping(event))
             showSize(at: convert(event.locationInWindow, from: nil))
@@ -433,6 +455,11 @@ final class CanvasView: NSView {
     override func mouseUp(with event: NSEvent) {
         if isSpaceDown {
             NSCursor.openHand.set()
+        }
+        if isCaving {
+            isCaving = false
+            model.edit { $0.releaseCave() }
+            return
         }
         if isShaping {
             isShaping = false

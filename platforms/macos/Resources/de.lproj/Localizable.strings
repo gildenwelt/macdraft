@@ -318,3 +318,10 @@
 "Bevelled Corners" = "Abgeschrägte Ecken";
 "Choose a tileset and drag on the map to draw a floor; hold Option to take the shape away. Click a building to choose it and take on its look, then drag its corners and edges; Delete removes the corner under the pointer." = "Wähle ein Bodenset und ziehe auf der Karte, um einen Boden zu zeichnen; mit gedrückter Wahltaste wird die Form abgezogen. Klicke ein Gebäude an, um es zu wählen und sein Aussehen zu übernehmen, und ziehe dann an seinen Ecken und Kanten; Löschen entfernt die Ecke unter dem Zeiger.";
 "Each click adds a corner. Double-click or a click on the first corner finishes the floor; hold Option to take it away. Delete removes the last corner. A click on a building chooses it." = "Jeder Klick setzt eine Ecke. Ein Doppelklick oder ein Klick auf die erste Ecke beendet den Boden; mit gedrückter Wahltaste wird er abgezogen. Löschen entfernt die letzte Ecke. Ein Klick auf ein Gebäude wählt es.";
+"Caves" = "Höhlen";
+"Mode" = "Modus";
+"Dig" = "Graben";
+"Blast Open" = "Sprengen";
+"Ground Color" = "Bodenfarbe";
+"Show Blasted Areas" = "Gesprengte Bereiche zeigen";
+"Drag on the map to dig a cave, or to blast its walls open; hold Option to fill it or to close them. Control and the mouse wheel change the size." = "Ziehe auf der Karte, um eine Höhle zu graben oder ihre Wände aufzusprengen; mit gedrückter Wahltaste wird sie gefüllt oder werden sie geschlossen. Control und das Mausrad ändern die Größe.";

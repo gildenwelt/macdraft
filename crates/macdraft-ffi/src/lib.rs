@@ -85,6 +85,8 @@ pub enum ElementKind {
     Texts,
     /// Floors of buildings, by their tileset.
     Buildings,
+    /// Caves are painted; their textures are those of the cave of a level.
+    Caves,
 }
 
 impl From<Kind> for ElementKind {
@@ -98,6 +100,7 @@ impl From<Kind> for ElementKind {
             Kind::Lights => Self::Lights,
             Kind::Texts => Self::Texts,
             Kind::Buildings => Self::Buildings,
+            Kind::Caves => Self::Caves,
         }
     }
 }
@@ -113,6 +116,7 @@ impl From<ElementKind> for Kind {
             ElementKind::Lights => Self::Lights,
             ElementKind::Texts => Self::Texts,
             ElementKind::Buildings => Self::Buildings,
+            ElementKind::Caves => Self::Caves,
         }
     }
 }
@@ -470,6 +474,20 @@ pub struct Brush {
     pub floor_wall: Option<String>,
     pub floor_wall_color: u32,
     pub floor_bevel: bool,
+    /// 0 to 4.
+    pub cave_size: u32,
+    /// Blasts cave walls open instead of digging.
+    pub cave_blast: bool,
+    /// Marks the areas of caves that are blasted open.
+    pub cave_shows_blasted: bool,
+}
+
+/// The cave of the shown level (REQ-031).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct CaveLook {
+    pub texture: Option<String>,
+    pub ground_color: u32,
+    pub wall_color: u32,
 }
 
 /// What is shown next to a map (REQ-014).
@@ -1702,6 +1720,40 @@ impl MapSession {
         self.session.set_focus(kind.map(Into::into));
     }
 
+    /// The cave of the shown level, or the look of a new one (REQ-031).
+    pub fn cave(&self) -> Option<CaveLook> {
+        let cave = self.session.cave()?;
+        Some(CaveLook {
+            texture: cave.texture.map(|t| t.path().to_owned()),
+            ground_color: number_of(cave.ground_color),
+            wall_color: number_of(cave.wall_color),
+        })
+    }
+
+    /// Returns whether the map has changed.
+    pub fn set_cave_texture(&self, texture: String) -> bool {
+        self.session.set_cave_texture(TextureRef::new(texture))
+    }
+
+    /// Returns whether the map has changed.
+    pub fn set_cave_colors(&self, ground: u32, wall: u32) -> bool {
+        self.session.set_cave_colors(color_of(ground), color_of(wall))
+    }
+
+    /// Begins a stroke of the cave brush; `erases` fills or closes. Returns whether it has begun.
+    pub fn press_cave(&self, x: f64, y: f64, erases: bool) -> bool {
+        self.session.press_cave(Vec2::new(x, y), erases)
+    }
+
+    pub fn drag_cave(&self, x: f64, y: f64) {
+        self.session.drag_cave(Vec2::new(x, y));
+    }
+
+    /// Writes the stroke into the map. Returns whether it has changed.
+    pub fn release_cave(&self) -> bool {
+        self.session.release_cave()
+    }
+
     /// Size of the shape being dragged.
     pub fn building_size(&self) -> Option<CellSize> {
         let size = self.session.building_size()?;
@@ -1882,6 +1934,9 @@ impl MapSession {
             floor_wall: brush.building.wall.as_ref().map(|wall| wall.path().to_owned()),
             floor_wall_color: number_of(brush.building.wall_color),
             floor_bevel: brush.building.bevel,
+            cave_size: brush.cave.size as u32,
+            cave_blast: brush.cave.blast,
+            cave_shows_blasted: brush.cave.shows_blasted,
         }
     }
 
@@ -1938,6 +1993,11 @@ impl MapSession {
                 wall: brush.floor_wall.map(TextureRef::new),
                 wall_color: color_of(brush.floor_wall_color),
                 bevel: brush.floor_bevel,
+            },
+            cave: macdraft_app::CaveStyle {
+                size: brush.cave_size as usize,
+                blast: brush.cave_blast,
+                shows_blasted: brush.cave_shows_blasted,
             },
         });
     }

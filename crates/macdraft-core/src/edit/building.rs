@@ -17,7 +17,7 @@ use super::portal::{self, Spot};
 use super::{joint_number, list_packs, number, vector, vectors, Change, Counter, Edit, Editor};
 use crate::geometry::{self, Bitmap, Offsets};
 use crate::library::Library;
-use crate::map::{Common, Joint, Level, List, Place, Wall, WallKind};
+use crate::map::{BitGrid, Common, Joint, Level, List, Place, Wall, WallKind};
 use crate::texture::TextureRef;
 use crate::variant::{self, Color, Vec2};
 
@@ -721,30 +721,108 @@ impl Editor<'_> {
 
     /// The lines of the walls along the outlines, without the parts inside the cave.
     fn wall_lines(&self, outlines: &[Vec<Vec2>]) -> Option<Vec<(Vec<Vec2>, bool)>> {
-        let caves = self.cave_areas();
-        let outlines: Vec<Vec<Vec2>> = outlines.iter().filter(|o| o.len() >= 2).cloned().collect();
-        let lines = geometry::cut_outlines(outlines, &caves)?;
-        Some(
-            lines
-                .into_iter()
-                .map(|(points, closed)| {
-                    let points = points.iter().map(|p| Vec2::new(p.x.trunc(), p.y.trunc()));
-                    (points.collect::<Vec<_>>(), closed)
-                })
-                .filter(|(points, _)| points.len() >= 2)
-                .collect(),
-        )
+        wall_lines_in(outlines, &self.cave_areas())
     }
 
+    /// Cuts the generated walls anew where a cave has these areas. Unlike in the original, every
+    /// piece keeps the look of the walls of its outline (DEC-042); outlines without walls get none.
+    /// Returns the changes of the walls and of the list of generated walls.
+    pub(super) fn reclip_walls(&self, caves: &[Vec<Vec2>]) -> Option<Vec<Change>> {
+        let generated = self.generated();
+        let mut kept = vec![true; generated.len()];
+        let mut new_walls = Vec::new();
+        let mut ids = Counter::new(self.map, "next_node_id", "node_id");
+        for outline in &self.level.shapes.polygons {
+            let ours: Vec<usize> = (0..generated.len())
+                .filter(|at| lies_on(&generated[*at].points, outline))
+                .collect();
+            let Some(first) = ours.first().map(|at| generated[*at]) else { continue };
+            let mut still = vec![false; ours.len()];
+            for (points, closed) in wall_lines_in(std::slice::from_ref(outline), caves)? {
+                let distinct = dedup(&points);
+                let same = ours.iter().position(|at| {
+                    let wall = generated[*at];
+                    wall.points.len() == points.len()
+                        && distinct.iter().all(|p| wall.points.contains(p))
+                });
+                if let Some(same) = same {
+                    still[same] = true;
+                    continue;
+                }
+                // The wall that shares most points with the piece gives its look.
+                let shared =
+                    |wall: &Wall| points.iter().filter(|p| wall.points.contains(p)).count();
+                let look = ours.iter().map(|at| generated[*at]).max_by_key(|w| shared(w));
+                let look = look.unwrap_or(first);
+                let made = self.fresh_wall(
+                    points,
+                    closed,
+                    look.texture.clone(),
+                    look.color,
+                    look.joint,
+                    &mut ids,
+                )?;
+                new_walls.push(made);
+            }
+            for (at, is_still) in ours.iter().zip(still) {
+                kept[*at] = is_still;
+            }
+        }
+        let removed: Vec<&Wall> =
+            generated.iter().zip(&kept).filter(|(_, kept)| !**kept).map(|(w, _)| *w).collect();
+        if removed.is_empty() && new_walls.is_empty() {
+            return Some(Vec::new());
+        }
+        let matched = self.walls_changed(generated, kept, removed, new_walls, None)?;
+        let mut changes = matched.changes;
+        let before = self.document.get("shapes").cloned();
+        let mut shapes = match &before {
+            Some(Value::Object(fields)) => fields.clone(),
+            _ => Map::new(),
+        };
+        let list = matched.ids.iter().map(|id| Value::from(*id)).collect();
+        shapes.insert("walls".into(), Value::Array(list));
+        let path = ["world", "levels", &self.level.index.to_string(), "shapes"];
+        changes.push(Change::Value {
+            path: path.iter().map(|key| (*key).to_owned()).collect(),
+            before,
+            after: Some(Value::Object(shapes)),
+        });
+        changes.extend(ids.change());
+        Some(changes)
+    }
+}
+
+/// The lines of walls along outlines, without the parts inside these cave areas.
+fn wall_lines_in(outlines: &[Vec<Vec2>], caves: &[Vec<Vec2>]) -> Option<Vec<(Vec<Vec2>, bool)>> {
+    let outlines: Vec<Vec<Vec2>> = outlines.iter().filter(|o| o.len() >= 2).cloned().collect();
+    let lines = geometry::cut_outlines(outlines, caves)?;
+    Some(
+        lines
+            .into_iter()
+            .map(|(points, closed)| {
+                let points = points.iter().map(|p| Vec2::new(p.x.trunc(), p.y.trunc()));
+                (points.collect::<Vec<_>>(), closed)
+            })
+            .filter(|(points, _)| points.len() >= 2)
+            .collect(),
+    )
+}
+
+impl Editor<'_> {
     /// The areas of the cave of the level.
     fn cave_areas(&self) -> Vec<Vec<Vec2>> {
         let Some(cave) = self.level.cave.as_ref().filter(|cave| !cave.bitmap.is_empty()) else {
             return Vec::new();
         };
         let offsets = self.map.world.distortion.as_ref().and_then(Offsets::new);
-        Bitmap { grid: &cave.bitmap, cell: CAVE_CELL, offsets: offsets.as_ref(), strength: 1.0 }
-            .outlines()
+        cave_areas_of(&cave.bitmap, offsets.as_ref())
     }
+}
+
+/// The areas of a cave bitmap.
+pub(super) fn cave_areas_of(grid: &BitGrid, offsets: Option<&Offsets>) -> Vec<Vec<Vec2>> {
+    Bitmap { grid, cell: CAVE_CELL, offsets, strength: 1.0 }.outlines()
 }
 
 /// Walls that changed, and the ids of the generated walls afterwards.

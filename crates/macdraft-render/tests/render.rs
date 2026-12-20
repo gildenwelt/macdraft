@@ -1034,6 +1034,25 @@ fn cave() -> Value {
 }
 
 #[test]
+fn a_dug_cave_appears() {
+    let fixture = Fixture::new();
+    let mut document = cave();
+    document["world"]["levels"]["0"]["cave"]["bitmap"] = json!(fixtures::bitmap(4, &[]));
+    let mut map = MapFile::from_bytes(document.to_string().as_bytes()).unwrap();
+    let before = fixture.draw(&document);
+    assert_pixel(&before, MIDDLE, GROUND);
+    let mut stroke = Editor::new(&map, 0).unwrap().cave_stroke().unwrap();
+    assert!(stroke.dab(Vec2::new(384.0, 256.0), 2, false, true));
+    let dug = Editor::new(&map, 0).unwrap().paint_cave(&stroke);
+    assert!(map.apply(&dug));
+    let document: Value = serde_json::from_str(&map.to_text()).unwrap();
+    let image = fixture.draw(&document);
+    assert_pixel(&image, MIDDLE, BLUE);
+    assert_pixel(&image, (8, MIDDLE.1), GROUND);
+    assert!((0..192).any(|x| image.get_pixel(x, MIDDLE.1).0 == RED), "with a wall");
+}
+
+#[test]
 fn caves_have_walls_and_entrances() {
     let fixture = Fixture::new();
     let mut map = cave();

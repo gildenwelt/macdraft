@@ -246,6 +246,7 @@ fn read_floors(document: &Value, level: &mut Level, context: Context) {
     if let Some(r) = value.and_then(|value| Reader::new(value, String::new(), &issues)) {
         level.shapes = r.child("shapes", Shapes::read).unwrap_or_default();
         level.tiles = read_tiles(&r, context);
+        level.cave = r.child("cave", |r| Cave::read(r, context));
     }
 }
 

@@ -2,6 +2,7 @@
 //! document, everything else stays as it is in the file.
 
 mod building;
+mod cave;
 mod light;
 mod portal;
 mod shape;
@@ -25,6 +26,7 @@ pub use building::{
     building_at, building_look, corner_at, ellipse, rectangle, BuildingLook, BuildingStyle, Corner,
     FLOOR_CELL,
 };
+pub use cave::{cave_brush_radius, CaveStroke, CAVE_CELL, CAVE_GREY, CAVE_SIZES};
 pub use light::{NewLight, LIGHT_INTENSITIES, LIGHT_RANGES, LIGHT_SHAPES};
 pub use portal::{spot, NewPortal, PortalProperty, Spot, NO_TEXTURE, RADII};
 pub use shape::{least, nearest, PointChange, WIDTHS};
@@ -52,7 +54,7 @@ pub struct Parts {
     pub lists: BTreeSet<(u32, List)>,
     /// Levels whose terrain changes.
     pub terrains: BTreeSet<u32>,
-    /// Levels whose building outlines or floor cells change.
+    /// Levels whose building outlines, floor cells or cave change.
     pub floors: BTreeSet<u32>,
 }
 
@@ -131,7 +133,7 @@ impl Edit {
                     [world, levels, level, floor]
                         if world == "world"
                             && levels == "levels"
-                            && (floor == "shapes" || floor == "tiles") =>
+                            && (floor == "shapes" || floor == "tiles" || floor == "cave") =>
                     {
                         _ = parts.floors.insert(level.parse().ok()?);
                     }
