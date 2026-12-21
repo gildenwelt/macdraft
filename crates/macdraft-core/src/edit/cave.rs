@@ -89,12 +89,12 @@ impl CaveStroke {
         }
         let size = size.min(CAVE_SIZES - 1);
         let width = if blast { BLAST_WIDTHS[size] } else { DIG_WIDTHS[size] };
-        let grid = (self.width, self.height);
+        let grid = Grid { columns: self.width, rows: self.height, cell: CAVE_CELL, margin: 1.0 };
         let Some(bytes) = (if blast { self.entrances.as_mut() } else { Some(&mut self.bitmap) })
         else {
             return false;
         };
-        let is_changed = paint_disc(bytes, grid, 1.0, at, width, set);
+        let is_changed = paint_disc(bytes, grid, at, width, set);
         if blast {
             self.blasted |= is_changed;
         } else {
@@ -124,18 +124,21 @@ pub(super) fn is_spaced(last: &mut Option<Vec2>, at: Vec2) -> bool {
     true
 }
 
-/// Sets or clears the points of a disc of `width` points around a position of the map in a bitmap
-/// of `columns` and `rows` points of a cell each, which begins `margin` cells outside the map. The
-/// points on the edge of the bitmap stay empty. Returns whether a bit has changed.
-pub(super) fn paint_disc(
-    bytes: &mut [u8],
-    (columns, rows): (u32, u32),
-    margin: f64,
-    at: Vec2,
-    width: usize,
-    set: bool,
-) -> bool {
-    let middle = at * (1.0 / CAVE_CELL) + Vec2::new(margin, margin);
+/// A bitmap of `columns` and `rows` points, one for each `cell` map units, which begins `margin`
+/// cells outside the map.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Grid {
+    pub columns: u32,
+    pub rows: u32,
+    pub cell: f64,
+    pub margin: f64,
+}
+
+/// Sets or clears the points of a disc of `width` points around a position of the map. The points
+/// on the edge of the bitmap stay empty. Returns whether a bit has changed.
+pub(super) fn paint_disc(bytes: &mut [u8], grid: Grid, at: Vec2, width: usize, set: bool) -> bool {
+    let Grid { columns, rows, cell, margin } = grid;
+    let middle = at * (1.0 / cell) + Vec2::new(margin, margin);
     let half = (width as f64 - 1.0) / 2.0;
     let first = |value: f64| (value - half).round();
     let (left, top) = (first(middle.x), first(middle.y));

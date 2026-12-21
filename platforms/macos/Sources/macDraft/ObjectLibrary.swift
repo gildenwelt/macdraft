@@ -95,6 +95,7 @@ struct ObjectLibrary: View {
             Text("Buildings").tag(ElementKind.buildings)
             Text("Caves").tag(ElementKind.caves)
             Text("Water").tag(ElementKind.water)
+            Text("Materials").tag(ElementKind.materials)
         }
         .pickerStyle(.segmented)
         .labelsHidden()
@@ -154,6 +155,11 @@ private struct ObjectTile: View {
 
     private var isFavorite: Bool { library.favorites.contains(choice.path) }
 
+    /// Materials the chosen layer of the level has (REQ-033).
+    private var isMarked: Bool {
+        kind == .materials && model.usedMaterials.contains(choice.path)
+    }
+
     /// Terrain: the texture of the slot being painted.
     private var isChosen: Bool {
         if forFloors {
@@ -170,7 +176,7 @@ private struct ObjectTile: View {
     }
 
     var body: some View {
-        TextureTile(choice: choice, isChosen: isChosen) {
+        TextureTile(choice: choice, isChosen: isChosen, isMarked: isMarked) {
             if forFloors {
                 let path = choice.path
                 model.changeFloors { $0.floorWall = path }
@@ -287,8 +293,9 @@ private struct BrushControls: View {
             case .buildings: buildingControls
             case .caves: caveControls
             case .water: waterControls
+            case .materials: materialControls
             }
-            if kind != .terrain && kind != .texts && kind != .caves {
+            if kind != .terrain && kind != .texts && kind != .caves && kind != .materials {
                 Toggle("Snap to Grid", isOn: $library.snaps)
             }
             if model.isPlacing || kind == .buildings || kind == .caves || kind == .water {
@@ -427,6 +434,27 @@ private struct BrushControls: View {
             }
         }
         Toggle("Show Blasted Areas", isOn: value(\.caveShowsBlasted))
+    }
+
+    /// Size and layer are kept. Smooth is that of the material in the layer if it has it, and
+    /// that of new ones otherwise (REQ-033).
+    @ViewBuilder private var materialControls: some View {
+        Picker("Size", selection: value(\.materialSize)) {
+            ForEach(0..<5) { size in
+                Text(verbatim: "\(size + 1)").tag(UInt32(size))
+            }
+        }
+        .pickerStyle(.segmented)
+        Picker("Layer", selection: value(\.materialLayer)) {
+            ForEach(model.layers, id: \.number) { layer in
+                Text(verbatim: layerTitle(layer)).tag(layer.number)
+            }
+        }
+        Toggle(
+            "Smooth",
+            isOn: Binding(
+                get: { model.materialSmooth ?? brush.materialSmooth },
+                set: { on in model.edit { $0.setMaterialSmooth(on: on) } }))
     }
 
     /// Shape, size and look are kept; the chosen lake takes every change of the look. The border
@@ -600,6 +628,10 @@ private struct BrushControls: View {
         case .caves:
             Text(
                 "Drag on the map to dig a cave, or to blast its walls open; hold Option to fill it or to close them. Control and the mouse wheel change the size."
+            )
+        case .materials:
+            Text(
+                "Choose a material and drag on the map to paint it into the layer; hold Option to erase it. Control and the mouse wheel change the size. Marked materials are already in the layer."
             )
         case .water:
             switch brush.waterForm {

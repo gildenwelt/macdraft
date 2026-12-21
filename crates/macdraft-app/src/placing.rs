@@ -23,6 +23,7 @@ use macdraft_render::Images;
 
 use crate::building::{BuildingBrush, BuildingShape};
 use crate::editing::NEAR_HANDLE;
+use crate::material::MaterialStyle;
 use crate::session::Session;
 use crate::settings::CaveStyle;
 use crate::terrain::TerrainStyle;
@@ -63,6 +64,8 @@ pub enum Kind {
     Caves,
     /// Water has no texture: it is painted (REQ-032).
     Water,
+    /// Materials are painted into a layer (REQ-033).
+    Materials,
 }
 
 impl Kind {
@@ -73,8 +76,10 @@ impl Kind {
         if is_tileset(texture) {
             return Self::Buildings;
         }
-        if texture.inner().and_then(Category::of) == Some(Category::Caves) {
-            return Self::Caves;
+        match texture.inner().and_then(Category::of) {
+            Some(Category::Caves) => return Self::Caves,
+            Some(Category::Materials) => return Self::Materials,
+            _ => {}
         }
         match List::of(texture) {
             Some(List::Paths) => Self::Paths,
@@ -96,6 +101,7 @@ impl Kind {
             Self::Buildings => Some(Category::SmartTilesets),
             Self::Caves => Some(Category::Caves),
             Self::Water => None,
+            Self::Materials => Some(Category::Materials),
         }
     }
 }
@@ -179,6 +185,8 @@ pub struct Brush {
     pub cave: CaveStyle,
     /// Kept in the settings.
     pub water: WaterBrush,
+    /// Kept in the settings.
+    pub material: MaterialStyle,
 }
 
 impl Brush {
@@ -211,6 +219,7 @@ impl Brush {
             building: BuildingBrush::default(),
             cave: CaveStyle::default(),
             water: WaterBrush::default(),
+            material: MaterialStyle::default(),
         }
     }
 
@@ -231,7 +240,8 @@ impl Brush {
             | Kind::Texts
             | Kind::Buildings
             | Kind::Caves
-            | Kind::Water => return None,
+            | Kind::Water
+            | Kind::Materials => return None,
         };
         let style = LineStyle { layer: self.layer, ..self.line.clone() };
         Some(NewLine { list, texture: self.texture.clone()?, points, closed, style })
@@ -384,6 +394,9 @@ impl Session {
             levels.flat_map(|level| level.tiles.lookup.values()).collect()
         } else if kind == Kind::Caves {
             levels.filter_map(|level| level.cave.as_ref()?.texture.as_ref()).collect()
+        } else if kind == Kind::Materials {
+            let materials = levels.flat_map(|level| &level.materials);
+            materials.filter_map(|material| material.texture.as_ref()).collect()
         } else if kind == Kind::Terrain {
             let slots = levels.flat_map(|level| level.terrain.iter().flat_map(|t| &t.slots));
             slots.filter_map(|slot| slot.texture.as_ref()).collect()
@@ -412,7 +425,15 @@ impl Session {
         let cave = settings.cave();
         let cave = CaveStyle { size: cave.size.min(CAVE_SIZES - 1), ..cave };
         let water = settings.water().clamped();
-        Brush { text: settings.text(), building: settings.building(), cave, water, ..brush }
+        let material = settings.material();
+        Brush {
+            text: settings.text(),
+            building: settings.building(),
+            cave,
+            water,
+            material,
+            ..brush
+        }
     }
 
     /// Changes everything but the texture.
@@ -446,6 +467,7 @@ impl Session {
         let cave = CaveStyle { size: brush.cave.size.min(CAVE_SIZES - 1), ..brush.cave };
         self.shared.workspace.settings().set_cave(cave);
         self.shared.workspace.settings().set_water(&brush.water.clamped());
+        self.shared.workspace.settings().set_material(brush.material);
         let light = LightStyle {
             range: brush.light.range.clamp(*LIGHT_RANGES.start(), *LIGHT_RANGES.end()),
             intensity: brush
@@ -569,6 +591,10 @@ impl Session {
             self.hover_water(at, invert);
             return;
         }
+        if self.paints_materials() {
+            self.hover_material(at);
+            return;
+        }
         let snaps = self.shared.workspace.settings().snaps() != invert;
         {
             let mut state = lock(&self.shared.state);
@@ -604,7 +630,9 @@ impl Session {
         match self.brush().kind() {
             Kind::Paths | Kind::Walls => return self.add_point(at),
             Kind::Portals => return self.place_portal(),
-            Kind::Terrain | Kind::Texts | Kind::Caves | Kind::Water => return false,
+            Kind::Terrain | Kind::Texts | Kind::Caves | Kind::Water | Kind::Materials => {
+                return false
+            }
             Kind::Buildings if self.brush().building.shape == BuildingShape::Polygon => {
                 return self.add_point(at)
             }

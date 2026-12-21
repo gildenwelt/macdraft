@@ -1683,3 +1683,76 @@ fn water_is_painted_and_lakes_are_changed() {
     }
     assert_eq!(session.text().unwrap(), original);
 }
+
+#[test]
+fn materials_are_painted() {
+    let (folder, workspace, session, _picture) = editable();
+    let red = image([250, 0, 0]);
+    let files = [("textures/materials/ice_tile.png", red.as_slice())];
+    fs::write(folder.path().join("d.dungeondraft_pack"), fixtures::pack("Ground", "1", &files))
+        .unwrap();
+    workspace.set_packs(vec![folder.path().to_owned()], Vec::new());
+    let start = Instant::now();
+    while session.textures(Kind::Materials, Scope::All, "", None, None).textures.is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    wait(&session, "a picture", is_settled);
+    let original = session.text().unwrap();
+    let ice = TextureRef::new("res://packs/Ground/textures/materials/ice_tile.png");
+    session.set_focus(Some(Kind::Materials));
+    assert!(!session.press_material(at(96.0, 64.0), false), "only with a material");
+    session.start_placing(ice.clone());
+    assert_eq!(session.brush().kind(), Kind::Materials);
+    assert_eq!(session.brush().material.layer, -400, "below ground, as in the original");
+    let materials = |session: &Session| {
+        let document: Value = serde_json::from_str(&session.text().unwrap()).unwrap();
+        document["world"]["levels"]["0"]["materials"].clone()
+    };
+    let stroke = |session: &Session, erases: bool| {
+        assert!(session.press_material(at(96.0, 64.0), erases));
+        session.drag_material(at(112.0, 64.0));
+        session.drag_material(at(128.0, 64.0));
+    };
+
+    // A stroke is one step.
+    assert!(session.used_materials().is_empty());
+    stroke(&session, false);
+    assert_eq!(session.text().unwrap(), original, "only the picture changes");
+    assert!(session.release_material());
+    assert_eq!(materials(&session)["-400"][0]["texture"], ice.path());
+    assert_eq!(session.used_materials(), std::slice::from_ref(&ice));
+    assert_eq!(session.material_smooth(), Some(false));
+
+    // Smooth belongs to the material.
+    assert!(session.set_material_smooth(true));
+    assert_eq!(session.material_smooth(), Some(true));
+    assert!(workspace.settings().material().smooth, "and to new ones");
+
+    // Erased with Option, it is gone.
+    stroke(&session, true);
+    assert!(session.release_material());
+    assert_eq!(materials(&session)["-400"], serde_json::json!([]));
+
+    // Another layer and size.
+    let mut brush = session.brush();
+    brush.material.layer = 100;
+    brush.material.size = 9;
+    session.set_brush(brush);
+    assert_eq!(session.brush().material.size, 4, "the largest");
+    assert_eq!(workspace.settings().material().layer, 100);
+    assert!(session.used_materials().is_empty());
+    stroke(&session, false);
+    assert!(session.release_material());
+    assert_eq!(materials(&session)["100"][0]["smooth"], true);
+
+    // Nothing is chosen with the material brush.
+    session.press(at(96.0, 64.0), false);
+    assert!(!session.release());
+    assert_eq!(session.chosen().count, 0);
+
+    for _ in 0..4 {
+        assert!(session.undo());
+    }
+    assert_eq!(session.text().unwrap(), original);
+}

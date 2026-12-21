@@ -1022,6 +1022,23 @@ fn materials_have_borders() {
     assert_ne!(image, fixture.draw(&irregular));
 }
 
+#[test]
+fn a_painted_material_appears() {
+    let fixture = Fixture::new();
+    let document = without_offsets(map("materials", json!({})));
+    assert_pixel(&fixture.draw(&document), MIDDLE, GROUND);
+    let mut map = MapFile::from_bytes(document.to_string().as_bytes()).unwrap();
+    let ice = TextureRef::new(texture("materials/ice_tile.png"));
+    let mut stroke = Editor::new(&map, 0).unwrap().material_stroke(-400, &ice).unwrap();
+    assert!(stroke.dab(Vec2::new(384.0, 256.0), 1, true));
+    let painted = Editor::new(&map, 0).unwrap().paint_material(&Library::default(), &stroke, false);
+    assert!(map.apply(&painted));
+    let document: Value = serde_json::from_str(&map.to_text()).unwrap();
+    let image = fixture.draw(&document);
+    assert_pixel(&image, MIDDLE, YELLOW);
+    assert_pixel(&image, (8, 8), GROUND);
+}
+
 fn cave() -> Value {
     without_offsets(map(
         "cave",

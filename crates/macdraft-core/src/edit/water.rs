@@ -14,7 +14,7 @@ use i_overlay::i_float::int::point::IntPoint;
 use serde_json::{Map, Value};
 
 use super::building::{area, bounds, is_inside, whole};
-use super::cave::{is_spaced, paint_disc};
+use super::cave::{is_spaced, paint_disc, Grid};
 use super::{number, vectors, Change, Edit, Editor};
 use crate::geometry::{Bitmap, Offsets};
 use crate::map::{BitGrid, Water, WaterNode};
@@ -108,8 +108,9 @@ impl WaterStroke {
             return false;
         }
         let width = WIDTHS[size.min(WATER_SIZES - 1)];
-        let grid = (self.width, self.height);
-        let is_changed = paint_disc(&mut self.bits, grid, f64::from(MARGIN), at, width, true);
+        let margin = f64::from(MARGIN);
+        let grid = Grid { columns: self.width, rows: self.height, cell: CELL, margin };
+        let is_changed = paint_disc(&mut self.bits, grid, at, width, true);
         self.is_painted |= is_changed;
         is_changed
     }

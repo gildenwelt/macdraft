@@ -4,6 +4,7 @@
 mod building;
 mod cave;
 mod light;
+mod material;
 mod portal;
 mod shape;
 mod terrain;
@@ -29,6 +30,9 @@ pub use building::{
 };
 pub use cave::{cave_brush_radius, CaveStroke, CAVE_CELL, CAVE_GREY, CAVE_SIZES};
 pub use light::{NewLight, LIGHT_INTENSITIES, LIGHT_RANGES, LIGHT_SHAPES};
+pub use material::{
+    material_brush_radius, material_smooth, used_materials, MaterialStroke, MATERIAL_SIZES,
+};
 pub use portal::{spot, NewPortal, PortalProperty, Spot, NO_TEXTURE, RADII};
 pub use shape::{least, nearest, PointChange, WIDTHS};
 pub use terrain::{TerrainBrush, TerrainSwitch, TerrainWeights, BRUSH_SIZES, SAMPLE, STRENGTHS};
@@ -58,7 +62,7 @@ pub struct Parts {
     pub lists: BTreeSet<(u32, List)>,
     /// Levels whose terrain changes.
     pub terrains: BTreeSet<u32>,
-    /// Levels whose building outlines, floor cells, cave or water change.
+    /// Levels whose building outlines, floor cells, cave, water or materials change.
     pub floors: BTreeSet<u32>,
 }
 
@@ -137,7 +141,8 @@ impl Edit {
                     [world, levels, level, floor]
                         if world == "world"
                             && levels == "levels"
-                            && ["shapes", "tiles", "cave", "water"].contains(&floor.as_str()) =>
+                            && ["shapes", "tiles", "cave", "water", "materials"]
+                                .contains(&floor.as_str()) =>
                     {
                         _ = parts.floors.insert(level.parse().ok()?);
                     }

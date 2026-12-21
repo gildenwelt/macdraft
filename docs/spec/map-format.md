@@ -287,6 +287,17 @@ Layer number → list of `bitmap`, `texture`, `smooth`.
 The bitmap has `(2*width + 3) * (2*height + 3)` bits, encoded like caves, with a cell size of 128 units.
 The border texture is the file with `_tile` replaced by `_border`.
 
+How the original changes materials (D unless marked):
+
+- Its material brush paints one material of one layer, chosen by its texture; with Alt held it erases it.
+  Its five sizes are discs of 3, 4, 5, 6 and 7 points; the outline at the pointer has a radius of the size plus one, times 128 units.
+  While the button is held, it paints again only when the pointer has moved at least 32 units.
+- Where exactly the disc lies at the pointer is decided by the engine; macDraft puts its middle on the pointer (C).
+- An entry is written as `bitmap`, `texture`, `smooth`.
+  Each layer keeps a material only once; a new one comes at the end of its list, a new layer at the end of `materials`.
+- Entries whose bitmap is empty are not saved; a layer without entries is written as an empty list.
+- Moving a material to the front of its layer changes only the running program, not the file.
+
 ### 5.9 `paths`
 
 | Field | Meaning |

@@ -79,6 +79,7 @@ It is built in steps:
   While the library is open, only elements of its kind are chosen: REQ-030.
 - **M6d Caves:** dig and fill caves, blast their walls open and close them, change their texture and colours; building walls follow: REQ-031.
 - **M6e Water:** paint water with the brush and with shapes, take it away, choose a lake and change its look, turn the border off: REQ-032.
+- **M6f Materials:** paint materials into a layer and erase them, make them smooth: REQ-033.
 
 ## Feature coverage
 

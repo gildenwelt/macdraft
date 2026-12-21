@@ -24,6 +24,7 @@ use macdraft_render::{Images, Marks};
 
 use crate::building::Building;
 use crate::cave::Caving;
+use crate::material::Materializing;
 use crate::placing::{find_spot, portal_radius, snapped, Brush, Kind, NEAR_WALL, OPACITY};
 use crate::session::{Session, Shared};
 use crate::terrain::{self, Painting};
@@ -206,6 +207,8 @@ pub(crate) struct Editing {
     pub(crate) caving: Caving,
     /// The water tool (REQ-032).
     pub(crate) watering: Watering,
+    /// The material brush (REQ-033).
+    pub(crate) materializing: Materializing,
     undo: Vec<Step>,
     redo: Vec<Step>,
 }
@@ -297,7 +300,14 @@ pub(crate) fn keeps(focus: Option<Kind>, list: List) -> bool {
         Some(Kind::Walls) => list == List::Walls,
         Some(Kind::Lights) => list == List::Lights,
         Some(Kind::Texts) => list == List::Texts,
-        Some(Kind::Portals | Kind::Terrain | Kind::Buildings | Kind::Caves | Kind::Water) => false,
+        Some(
+            Kind::Portals
+            | Kind::Terrain
+            | Kind::Buildings
+            | Kind::Caves
+            | Kind::Water
+            | Kind::Materials,
+        ) => false,
     }
 }
 
@@ -318,6 +328,7 @@ impl Editing {
         self.building = Building { subtracts: self.building.subtracts, ..Building::default() };
         self.caving = Caving::default();
         self.watering = Watering::default();
+        self.materializing = Materializing::default();
         // Painting goes on, on another level as well.
         if let Some(painting) = &mut self.painting {
             (painting.pointer, painting.stroke) = (None, None);
@@ -332,6 +343,7 @@ impl Editing {
         let hides_text = self.writing.as_ref().is_some_and(|w| w.place.is_some());
         paints
             || self.caving.stroke.is_some()
+            || self.materializing.stroke.is_some()
             || hides_text
             || self.transition.is_some()
             || self.motion.is_some()
@@ -384,6 +396,7 @@ impl Editing {
             level.show_terrain_weights(&stroke.weights);
         }
         self.caving.show(level);
+        self.materializing.show(level);
         if let (Some(width), Some(terrain)) = (self.transition, level.terrain.as_mut()) {
             terrain.transition = width;
         }
@@ -425,6 +438,13 @@ impl Editing {
             let size = self.brush.as_ref().map_or(1, |brush| brush.cave.size);
             marks.lines = self.caving.circle(size);
             marks.lines.extend_from_slice(&self.caving.blasted);
+            return marks;
+        }
+        let paints_material =
+            self.brush.as_ref().is_some_and(|brush| brush.kind() == Kind::Materials);
+        if self.focus == Some(Kind::Materials) && paints_material {
+            let size = self.brush.as_ref().map_or(1, |brush| brush.material.size);
+            marks.lines = self.materializing.circle(size);
             return marks;
         }
         if self.focus == Some(Kind::Water) {
@@ -1207,6 +1227,10 @@ impl Session {
         let Some(level) = level(&map, index) else { return Vec::new() };
         let mut layers = level.layers.clone();
         layers.entry(brush.layer).or_default();
+        layers.entry(brush.material.layer).or_default();
+        for material in &level.materials {
+            layers.entry(material.layer).or_default();
+        }
         // Layers without a name are in use as well.
         let used: BTreeSet<i32> = level.elements().filter_map(|e| e.layer()).collect();
         for layer in used {

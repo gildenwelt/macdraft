@@ -101,6 +101,8 @@ final class MapModel: ObservableObject {
         terrain = session.terrain()
         cave = session.cave()
         water = session.water()
+        usedMaterials = session.usedMaterials()
+        materialSmooth = session.materialSmooth()
         palette = session.palette()
         lightPalette = session.lightPalette()
         let (info, status) = (session.info(), session.status())
@@ -160,6 +162,8 @@ final class MapModel: ObservableObject {
         if status.revision != before.revision || status.selection != before.selection {
             cave = session.cave()
             water = session.water()
+            usedMaterials = session.usedMaterials()
+            materialSmooth = session.materialSmooth()
         }
         if status.selection != before.selection {
             selection = session.chosen()
@@ -228,6 +232,11 @@ final class MapModel: ObservableObject {
 
     /// The water of the shown level (REQ-032).
     @Published private(set) var water: WaterLook?
+
+    /// Materials of the chosen layer of the shown level, and whether the chosen one is smooth
+    /// there (REQ-033).
+    @Published private(set) var usedMaterials: [String] = []
+    @Published private(set) var materialSmooth: Bool?
 
     /// Changes the look of new water, and that of the chosen lake (REQ-032).
     func changeWater(_ change: (inout Brush) -> Void) {

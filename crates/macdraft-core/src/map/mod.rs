@@ -248,6 +248,8 @@ fn read_floors(document: &Value, level: &mut Level, context: Context) {
         level.tiles = read_tiles(&r, context);
         level.cave = r.child("cave", |r| Cave::read(r, context));
         level.water = r.child("water", Water::read).unwrap_or_default();
+        level.materials =
+            r.child("materials", |r| Some(Material::read_all(r, context))).unwrap_or_default();
     }
 }
 

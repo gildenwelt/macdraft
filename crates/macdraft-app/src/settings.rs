@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::building::{BuildingBrush, BuildingShape};
+use crate::material::MaterialStyle;
 use crate::water::{WaterBrush, WaterShape};
 use crate::workspace::lock;
 
@@ -357,6 +358,7 @@ struct State {
     building: BuildingDefaults,
     cave: CaveStyle,
     water: WaterDefaults,
+    material: MaterialStyle,
     maps: HashMap<String, MapState>,
     /// Values that the files do not have yet, by key.
     changed: Map<String, Value>,
@@ -409,6 +411,7 @@ impl Settings {
                     take(&mut values, "building", &mut state.building, &mut wrong);
                     take(&mut values, "cave", &mut state.cave, &mut wrong);
                     take(&mut values, "water", &mut state.water, &mut wrong);
+                    take(&mut values, "material", &mut state.material, &mut wrong);
                     if !wrong.is_empty() {
                         let text = format!("{SETTINGS}: {} cannot be used", wrong.join(", "));
                         state.problems.insert(SETTINGS, text);
@@ -499,6 +502,20 @@ impl Settings {
             self.change(|state| {
                 state.changed.insert("building".into(), json!(building));
                 state.building = building;
+            });
+        }
+    }
+
+    pub fn material(&self) -> MaterialStyle {
+        lock(&self.inner.state).material.clamped()
+    }
+
+    pub fn set_material(&self, style: MaterialStyle) {
+        let style = style.clamped();
+        if lock(&self.inner.state).material != style {
+            self.change(|state| {
+                state.changed.insert("material".into(), json!(style));
+                state.material = style;
             });
         }
     }
@@ -838,6 +855,8 @@ mod tests {
             },
         };
         settings.set_water(&water);
+        let material = MaterialStyle { size: 3, layer: 700, smooth: true };
+        settings.set_material(material);
         settings.set_map("/map", state(3));
         settings.save();
 
@@ -855,6 +874,7 @@ mod tests {
         assert_eq!(again.building(), building);
         assert_eq!(again.cave(), cave);
         assert_eq!(again.water(), water);
+        assert_eq!(again.material(), material);
         assert_eq!(again.map("/map"), Some(state(3)));
         assert_eq!(again.map("/other"), None);
     }

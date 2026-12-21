@@ -89,6 +89,8 @@ pub enum ElementKind {
     Caves,
     /// Water is painted and has no texture (REQ-032).
     Water,
+    /// Materials are painted into a layer (REQ-033).
+    Materials,
 }
 
 impl From<Kind> for ElementKind {
@@ -104,6 +106,7 @@ impl From<Kind> for ElementKind {
             Kind::Buildings => Self::Buildings,
             Kind::Caves => Self::Caves,
             Kind::Water => Self::Water,
+            Kind::Materials => Self::Materials,
         }
     }
 }
@@ -121,6 +124,7 @@ impl From<ElementKind> for Kind {
             ElementKind::Buildings => Self::Buildings,
             ElementKind::Caves => Self::Caves,
             ElementKind::Water => Self::Water,
+            ElementKind::Materials => Self::Materials,
         }
     }
 }
@@ -522,6 +526,11 @@ pub struct Brush {
     pub water_shallow_color: u32,
     /// Width of the shore in cells.
     pub water_blend_distance: f64,
+    /// 0 to 4.
+    pub material_size: u32,
+    pub material_layer: i32,
+    /// For materials the layer does not have yet.
+    pub material_smooth: bool,
 }
 
 /// The water of the shown level (REQ-032).
@@ -1802,6 +1811,37 @@ impl MapSession {
         self.session.release_cave()
     }
 
+    /// Begins a stroke of the material brush; `erases` takes the material away. Returns whether
+    /// it has begun (REQ-033).
+    pub fn press_material(&self, x: f64, y: f64, erases: bool) -> bool {
+        self.session.press_material(Vec2::new(x, y), erases)
+    }
+
+    pub fn drag_material(&self, x: f64, y: f64) {
+        self.session.drag_material(Vec2::new(x, y));
+    }
+
+    /// Writes the stroke into the map. Returns whether it has changed.
+    pub fn release_material(&self) -> bool {
+        self.session.release_material()
+    }
+
+    /// The materials of the chosen layer of the shown level.
+    pub fn used_materials(&self) -> Vec<String> {
+        let used = self.session.used_materials().into_iter();
+        used.map(|texture| texture.path().to_owned()).collect()
+    }
+
+    /// Whether the chosen material is smooth in the chosen layer; nothing if it is not there.
+    pub fn material_smooth(&self) -> Option<bool> {
+        self.session.material_smooth()
+    }
+
+    /// Returns whether the map has changed.
+    pub fn set_material_smooth(&self, on: bool) -> bool {
+        self.session.set_material_smooth(on)
+    }
+
     /// The water of the shown level (REQ-032).
     pub fn water(&self) -> Option<WaterLook> {
         let water = self.session.water()?;
@@ -2032,6 +2072,9 @@ impl MapSession {
             water_deep_color: number_of(brush.water.style.deep_color),
             water_shallow_color: number_of(brush.water.style.shallow_color),
             water_blend_distance: brush.water.style.blend_distance,
+            material_size: brush.material.size as u32,
+            material_layer: brush.material.layer,
+            material_smooth: brush.material.smooth,
         }
     }
 
@@ -2102,6 +2145,11 @@ impl MapSession {
                     shallow_color: color_of(brush.water_shallow_color),
                     blend_distance: brush.water_blend_distance,
                 },
+            },
+            material: macdraft_app::MaterialStyle {
+                size: brush.material_size as usize,
+                layer: brush.material_layer,
+                smooth: brush.material_smooth,
             },
         });
     }

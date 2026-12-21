@@ -35,6 +35,8 @@ final class CanvasView: NSView {
     private var isCaving = false
     /// A stroke of the water brush, or a shape of water, is being drawn (REQ-032).
     private var isWatering = false
+    /// A stroke of the material brush is being painted (REQ-033).
+    private var isMaterializing = false
     private var sizeLabel: NSTextField?
     private var isOverGrip = false
     /// Where the pointer is, while it is above the map.
@@ -171,6 +173,11 @@ final class CanvasView: NSView {
     /// Whether the pointer paints water (REQ-032).
     private var drawsWater: Bool { model.focus == .water }
 
+    /// Whether the pointer paints a material (REQ-033).
+    private var paintsMaterials: Bool {
+        model.focus == .materials && model.isPlacing && model.brush.kind == .materials
+    }
+
     /// Whether the pointer works on buildings: the library shows them, or a tileset is chosen.
     private var drawsFloors: Bool {
         model.focus == .buildings || (model.isPlacing && model.brush.kind == .buildings)
@@ -280,12 +287,14 @@ final class CanvasView: NSView {
             steps = delta > 0 ? 1 : delta < 0 ? -1 : 0
         }
         guard steps != 0 else { return }
-        if paintsCaves || drawsWater {
+        if paintsCaves || drawsWater || paintsMaterials {
             // Five sizes, as in the original.
             guard event.modifierFlags.contains(.control) else { return }
             model.changeBrush { brush in
                 let change = steps > 0 ? 1 : -1
-                if drawsWater {
+                if paintsMaterials {
+                    brush.materialSize = UInt32(min(max(Int(brush.materialSize) + change, 0), 4))
+                } else if drawsWater {
                     brush.waterSize = UInt32(min(max(Int(brush.waterSize) + change, 0), 4))
                 } else {
                     brush.caveSize = UInt32(min(max(Int(brush.caveSize) + change, 0), 4))
@@ -311,7 +320,8 @@ final class CanvasView: NSView {
                 case .objects: brush.scale = scaled(brush.scale * 100) / 100
                 case .paths: brush.width = scaled(brush.width * 100) / 100
                 case .lights: brush.lightRange = scaled(brush.lightRange * 10) / 10
-                case .walls, .portals, .terrain, .texts, .buildings, .caves, .water: break
+                case .walls, .portals, .terrain, .texts, .buildings, .caves, .water, .materials:
+                    break
                 }
             }
         } else {
@@ -391,6 +401,10 @@ final class CanvasView: NSView {
             let at = pixel(event)
             let erases = event.modifierFlags.contains(.option)
             isCaving = session.pressCave(x: at.x, y: at.y, erases: erases)
+        } else if paintsMaterials {
+            let at = pixel(event)
+            let erases = event.modifierFlags.contains(.option)
+            isMaterializing = session.pressMaterial(x: at.x, y: at.y, erases: erases)
         } else if drawsWater {
             let at = pixel(event)
             let erases = event.modifierFlags.contains(.option)
@@ -451,7 +465,11 @@ final class CanvasView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        if isWatering {
+        if isMaterializing {
+            let at = pixel(event)
+            session.dragMaterial(x: at.x, y: at.y)
+            updatePointer(event)
+        } else if isWatering {
             let at = pixel(event)
             session.dragWater(x: at.x, y: at.y, invert: invertsSnapping(event))
             showSize(at: convert(event.locationInWindow, from: nil))
@@ -489,6 +507,11 @@ final class CanvasView: NSView {
         if isCaving {
             isCaving = false
             model.edit { $0.releaseCave() }
+            return
+        }
+        if isMaterializing {
+            isMaterializing = false
+            model.edit { $0.releaseMaterial() }
             return
         }
         if isWatering {

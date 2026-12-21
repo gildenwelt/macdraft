@@ -131,14 +131,20 @@ struct TextureGrid<Tile: View>: View {
 struct TextureTile: View {
     let choice: TextureChoice
     let isChosen: Bool
+    /// Shows a mark, for example on materials the layer has (REQ-033).
+    let isMarked: Bool
     let action: () -> Void
 
     @State private var image: NSImage?
     @State private var isUnreadable = false
 
-    init(choice: TextureChoice, isChosen: Bool, action: @escaping () -> Void) {
+    init(
+        choice: TextureChoice, isChosen: Bool, isMarked: Bool = false,
+        action: @escaping () -> Void
+    ) {
         self.choice = choice
         self.isChosen = isChosen
+        self.isMarked = isMarked
         self.action = action
     }
 
@@ -151,6 +157,13 @@ struct TextureTile: View {
                     .overlay {
                         RoundedRectangle(cornerRadius: 6)
                             .stroke(isChosen ? Color.accentColor : .clear, lineWidth: 3)
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        if isMarked {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(.white, Color.accentColor)
+                                .padding(4)
+                        }
                     }
                 Text(verbatim: fileName(choice.path)).font(.caption).lineLimit(2)
                 Text(verbatim: choice.pack).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
