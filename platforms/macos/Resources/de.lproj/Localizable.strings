@@ -338,3 +338,11 @@
 "Materials" = "Materialien";
 "Smooth" = "Glatt";
 "Choose a material and drag on the map to paint it into the layer; hold Option to erase it. Control and the mouse wheel change the size. Marked materials are already in the layer." = "Wähle ein Material und ziehe auf der Karte, um es in die Schicht zu malen; mit gedrückter Wahltaste wird es radiert. Control und das Mausrad ändern die Größe. Markierte Materialien sind schon in der Schicht.";
+"Patterns" = "Muster";
+"No Texture" = "Ohne Textur";
+"Outline" = "Umriss";
+"Rotation" = "Drehung";
+"Bad Polygon" = "Ungültiges Polygon";
+"Please create a shape that does not intersect upon itself." = "Bitte zeichne eine Form, die sich nicht selbst schneidet.";
+"Choose a texture or a plain color and drag on the map to draw a pattern. Click a pattern to choose it and take on its look, then drag its corners and edges; Delete removes the corner under the pointer." = "Wähle eine Textur oder eine einfache Farbe und ziehe auf der Karte, um ein Muster zu zeichnen. Klicke auf ein Muster, um es zu wählen und sein Aussehen zu übernehmen; dann ziehe an seinen Ecken und Kanten; Löschen entfernt die Ecke unter dem Zeiger.";
+"Each click adds a corner. Double-click or a click on the first corner finishes the pattern. Delete removes the last corner. A click on a pattern chooses it." = "Jeder Klick setzt eine Ecke. Ein Doppelklick oder ein Klick auf die erste Ecke schließt das Muster ab. Löschen entfernt die letzte Ecke. Ein Klick auf ein Muster wählt es.";

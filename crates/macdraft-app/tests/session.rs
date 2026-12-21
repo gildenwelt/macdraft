@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use macdraft_app::{
     back_up, backup_file, Brush, BuildingShape, ExportJob, ExportRequest, ExportState, Grip, Kind,
-    LevelExport, Output, Phase, Scope, Session, Settings, Status, WaterShape, Workspace,
+    LevelExport, Output, PatternShape, Phase, Scope, Session, Settings, Status, WaterShape,
+    Workspace,
 };
 use macdraft_core::edit::{LineStyle, PortalProperty, Property, TerrainSwitch};
 use macdraft_core::edit::{Order, WaterStyle, LIGHT_SHAPES};
@@ -1752,6 +1753,114 @@ fn materials_are_painted() {
     assert_eq!(session.chosen().count, 0);
 
     for _ in 0..4 {
+        assert!(session.undo());
+    }
+    assert_eq!(session.text().unwrap(), original);
+}
+
+#[test]
+fn patterns_are_drawn_and_changed() {
+    let (folder, workspace, session, _picture) = editable();
+    let red = image([250, 0, 0]);
+    let files = [
+        ("textures/patterns/normal/stones.png", red.as_slice()),
+        ("textures/patterns/colorable/tiles.png", red.as_slice()),
+    ];
+    fs::write(folder.path().join("e.dungeondraft_pack"), fixtures::pack("Floors", "1", &files))
+        .unwrap();
+    workspace.set_packs(vec![folder.path().to_owned()], Vec::new());
+    let start = Instant::now();
+    while session.textures(Kind::Patterns, Scope::All, "", None, None).textures.len() < 2 {
+        assert!(start.elapsed() < Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    wait(&session, "a picture", is_settled);
+    let original = session.text().unwrap();
+    let stones = TextureRef::new("res://packs/Floors/textures/patterns/normal/stones.png");
+    let tiles = TextureRef::new("res://packs/Floors/textures/patterns/colorable/tiles.png");
+    let patterns = |session: &Session| {
+        let document: Value = serde_json::from_str(&session.text().unwrap()).unwrap();
+        document["world"]["levels"]["0"]["patterns"].as_array().cloned().unwrap_or_default()
+    };
+    assert!(!session.press_pattern(at(2.0, 2.0), false), "only while the library shows them");
+    session.set_focus(Some(Kind::Patterns));
+    workspace.settings().set_snaps(true);
+
+    // A rectangle with a colourable texture and its usual colour.
+    assert!(!session.set_pattern_texture(Some(tiles.clone())));
+    assert_eq!(session.brush().pattern.color, Color { a: 255, r: 0x6b, g: 0x38, b: 0x34 });
+    assert_eq!(session.brush().pattern.layer, 100);
+    assert!(session.press_pattern(at(2.0, 2.0), false));
+    session.drag_pattern(at(63.0, 62.0), false);
+    assert_eq!(session.building_size(), Some(Vec2::new(1.0, 1.0)));
+    assert_eq!(session.text().unwrap(), original, "only the marks change");
+    assert!(session.release_pattern());
+    let drawn = patterns(&session);
+    assert_eq!(drawn.len(), 1);
+    assert_eq!(drawn[0]["points"], "PoolVector2Array( 0, 0, 256, 0, 256, 256, 0, 256 )");
+    assert_eq!(drawn[0]["texture"], tiles.path());
+
+    // A click on it chooses it and takes on its look; the library changes it then.
+    assert!(!session.set_pattern_texture(None));
+    assert!(session.press_pattern(at(32.0, 32.0), false));
+    assert!(!session.release_pattern());
+    assert!(session.has_chosen_pattern());
+    assert_eq!(session.brush().pattern.texture, Some(tiles.clone()));
+    assert!(session.set_pattern_texture(Some(stones.clone())));
+    assert_eq!(patterns(&session)[0]["color"], "ffffffff");
+    let mut brush = session.brush();
+    brush.pattern.rotation = 400.0;
+    brush.pattern.outline = true;
+    session.set_brush(brush);
+    assert_eq!(session.brush().pattern.rotation, 180.0, "within the range of the original");
+    assert!(session.restyle_pattern());
+    assert!(!session.restyle_pattern());
+    assert_eq!(patterns(&session)[0]["outline"], true);
+
+    // A corner is moved, and a new one is made on an edge and removed again.
+    assert!(session.press_pattern(at(64.0, 64.0), false));
+    session.drag_pattern(at(96.0, 64.0), false);
+    assert!(session.release_pattern());
+    assert_eq!(
+        patterns(&session)[0]["points"],
+        "PoolVector2Array( 0, 0, 256, 0, 384, 256, 0, 256 )"
+    );
+    assert!(session.press_pattern(at(0.0, 32.0), false));
+    session.drag_pattern(at(-32.0, 32.0), false);
+    assert!(session.release_pattern());
+    assert!(session.remove_pattern_corner(at(-32.0, 32.0)));
+    assert!(!session.remove_pattern_corner(at(200.0, 200.0)));
+    session.cancel_editing();
+    assert!(!session.has_chosen_pattern());
+
+    // A polygon that crosses itself is refused, and its points stay.
+    let mut brush = session.brush();
+    brush.pattern.shape = PatternShape::Polygon;
+    brush.pattern.layer = -100;
+    session.set_brush(brush);
+    for (x, y) in [(128.0, 0.0), (192.0, 64.0), (192.0, 0.0), (128.0, 64.0)] {
+        assert!(!session.press_pattern(at(x, y), false));
+        assert!(!session.add_pattern_point(at(x, y), false));
+    }
+    assert!(!session.take_pattern_refusal());
+    assert!(!session.add_pattern_point(at(128.0, 0.0), false));
+    assert!(session.take_pattern_refusal());
+    assert!(session.is_drawing());
+    assert!(session.remove_last_point());
+    assert!(session.add_pattern_point(at(128.0, 0.0), false));
+    assert!(!session.is_drawing());
+    let drawn = patterns(&session);
+    assert_eq!(drawn.len(), 2);
+    assert_eq!(drawn[0]["layer"], -100, "the lower layer comes first");
+
+    // Nothing else is chosen while the library shows patterns.
+    session.press(at(32.0, 128.0), false);
+    assert!(!session.release());
+    assert_eq!(session.chosen().count, 0);
+
+    let kept = workspace.settings().pattern();
+    assert_eq!((kept.shape, kept.layer, kept.outline), (PatternShape::Polygon, -100, true));
+    for _ in 0..7 {
         assert!(session.undo());
     }
     assert_eq!(session.text().unwrap(), original);

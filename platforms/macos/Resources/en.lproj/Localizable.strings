@@ -338,3 +338,11 @@
 "Materials" = "Materials";
 "Smooth" = "Smooth";
 "Choose a material and drag on the map to paint it into the layer; hold Option to erase it. Control and the mouse wheel change the size. Marked materials are already in the layer." = "Choose a material and drag on the map to paint it into the layer; hold Option to erase it. Control and the mouse wheel change the size. Marked materials are already in the layer.";
+"Patterns" = "Patterns";
+"No Texture" = "No Texture";
+"Outline" = "Outline";
+"Rotation" = "Rotation";
+"Bad Polygon" = "Bad Polygon";
+"Please create a shape that does not intersect upon itself." = "Please create a shape that does not intersect upon itself.";
+"Choose a texture or a plain color and drag on the map to draw a pattern. Click a pattern to choose it and take on its look, then drag its corners and edges; Delete removes the corner under the pointer." = "Choose a texture or a plain colour and drag on the map to draw a pattern. Click a pattern to choose it and take on its look, then drag its corners and edges; Delete removes the corner under the pointer.";
+"Each click adds a corner. Double-click or a click on the first corner finishes the pattern. Delete removes the last corner. A click on a pattern chooses it." = "Each click adds a corner. Double-click or a click on the first corner finishes the pattern. Delete removes the last corner. A click on a pattern chooses it.";

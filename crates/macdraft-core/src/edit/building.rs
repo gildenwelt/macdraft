@@ -936,7 +936,7 @@ fn overlaps_cell(outline: &[Vec2], corner: Vec2, size: f64) -> bool {
     crosses || (count > 0 && is_inside(outline, corner))
 }
 
-fn segments_cross(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> bool {
+pub(super) fn segments_cross(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> bool {
     let denominator = (d.y - c.y) * (b.x - a.x) - (d.x - c.x) * (b.y - a.y);
     if denominator == 0.0 {
         return false;

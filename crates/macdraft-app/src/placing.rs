@@ -24,6 +24,7 @@ use macdraft_render::Images;
 use crate::building::{BuildingBrush, BuildingShape};
 use crate::editing::NEAR_HANDLE;
 use crate::material::MaterialStyle;
+use crate::pattern::{PatternBrush, PATTERN_CATEGORIES};
 use crate::session::Session;
 use crate::settings::CaveStyle;
 use crate::terrain::TerrainStyle;
@@ -66,6 +67,8 @@ pub enum Kind {
     Water,
     /// Materials are painted into a layer (REQ-033).
     Materials,
+    /// Patterns are drawn as shapes, with a texture or without (REQ-034).
+    Patterns,
 }
 
 impl Kind {
@@ -102,6 +105,7 @@ impl Kind {
             Self::Caves => Some(Category::Caves),
             Self::Water => None,
             Self::Materials => Some(Category::Materials),
+            Self::Patterns => Some(Category::Patterns),
         }
     }
 }
@@ -187,6 +191,8 @@ pub struct Brush {
     pub water: WaterBrush,
     /// Kept in the settings.
     pub material: MaterialStyle,
+    /// Kept in the settings.
+    pub pattern: PatternBrush,
 }
 
 impl Brush {
@@ -220,6 +226,7 @@ impl Brush {
             cave: CaveStyle::default(),
             water: WaterBrush::default(),
             material: MaterialStyle::default(),
+            pattern: PatternBrush::default(),
         }
     }
 
@@ -241,7 +248,8 @@ impl Brush {
             | Kind::Buildings
             | Kind::Caves
             | Kind::Water
-            | Kind::Materials => return None,
+            | Kind::Materials
+            | Kind::Patterns => return None,
         };
         let style = LineStyle { layer: self.layer, ..self.line.clone() };
         Some(NewLine { list, texture: self.texture.clone()?, points, closed, style })
@@ -365,11 +373,13 @@ impl Session {
         };
         let (pack, tag) = (pack.map(str::to_owned), tag.map(str::to_owned));
         let query = Query { search: search.to_owned(), pack, tag, only };
-        if kind != Kind::Buildings {
-            return browse::textures(&library, category, &query);
-        }
+        let categories = match kind {
+            Kind::Buildings => TILESETS,
+            Kind::Patterns => PATTERN_CATEGORIES,
+            _ => return browse::textures(&library, category, &query),
+        };
         let mut all = Choices::default();
-        for category in TILESETS {
+        for category in categories {
             let choices = browse::textures(&library, category, &query);
             all.textures.extend(choices.textures);
             all.unavailable += choices.unavailable;
@@ -397,6 +407,9 @@ impl Session {
         } else if kind == Kind::Materials {
             let materials = levels.flat_map(|level| &level.materials);
             materials.filter_map(|material| material.texture.as_ref()).collect()
+        } else if kind == Kind::Patterns {
+            let patterns = levels.flat_map(|level| &level.patterns);
+            patterns.filter_map(|pattern| pattern.texture.as_ref()).collect()
         } else if kind == Kind::Terrain {
             let slots = levels.flat_map(|level| level.terrain.iter().flat_map(|t| &t.slots));
             slots.filter_map(|slot| slot.texture.as_ref()).collect()
@@ -426,7 +439,9 @@ impl Session {
         let cave = CaveStyle { size: cave.size.min(CAVE_SIZES - 1), ..cave };
         let water = settings.water().clamped();
         let material = settings.material();
+        let pattern = settings.pattern();
         Brush {
+            pattern,
             text: settings.text(),
             building: settings.building(),
             cave,
@@ -468,6 +483,7 @@ impl Session {
         self.shared.workspace.settings().set_cave(cave);
         self.shared.workspace.settings().set_water(&brush.water.clamped());
         self.shared.workspace.settings().set_material(brush.material);
+        self.shared.workspace.settings().set_pattern(&brush.pattern.clone().clamped());
         let light = LightStyle {
             range: brush.light.range.clamp(*LIGHT_RANGES.start(), *LIGHT_RANGES.end()),
             intensity: brush
@@ -595,6 +611,10 @@ impl Session {
             self.hover_material(at);
             return;
         }
+        if self.draws_patterns() {
+            self.hover_pattern(at, invert);
+            return;
+        }
         let snaps = self.shared.workspace.settings().snaps() != invert;
         {
             let mut state = lock(&self.shared.state);
@@ -630,9 +650,12 @@ impl Session {
         match self.brush().kind() {
             Kind::Paths | Kind::Walls => return self.add_point(at),
             Kind::Portals => return self.place_portal(),
-            Kind::Terrain | Kind::Texts | Kind::Caves | Kind::Water | Kind::Materials => {
-                return false
-            }
+            Kind::Terrain
+            | Kind::Texts
+            | Kind::Caves
+            | Kind::Water
+            | Kind::Materials
+            | Kind::Patterns => return false,
             Kind::Buildings if self.brush().building.shape == BuildingShape::Polygon => {
                 return self.add_point(at)
             }
@@ -731,6 +754,14 @@ impl Session {
 
     fn end_line(&self, closed: bool) -> bool {
         let points = lock(&self.shared.state).editing.line.clone();
+        if self.draws_patterns() {
+            let is_changed = self.draw_pattern_polygon(&points);
+            if is_changed {
+                lock(&self.shared.state).editing.line.clear();
+                self.line_has_changed();
+            }
+            return is_changed;
+        }
         if self.draws_water() {
             let is_changed = self.draw_water_polygon(&points);
             if is_changed {

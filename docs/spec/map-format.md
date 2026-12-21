@@ -181,6 +181,19 @@ How the original changes floors (D):
 `position`, `shape_rotation`, `scale` (default `1, 1`), `points`, `layer`, `color`, `outline` (bool), `texture`, `rotation`.
 `shape_rotation` turns the shape, `rotation` only the texture.
 
+How the original draws and changes patterns (D unless marked):
+
+- A new pattern has `position` `0, 0`, `shape_rotation` 0 and `scale` `1, 1`; its points are those on the map.
+  Its fields are written in the order above, followed by `node_id`.
+- `rotation` is in radians; the tool offers −180° to 180° in tenths of a degree.
+- A pattern without a texture is a plain colour and has neither `texture` nor `rotation`.
+- The usual colour of a texture is white for patterns, `6b3834` for colourable patterns and that of the tileset for simple tiles.
+  The colour button starts with `6b5b51`; that a plain pattern starts with it is C.
+- The patterns of a level are kept by layer: saving writes the layers in ascending order, and a new pattern comes last in its layer.
+- A polygon that cannot be divided into triangles, because it crosses itself, is refused with a warning.
+- Corners are grabbed within 16 points; dragging an edge adds a corner there.
+  Deleting a corner of a pattern with three removes the pattern.
+
 ### 5.3 `walls`
 
 | Field | Meaning |

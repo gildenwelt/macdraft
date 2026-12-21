@@ -181,6 +181,8 @@ impl Tiles {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pattern {
+    /// Place in the list of the file.
+    pub at: usize,
     pub common: Common,
     pub position: Vec2,
     pub shape_rotation: f64,
@@ -199,6 +201,7 @@ impl Pattern {
     pub(super) fn read(r: &Reader) -> Option<Self> {
         let Placement { position, rotation, scale } = Placement::read(r)?;
         Some(Self {
+            at: r.index,
             common: Common::read(r),
             position,
             shape_rotation: r.or("shape_rotation", 0.0),

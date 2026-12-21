@@ -37,6 +37,8 @@ final class CanvasView: NSView {
     private var isWatering = false
     /// A stroke of the material brush is being painted (REQ-033).
     private var isMaterializing = false
+    /// A pattern shape is being dragged or a corner moved (REQ-034).
+    private var isPatterning = false
     private var sizeLabel: NSTextField?
     private var isOverGrip = false
     /// Where the pointer is, while it is above the map.
@@ -173,6 +175,19 @@ final class CanvasView: NSView {
     /// Whether the pointer paints water (REQ-032).
     private var drawsWater: Bool { model.focus == .water }
 
+    /// Whether the pointer draws patterns (REQ-034).
+    private var drawsPatterns: Bool { model.focus == .patterns }
+
+    /// The original refuses polygons that cross themselves; their points stay (REQ-034).
+    private func warnOfRefusal() {
+        guard session.takePatternRefusal(), let window else { return }
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Bad Polygon")
+        alert.informativeText = String(
+            localized: "Please create a shape that does not intersect upon itself.")
+        alert.beginSheetModal(for: window)
+    }
+
     /// Whether the pointer paints a material (REQ-033).
     private var paintsMaterials: Bool {
         model.focus == .materials && model.isPlacing && model.brush.kind == .materials
@@ -213,7 +228,8 @@ final class CanvasView: NSView {
     }
 
     private func hover(_ event: NSEvent) {
-        if model.isPlacing || model.isPainting || drawsFloors || paintsCaves || drawsWater,
+        if model.isPlacing || model.isPainting || drawsFloors || paintsCaves || drawsWater
+            || drawsPatterns,
             let lastPoint
         {
             session.hover(x: lastPoint.x, y: lastPoint.y, invert: invertsSnapping(event))
@@ -320,7 +336,8 @@ final class CanvasView: NSView {
                 case .objects: brush.scale = scaled(brush.scale * 100) / 100
                 case .paths: brush.width = scaled(brush.width * 100) / 100
                 case .lights: brush.lightRange = scaled(brush.lightRange * 10) / 10
-                case .walls, .portals, .terrain, .texts, .buildings, .caves, .water, .materials:
+                case .walls, .portals, .terrain, .texts, .buildings, .caves, .water, .materials,
+                    .patterns:
                     break
                 }
             }
@@ -418,6 +435,22 @@ final class CanvasView: NSView {
             } else {
                 model.edit { $0.addWaterPoint(x: at.x, y: at.y, invert: invertsSnapping(event)) }
             }
+        } else if drawsPatterns {
+            let at = pixel(event)
+            let invert = invertsSnapping(event)
+            if session.pressPattern(x: at.x, y: at.y, invert: invert) {
+                // Rectangles and ellipses are dragged, corners are grabbed, patterns are chosen.
+                isPatterning = true
+            } else if model.brush.patternForm != .polygon {
+                return
+            } else if event.clickCount > 1 && session.isDrawing() {
+                // The first click has added the last corner.
+                model.edit { $0.finishLine() }
+                warnOfRefusal()
+            } else {
+                model.edit { $0.addPatternPoint(x: at.x, y: at.y, invert: invert) }
+                warnOfRefusal()
+            }
         } else if model.isWriting && !model.isPlacing {
             // As in the original: a text is chosen and moved, typed in after a double-click, and
             // a click beside all texts writes a new one.
@@ -469,6 +502,11 @@ final class CanvasView: NSView {
             let at = pixel(event)
             session.dragMaterial(x: at.x, y: at.y)
             updatePointer(event)
+        } else if isPatterning {
+            let at = pixel(event)
+            session.dragPattern(x: at.x, y: at.y, invert: invertsSnapping(event))
+            showSize(at: convert(event.locationInWindow, from: nil))
+            updatePointer(event)
         } else if isWatering {
             let at = pixel(event)
             session.dragWater(x: at.x, y: at.y, invert: invertsSnapping(event))
@@ -512,6 +550,13 @@ final class CanvasView: NSView {
         if isMaterializing {
             isMaterializing = false
             model.edit { $0.releaseMaterial() }
+            return
+        }
+        if isPatterning {
+            isPatterning = false
+            sizeLabel?.removeFromSuperview()
+            sizeLabel = nil
+            model.edit { $0.releasePattern() }
             return
         }
         if isWatering {
@@ -664,6 +709,7 @@ final class CanvasView: NSView {
             delete(nil)
         } else if Self.enterKeys.contains(event.keyCode), session.isDrawing() {
             model.edit { $0.finishLine() }
+            warnOfRefusal()
         } else if model.isPlacing, let turn = Self.turns[event.charactersIgnoringModifiers ?? ""] {
             model.changeBrush { $0.rotation += turn }
         } else if let (columns, rows) = Self.arrows[event.keyCode] {
@@ -679,6 +725,8 @@ final class CanvasView: NSView {
             session.removeLastPoint()
         } else if drawsFloors && session.hasChosenBuilding(), let lastPoint {
             model.edit { $0.removeBuildingCorner(x: lastPoint.x, y: lastPoint.y) }
+        } else if drawsPatterns && session.hasChosenPattern(), let lastPoint {
+            model.edit { $0.removePatternCorner(x: lastPoint.x, y: lastPoint.y) }
         } else {
             model.edit { $0.deleteChosen() }
         }

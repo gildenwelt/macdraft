@@ -244,6 +244,12 @@ final class MapModel: ObservableObject {
         edit { $0.restyleWater() }
     }
 
+    /// Changes the look of new patterns, and that of the chosen pattern (REQ-034).
+    func changePatterns(_ change: (inout Brush) -> Void) {
+        changeBrush(change)
+        edit { $0.restylePattern() }
+    }
+
     /// The kind the library shows; only elements of that kind are chosen (REQ-030).
     @Published private(set) var focus: ElementKind?
 

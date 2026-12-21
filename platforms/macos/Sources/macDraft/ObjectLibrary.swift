@@ -45,6 +45,9 @@ struct ObjectLibrary: View {
                         TerrainSlots(model: model)
                         Divider()
                     }
+                    if kind == .patterns {
+                        noTextureButton
+                    }
                 } tile: { choice in
                     ObjectTile(model: model, choice: choice, kind: kind)
                 }
@@ -96,6 +99,7 @@ struct ObjectLibrary: View {
             Text("Caves").tag(ElementKind.caves)
             Text("Water").tag(ElementKind.water)
             Text("Materials").tag(ElementKind.materials)
+            Text("Patterns").tag(ElementKind.patterns)
         }
         .pickerStyle(.segmented)
         .labelsHidden()
@@ -111,6 +115,23 @@ struct ObjectLibrary: View {
         ) {
             Label("Opening without a Door", systemImage: "rectangle.split.3x1")
                 .frame(maxWidth: .infinity)
+        }
+        .toggleStyle(.button)
+        .padding(8)
+    }
+
+    /// Patterns of a plain colour (REQ-034).
+    private var noTextureButton: some View {
+        Toggle(
+            isOn: Binding(
+                get: { model.brush.patternTexture == nil },
+                set: { on in
+                    if on {
+                        model.edit { $0.setPatternTexture(texture: nil) }
+                    }
+                })
+        ) {
+            Label("No Texture", systemImage: "square.fill").frame(maxWidth: .infinity)
         }
         .toggleStyle(.button)
         .padding(8)
@@ -168,6 +189,9 @@ private struct ObjectTile: View {
         if kind == .caves {
             return choice.path == model.cave?.texture
         }
+        if kind == .patterns {
+            return choice.path == model.brush.patternTexture
+        }
         guard kind == .terrain else { return choice.path == model.brush.texture }
         guard let terrain = model.terrain, let slot = terrain.painting.map(Int.init) else {
             return false
@@ -184,6 +208,10 @@ private struct ObjectTile: View {
                 // Caves are painted; a texture is that of the cave of the level (REQ-031).
                 let path = choice.path
                 model.edit { $0.setCaveTexture(texture: path) }
+            } else if kind == .patterns {
+                // Patterns are drawn; a chosen one takes on the texture (REQ-034).
+                let path = choice.path
+                model.edit { $0.setPatternTexture(texture: path) }
             } else if kind == .terrain {
                 let path = choice.path
                 model.edit { $0.paintWith(texture: path) }
@@ -294,11 +322,12 @@ private struct BrushControls: View {
             case .caves: caveControls
             case .water: waterControls
             case .materials: materialControls
+            case .patterns: patternControls
             }
             if kind != .terrain && kind != .texts && kind != .caves && kind != .materials {
                 Toggle("Snap to Grid", isOn: $library.snaps)
             }
-            if model.isPlacing || kind == .buildings || kind == .caves || kind == .water {
+            if model.isPlacing || [.buildings, .caves, .water, .patterns].contains(kind) {
                 HStack {
                     hint.font(.caption).foregroundStyle(.secondary)
                     Spacer()
@@ -455,6 +484,44 @@ private struct BrushControls: View {
             isOn: Binding(
                 get: { model.materialSmooth ?? brush.materialSmooth },
                 set: { on in model.edit { $0.setMaterialSmooth(on: on) } }))
+    }
+
+    /// Everything is kept; the chosen pattern takes every change of the look, but not the shape
+    /// and the layer (REQ-034).
+    @ViewBuilder private var patternControls: some View {
+        Picker("Shape", selection: value(\.patternForm)) {
+            Text("Rectangle").tag(PatternForm.rectangle)
+            Text("Ellipse").tag(PatternForm.ellipse)
+            Text("Polygon").tag(PatternForm.polygon)
+        }
+        .pickerStyle(.segmented)
+        ColorField(palette: model.palette, color: brush.patternColor) { color in
+            model.changePatterns { $0.patternColor = color }
+        }
+        LabeledContent("Rotation") {
+            // While the slider moves only the brush changes; letting go changes the chosen pattern.
+            let rotation = Binding(
+                get: { brush.patternRotation },
+                set: { new in model.changeBrush { $0.patternRotation = (new * 10).rounded() / 10 } })
+            Slider(value: rotation, in: -180...180, step: 0.1) { isEditing in
+                if !isEditing {
+                    model.edit { $0.restylePattern() }
+                }
+            }
+            Text(verbatim: String(format: "%.1f°", brush.patternRotation))
+                .monospacedDigit()
+        }
+        .disabled(brush.patternTexture == nil)
+        Toggle(
+            "Outline",
+            isOn: Binding(
+                get: { brush.patternOutline },
+                set: { on in model.changePatterns { $0.patternOutline = on } }))
+        Picker("Layer", selection: value(\.patternLayer)) {
+            ForEach(model.layers, id: \.number) { layer in
+                Text(verbatim: layerTitle(layer)).tag(layer.number)
+            }
+        }
     }
 
     /// Shape, size and look are kept; the chosen lake takes every change of the look. The border
@@ -633,6 +700,17 @@ private struct BrushControls: View {
             Text(
                 "Choose a material and drag on the map to paint it into the layer; hold Option to erase it. Control and the mouse wheel change the size. Marked materials are already in the layer."
             )
+        case .patterns:
+            switch brush.patternForm {
+            case .rectangle, .ellipse:
+                Text(
+                    "Choose a texture or a plain color and drag on the map to draw a pattern. Click a pattern to choose it and take on its look, then drag its corners and edges; Delete removes the corner under the pointer."
+                )
+            case .polygon:
+                Text(
+                    "Each click adds a corner. Double-click or a click on the first corner finishes the pattern. Delete removes the last corner. A click on a pattern chooses it."
+                )
+            }
         case .water:
             switch brush.waterForm {
             case .brush:

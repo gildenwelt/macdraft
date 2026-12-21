@@ -20,6 +20,7 @@ use serde_json::{json, Map, Value};
 
 use crate::building::{BuildingBrush, BuildingShape};
 use crate::material::MaterialStyle;
+use crate::pattern::{PatternBrush, PatternShape};
 use crate::water::{WaterBrush, WaterShape};
 use crate::workspace::lock;
 
@@ -267,6 +268,55 @@ impl WaterDefaults {
     }
 }
 
+/// How patterns are drawn and what they look like: the last choice (REQ-034). The colour is an
+/// AARRGGBB text.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PatternDefaults {
+    pub shape: PatternShape,
+    pub texture: Option<String>,
+    pub color: String,
+    /// Of the texture, in degrees.
+    pub rotation: f64,
+    pub outline: bool,
+    pub layer: i32,
+}
+
+impl Default for PatternDefaults {
+    fn default() -> Self {
+        Self::from(&PatternBrush::default())
+    }
+}
+
+impl From<&PatternBrush> for PatternDefaults {
+    fn from(brush: &PatternBrush) -> Self {
+        Self {
+            shape: brush.shape,
+            texture: brush.texture.as_ref().map(|texture| texture.path().to_owned()),
+            color: brush.color.to_text(),
+            rotation: brush.rotation,
+            outline: brush.outline,
+            layer: brush.layer,
+        }
+    }
+}
+
+impl PatternDefaults {
+    /// A colour that cannot be read is the usual one.
+    pub fn brush(&self) -> PatternBrush {
+        let usual = PatternBrush::default();
+        PatternBrush {
+            shape: self.shape,
+            texture: self.texture.as_deref().map(TextureRef::new),
+            color: Color::parse(&self.color).unwrap_or(usual.color),
+            rotation: self.rotation,
+            outline: self.outline,
+            layer: self.layer,
+        }
+        .clamped()
+    }
+}
+
 /// Where a window looks at.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Place {
@@ -359,6 +409,7 @@ struct State {
     cave: CaveStyle,
     water: WaterDefaults,
     material: MaterialStyle,
+    pattern: PatternDefaults,
     maps: HashMap<String, MapState>,
     /// Values that the files do not have yet, by key.
     changed: Map<String, Value>,
@@ -412,6 +463,7 @@ impl Settings {
                     take(&mut values, "cave", &mut state.cave, &mut wrong);
                     take(&mut values, "water", &mut state.water, &mut wrong);
                     take(&mut values, "material", &mut state.material, &mut wrong);
+                    take(&mut values, "pattern", &mut state.pattern, &mut wrong);
                     if !wrong.is_empty() {
                         let text = format!("{SETTINGS}: {} cannot be used", wrong.join(", "));
                         state.problems.insert(SETTINGS, text);
@@ -516,6 +568,20 @@ impl Settings {
             self.change(|state| {
                 state.changed.insert("material".into(), json!(style));
                 state.material = style;
+            });
+        }
+    }
+
+    pub fn pattern(&self) -> PatternBrush {
+        lock(&self.inner.state).pattern.brush()
+    }
+
+    pub fn set_pattern(&self, brush: &PatternBrush) {
+        let pattern = PatternDefaults::from(&brush.clone().clamped());
+        if lock(&self.inner.state).pattern != pattern {
+            self.change(|state| {
+                state.changed.insert("pattern".into(), json!(pattern));
+                state.pattern = pattern;
             });
         }
     }
@@ -857,6 +923,15 @@ mod tests {
         settings.set_water(&water);
         let material = MaterialStyle { size: 3, layer: 700, smooth: true };
         settings.set_material(material);
+        let pattern = PatternBrush {
+            shape: PatternShape::Polygon,
+            texture: Some(object(9)),
+            color: Color { a: 200, r: 7, g: 8, b: 9 },
+            rotation: -45.5,
+            outline: true,
+            layer: -100,
+        };
+        settings.set_pattern(&pattern);
         settings.set_map("/map", state(3));
         settings.save();
 
@@ -875,6 +950,7 @@ mod tests {
         assert_eq!(again.cave(), cave);
         assert_eq!(again.water(), water);
         assert_eq!(again.material(), material);
+        assert_eq!(again.pattern(), pattern);
         assert_eq!(again.map("/map"), Some(state(3)));
         assert_eq!(again.map("/other"), None);
     }

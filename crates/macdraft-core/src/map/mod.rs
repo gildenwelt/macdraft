@@ -250,6 +250,7 @@ fn read_floors(document: &Value, level: &mut Level, context: Context) {
         level.water = r.child("water", Water::read).unwrap_or_default();
         level.materials =
             r.child("materials", |r| Some(Material::read_all(r, context))).unwrap_or_default();
+        level.patterns = r.list("patterns", Pattern::read);
     }
 }
 

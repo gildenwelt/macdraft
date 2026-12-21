@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use macdraft_app::{
-    BuildingBrush, BuildingShape, ExportJob, ExportRequest, ExportState, Kind, LevelExport, Phase,
-    PortalStyle, Session, Settings, WaterShape, Workspace,
+    BuildingBrush, BuildingShape, ExportJob, ExportRequest, ExportState, Kind, LevelExport,
+    PatternShape, Phase, PortalStyle, Session, Settings, WaterShape, Workspace,
 };
 use macdraft_core::edit::{
     usual_box, LineStyle, Order, PortalProperty, Property, TextStyle, NO_TEXTURE,
@@ -91,6 +91,8 @@ pub enum ElementKind {
     Water,
     /// Materials are painted into a layer (REQ-033).
     Materials,
+    /// Patterns are drawn as shapes (REQ-034).
+    Patterns,
 }
 
 impl From<Kind> for ElementKind {
@@ -107,6 +109,7 @@ impl From<Kind> for ElementKind {
             Kind::Caves => Self::Caves,
             Kind::Water => Self::Water,
             Kind::Materials => Self::Materials,
+            Kind::Patterns => Self::Patterns,
         }
     }
 }
@@ -125,6 +128,7 @@ impl From<ElementKind> for Kind {
             ElementKind::Caves => Self::Caves,
             ElementKind::Water => Self::Water,
             ElementKind::Materials => Self::Materials,
+            ElementKind::Patterns => Self::Patterns,
         }
     }
 }
@@ -275,6 +279,34 @@ impl From<BuildingShape> for FloorShape {
             BuildingShape::Rectangle => Self::Rectangle,
             BuildingShape::Ellipse => Self::Ellipse,
             BuildingShape::Polygon => Self::Polygon,
+        }
+    }
+}
+
+/// How the pointer draws patterns (REQ-034).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum PatternForm {
+    Rectangle,
+    Ellipse,
+    Polygon,
+}
+
+impl From<PatternShape> for PatternForm {
+    fn from(shape: PatternShape) -> Self {
+        match shape {
+            PatternShape::Rectangle => Self::Rectangle,
+            PatternShape::Ellipse => Self::Ellipse,
+            PatternShape::Polygon => Self::Polygon,
+        }
+    }
+}
+
+impl From<PatternForm> for PatternShape {
+    fn from(form: PatternForm) -> Self {
+        match form {
+            PatternForm::Rectangle => Self::Rectangle,
+            PatternForm::Ellipse => Self::Ellipse,
+            PatternForm::Polygon => Self::Polygon,
         }
     }
 }
@@ -531,6 +563,14 @@ pub struct Brush {
     pub material_layer: i32,
     /// For materials the layer does not have yet.
     pub material_smooth: bool,
+    pub pattern_form: PatternForm,
+    /// Nothing for a plain colour. Changed with `set_pattern_texture`.
+    pub pattern_texture: Option<String>,
+    pub pattern_color: u32,
+    /// Of the texture, in degrees.
+    pub pattern_rotation: f64,
+    pub pattern_outline: bool,
+    pub pattern_layer: i32,
 }
 
 /// The water of the shown level (REQ-032).
@@ -1880,6 +1920,51 @@ impl MapSession {
         self.session.restyle_water()
     }
 
+    /// Grabs a corner of the chosen pattern, or begins a rectangle or ellipse; a click chooses a
+    /// pattern. Returns whether the press was taken; otherwise it may be a point of a polygon
+    /// (REQ-034).
+    pub fn press_pattern(&self, x: f64, y: f64, invert: bool) -> bool {
+        self.session.press_pattern(Vec2::new(x, y), invert)
+    }
+
+    pub fn drag_pattern(&self, x: f64, y: f64, invert: bool) {
+        self.session.drag_pattern(Vec2::new(x, y), invert);
+    }
+
+    /// Returns whether the map has changed.
+    pub fn release_pattern(&self) -> bool {
+        self.session.release_pattern()
+    }
+
+    /// Returns whether the map has changed.
+    pub fn add_pattern_point(&self, x: f64, y: f64, invert: bool) -> bool {
+        self.session.add_pattern_point(Vec2::new(x, y), invert)
+    }
+
+    /// Whether the last polygon was refused because it crosses itself. Asking forgets it.
+    pub fn take_pattern_refusal(&self) -> bool {
+        self.session.take_pattern_refusal()
+    }
+
+    /// Nothing for a plain colour. Returns whether the chosen pattern has changed.
+    pub fn set_pattern_texture(&self, texture: Option<String>) -> bool {
+        self.session.set_pattern_texture(texture.map(TextureRef::new))
+    }
+
+    /// Returns whether the map has changed.
+    pub fn restyle_pattern(&self) -> bool {
+        self.session.restyle_pattern()
+    }
+
+    /// Returns whether the map has changed.
+    pub fn remove_pattern_corner(&self, x: f64, y: f64) -> bool {
+        self.session.remove_pattern_corner(Vec2::new(x, y))
+    }
+
+    pub fn has_chosen_pattern(&self) -> bool {
+        self.session.has_chosen_pattern()
+    }
+
     pub fn has_chosen_water(&self) -> bool {
         self.session.has_chosen_water()
     }
@@ -2075,6 +2160,12 @@ impl MapSession {
             material_size: brush.material.size as u32,
             material_layer: brush.material.layer,
             material_smooth: brush.material.smooth,
+            pattern_form: brush.pattern.shape.into(),
+            pattern_texture: brush.pattern.texture.as_ref().map(|t| t.path().to_owned()),
+            pattern_color: number_of(brush.pattern.color),
+            pattern_rotation: brush.pattern.rotation,
+            pattern_outline: brush.pattern.outline,
+            pattern_layer: brush.pattern.layer,
         }
     }
 
@@ -2150,6 +2241,14 @@ impl MapSession {
                 size: brush.material_size as usize,
                 layer: brush.material_layer,
                 smooth: brush.material_smooth,
+            },
+            pattern: macdraft_app::PatternBrush {
+                shape: brush.pattern_form.into(),
+                texture: self.session.brush().pattern.texture,
+                color: color_of(brush.pattern_color),
+                rotation: brush.pattern_rotation,
+                outline: brush.pattern_outline,
+                layer: brush.pattern_layer,
             },
         });
     }

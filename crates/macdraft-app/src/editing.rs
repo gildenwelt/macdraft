@@ -25,6 +25,7 @@ use macdraft_render::{Images, Marks};
 use crate::building::Building;
 use crate::cave::Caving;
 use crate::material::Materializing;
+use crate::pattern::Patterning;
 use crate::placing::{find_spot, portal_radius, snapped, Brush, Kind, NEAR_WALL, OPACITY};
 use crate::session::{Session, Shared};
 use crate::terrain::{self, Painting};
@@ -209,6 +210,8 @@ pub(crate) struct Editing {
     pub(crate) watering: Watering,
     /// The material brush (REQ-033).
     pub(crate) materializing: Materializing,
+    /// Patterns being drawn or changed (REQ-034).
+    pub(crate) patterning: Patterning,
     undo: Vec<Step>,
     redo: Vec<Step>,
 }
@@ -306,7 +309,8 @@ pub(crate) fn keeps(focus: Option<Kind>, list: List) -> bool {
             | Kind::Buildings
             | Kind::Caves
             | Kind::Water
-            | Kind::Materials,
+            | Kind::Materials
+            | Kind::Patterns,
         ) => false,
     }
 }
@@ -329,6 +333,7 @@ impl Editing {
         self.caving = Caving::default();
         self.watering = Watering::default();
         self.materializing = Materializing::default();
+        self.patterning = Patterning::default();
         // Painting goes on, on another level as well.
         if let Some(painting) = &mut self.painting {
             (painting.pointer, painting.stroke) = (None, None);
@@ -445,6 +450,17 @@ impl Editing {
         if self.focus == Some(Kind::Materials) && paints_material {
             let size = self.brush.as_ref().map_or(1, |brush| brush.material.size);
             marks.lines = self.materializing.circle(size);
+            return marks;
+        }
+        if self.focus == Some(Kind::Patterns) {
+            if !self.line.is_empty() {
+                let mut points = self.line.clone();
+                points.extend(self.pointer);
+                marks.lines = polyline(&points, false);
+                marks.handles.clone_from(&self.line);
+                return marks;
+            }
+            (marks.lines, marks.handles, marks.chosen) = self.patterning.marks();
             return marks;
         }
         if self.focus == Some(Kind::Water) {
@@ -1068,6 +1084,7 @@ impl Session {
             || self.stop_placing()
             || self.forget_building()
             || self.forget_lake()
+            || self.forget_pattern()
             || self.stop_painting();
         if !is_done && !self.close_points() {
             self.shared.choose(Vec::new());
@@ -1123,6 +1140,10 @@ impl Session {
         if focus != Some(Kind::Water) {
             self.stop_watering();
             _ = self.forget_lake();
+        }
+        if focus != Some(Kind::Patterns) {
+            self.stop_patterning();
+            _ = self.forget_pattern();
         }
         self.follow_blasted();
         self.shared.choose_all_of(choice);
@@ -1228,6 +1249,10 @@ impl Session {
         let mut layers = level.layers.clone();
         layers.entry(brush.layer).or_default();
         layers.entry(brush.material.layer).or_default();
+        layers.entry(brush.pattern.layer).or_default();
+        for pattern in &level.patterns {
+            layers.entry(pattern.layer).or_default();
+        }
         for material in &level.materials {
             layers.entry(material.layer).or_default();
         }
