@@ -41,13 +41,7 @@ pub(crate) struct Caving {
 impl Caving {
     /// The outline of the brush at the pointer.
     pub(crate) fn circle(&self, size: usize) -> Vec<[Vec2; 2]> {
-        let Some(centre) = self.pointer else { return Vec::new() };
-        let radius = cave_brush_radius(size);
-        let point = |at: usize| {
-            let angle = at as f64 * TAU / CIRCLE as f64;
-            centre + Vec2::new(angle.cos(), angle.sin()) * radius
-        };
-        (0..CIRCLE).map(|at| [point(at), point(at + 1)]).collect()
+        self.pointer.map_or_else(Vec::new, |centre| circle(centre, cave_brush_radius(size)))
     }
 
     /// Shows the stroke in a copy of the level.
@@ -64,6 +58,15 @@ impl Caving {
         cave.bitmap = bitmap;
         cave.entrances = entrances;
     }
+}
+
+/// The outline of a brush.
+pub(crate) fn circle(centre: Vec2, radius: f64) -> Vec<[Vec2; 2]> {
+    let point = |at: usize| {
+        let angle = at as f64 * TAU / CIRCLE as f64;
+        centre + Vec2::new(angle.cos(), angle.sin()) * radius
+    };
+    (0..CIRCLE).map(|at| [point(at), point(at + 1)]).collect()
 }
 
 impl Session {
@@ -198,8 +201,13 @@ impl Session {
         let grid = painted.or_else(|| level?.cave.as_ref()?.entrances.clone());
         let offsets = map.world.distortion.as_ref().and_then(Offsets::new);
         let lines = grid.map_or_else(Vec::new, |grid| {
-            let bitmap =
-                Bitmap { grid: &grid, cell: CAVE_CELL, offsets: offsets.as_ref(), strength: 1.0 };
+            let bitmap = Bitmap {
+                grid: &grid,
+                cell: CAVE_CELL,
+                offsets: offsets.as_ref(),
+                strength: 1.0,
+                margin: 1.0,
+            };
             let outlines = bitmap.outlines();
             outlines
                 .iter()

@@ -208,7 +208,7 @@ fn outlines_of(mut image: Pixels) -> Outlines {
         }
     }
     let Some(grid) = BitGrid::new(width, height, bits) else { return Vec::new() };
-    let bitmap = Bitmap { grid: &grid, cell: scale, offsets: None, strength: 0.0 };
+    let bitmap = Bitmap { grid: &grid, cell: scale, offsets: None, strength: 0.0, margin: 1.0 };
     let middle = Vec2::new(0.5, 0.5) * scale;
     let outlines = bitmap.outlines().into_iter().map(|outline| {
         let outline = outline.into_iter().map(|point| point + middle).collect::<Vec<_>>();

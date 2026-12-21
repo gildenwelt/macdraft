@@ -33,6 +33,8 @@ final class CanvasView: NSView {
     private var isShaping = false
     /// A stroke of the cave brush is being painted (REQ-031).
     private var isCaving = false
+    /// A stroke of the water brush, or a shape of water, is being drawn (REQ-032).
+    private var isWatering = false
     private var sizeLabel: NSTextField?
     private var isOverGrip = false
     /// Where the pointer is, while it is above the map.
@@ -166,6 +168,9 @@ final class CanvasView: NSView {
     /// Whether the pointer paints caves (REQ-031).
     private var paintsCaves: Bool { model.focus == .caves }
 
+    /// Whether the pointer paints water (REQ-032).
+    private var drawsWater: Bool { model.focus == .water }
+
     /// Whether the pointer works on buildings: the library shows them, or a tileset is chosen.
     private var drawsFloors: Bool {
         model.focus == .buildings || (model.isPlacing && model.brush.kind == .buildings)
@@ -201,13 +206,15 @@ final class CanvasView: NSView {
     }
 
     private func hover(_ event: NSEvent) {
-        if model.isPlacing || model.isPainting || drawsFloors || paintsCaves, let lastPoint {
+        if model.isPlacing || model.isPainting || drawsFloors || paintsCaves || drawsWater,
+            let lastPoint
+        {
             session.hover(x: lastPoint.x, y: lastPoint.y, invert: invertsSnapping(event))
         }
     }
 
     override func flagsChanged(with event: NSEvent) {
-        if drawsFloors {
+        if drawsFloors || drawsWater {
             session.setSubtracting(on: event.modifierFlags.contains(.option))
         }
         hover(event)
@@ -273,12 +280,16 @@ final class CanvasView: NSView {
             steps = delta > 0 ? 1 : delta < 0 ? -1 : 0
         }
         guard steps != 0 else { return }
-        if paintsCaves {
+        if paintsCaves || drawsWater {
             // Five sizes, as in the original.
             guard event.modifierFlags.contains(.control) else { return }
             model.changeBrush { brush in
-                let size = Int(brush.caveSize) + (steps > 0 ? 1 : -1)
-                brush.caveSize = UInt32(min(max(size, 0), 4))
+                let change = steps > 0 ? 1 : -1
+                if drawsWater {
+                    brush.waterSize = UInt32(min(max(Int(brush.waterSize) + change, 0), 4))
+                } else {
+                    brush.caveSize = UInt32(min(max(Int(brush.caveSize) + change, 0), 4))
+                }
             }
             return
         }
@@ -300,7 +311,7 @@ final class CanvasView: NSView {
                 case .objects: brush.scale = scaled(brush.scale * 100) / 100
                 case .paths: brush.width = scaled(brush.width * 100) / 100
                 case .lights: brush.lightRange = scaled(brush.lightRange * 10) / 10
-                case .walls, .portals, .terrain, .texts, .buildings, .caves: break
+                case .walls, .portals, .terrain, .texts, .buildings, .caves, .water: break
                 }
             }
         } else {
@@ -313,7 +324,8 @@ final class CanvasView: NSView {
         let isMomentum = !event.momentumPhase.isEmpty
         if !isMomentum {
             let modifiers = event.modifierFlags.intersection([.control, .option])
-            let paints = (model.isPainting || paintsCaves) && modifiers.contains(.control)
+            let paints =
+                (model.isPainting || paintsCaves || drawsWater) && modifiers.contains(.control)
             scrollsBrush = (model.isPlacing && !modifiers.isEmpty) || paints
         }
         if scrollsBrush {
@@ -379,6 +391,19 @@ final class CanvasView: NSView {
             let at = pixel(event)
             let erases = event.modifierFlags.contains(.option)
             isCaving = session.pressCave(x: at.x, y: at.y, erases: erases)
+        } else if drawsWater {
+            let at = pixel(event)
+            let erases = event.modifierFlags.contains(.option)
+            session.setSubtracting(on: erases)
+            if model.brush.waterForm != .polygon {
+                isWatering = session.pressWater(
+                    x: at.x, y: at.y, erases: erases, invert: invertsSnapping(event))
+            } else if event.clickCount > 1 && session.isDrawing() {
+                // The first click has added the last corner.
+                model.edit { $0.finishLine() }
+            } else {
+                model.edit { $0.addWaterPoint(x: at.x, y: at.y, invert: invertsSnapping(event)) }
+            }
         } else if model.isWriting && !model.isPlacing {
             // As in the original: a text is chosen and moved, typed in after a double-click, and
             // a click beside all texts writes a new one.
@@ -426,7 +451,12 @@ final class CanvasView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        if isCaving {
+        if isWatering {
+            let at = pixel(event)
+            session.dragWater(x: at.x, y: at.y, invert: invertsSnapping(event))
+            showSize(at: convert(event.locationInWindow, from: nil))
+            updatePointer(event)
+        } else if isCaving {
             let at = pixel(event)
             session.dragCave(x: at.x, y: at.y)
             updatePointer(event)
@@ -459,6 +489,13 @@ final class CanvasView: NSView {
         if isCaving {
             isCaving = false
             model.edit { $0.releaseCave() }
+            return
+        }
+        if isWatering {
+            isWatering = false
+            sizeLabel?.removeFromSuperview()
+            sizeLabel = nil
+            model.edit { $0.releaseWater() }
             return
         }
         if isShaping {

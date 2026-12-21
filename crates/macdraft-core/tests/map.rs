@@ -159,6 +159,14 @@ fn water_colours_may_be_stored_once() {
     let map = read(&map);
     let root = map.world.levels[0].water.root.as_ref().unwrap();
     assert_eq!((root.children[0].deep_color.b, root.children[0].blend_distance), (1, 4.0));
+
+    // As in the original, they cover the look of every area.
+    let mut map = fixtures::sample_map();
+    map["world"]["levels"]["0"]["water"]["deep_color"] = json!("ff000001");
+    let map = read(&map);
+    let root = map.world.levels[0].water.root.as_ref().unwrap();
+    assert_eq!(root.children[0].deep_color.b, 1);
+    assert_eq!(root.children[0].shallow_color.a, 255, "that of the original");
 }
 
 #[test]

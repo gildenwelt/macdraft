@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 
 use macdraft_app::{
     back_up, backup_file, Brush, BuildingShape, ExportJob, ExportRequest, ExportState, Grip, Kind,
-    LevelExport, Output, Phase, Scope, Session, Settings, Status, Workspace,
+    LevelExport, Output, Phase, Scope, Session, Settings, Status, WaterShape, Workspace,
 };
 use macdraft_core::edit::{LineStyle, PortalProperty, Property, TerrainSwitch};
-use macdraft_core::edit::{Order, LIGHT_SHAPES};
+use macdraft_core::edit::{Order, WaterStyle, LIGHT_SHAPES};
 use macdraft_core::map::MapFile;
 use macdraft_core::texture::TextureRef;
 use macdraft_core::variant::{Color, Vec2};
@@ -1587,6 +1587,98 @@ fn caves_are_painted() {
     assert_eq!(session.chosen().count, 0);
 
     for _ in 0..5 {
+        assert!(session.undo());
+    }
+    assert_eq!(session.text().unwrap(), original);
+}
+
+#[test]
+fn water_is_painted_and_lakes_are_changed() {
+    let (_folder, workspace, session, _picture) = editable();
+    wait(&session, "a picture", is_settled);
+    let original = session.text().unwrap();
+    assert!(!session.press_water(at(32.0, 32.0), false, false), "only while the library shows it");
+    session.set_focus(Some(Kind::Water));
+    let tree = |session: &Session| {
+        let document: serde_json::Value = serde_json::from_str(&session.text().unwrap()).unwrap();
+        document["world"]["levels"]["0"]["water"]["tree"].clone()
+    };
+    let lakes = |session: &Session| tree(session)["children"].as_array().map_or(0, Vec::len);
+
+    // A stroke of the brush is one step, and Option takes the water away again.
+    assert_eq!(session.brush().water.shape, WaterShape::Brush);
+    for erases in [false, true] {
+        assert!(session.press_water(at(32.0, 32.0), erases, false));
+        session.drag_water(at(48.0, 32.0), false);
+        session.drag_water(at(64.0, 32.0), false);
+        if !erases {
+            assert_eq!(session.text().unwrap(), original, "only the marks change");
+        }
+        assert!(session.release_water());
+        assert_eq!(lakes(&session), usize::from(!erases));
+    }
+
+    // A rectangle with another look, which is kept.
+    let red = WaterStyle {
+        deep_color: Color { a: 255, r: 200, g: 0, b: 0 },
+        shallow_color: Color { a: 255, r: 250, g: 100, b: 0 },
+        blend_distance: 9.0,
+    };
+    let mut brush = session.brush();
+    brush.water.shape = WaterShape::Rectangle;
+    brush.water.style = red;
+    session.set_brush(brush);
+    let red = WaterStyle { blend_distance: 4.0, ..red };
+    assert_eq!(session.brush().water.style, red, "within the range of the original");
+    assert_eq!(workspace.settings().water().shape, WaterShape::Rectangle);
+    workspace.settings().set_snaps(true);
+    assert!(session.press_water(at(2.0, 2.0), false, false));
+    session.drag_water(at(63.0, 62.0), false);
+    assert_eq!(session.building_size(), Some(Vec2::new(1.0, 1.0)));
+    assert!(session.release_water());
+    assert_eq!(tree(&session)["children"][0]["deep_color"], "ffc80000");
+
+    // A click on the lake chooses it and takes on its look; the library changes it then.
+    let mut brush = session.brush();
+    brush.water.style = WaterStyle::default();
+    session.set_brush(brush);
+    assert!(session.press_water(at(32.0, 32.0), false, false));
+    assert!(!session.release_water());
+    assert!(session.has_chosen_water());
+    assert_eq!(session.brush().water.style, red);
+    let mut brush = session.brush();
+    brush.water.style.deep_color = Color { a: 255, r: 0, g: 200, b: 0 };
+    session.set_brush(brush);
+    assert!(session.restyle_water());
+    assert!(!session.restyle_water());
+    assert_eq!(tree(&session)["children"][0]["deep_color"], "ff00c800");
+    session.cancel_editing();
+    assert!(!session.has_chosen_water());
+
+    // A polygon beside it, finished by a click on its first point.
+    let mut brush = session.brush();
+    brush.water.shape = WaterShape::Polygon;
+    session.set_brush(brush);
+    assert!(!session.press_water(at(96.0, 8.0), false, false), "points come one by one");
+    for (x, y) in [(96.0, 8.0), (160.0, 8.0), (160.0, 56.0)] {
+        assert!(!session.add_water_point(at(x, y), false));
+    }
+    assert!(session.is_drawing());
+    assert!(session.add_water_point(at(96.0, 8.0), false));
+    assert!(!session.is_drawing());
+    assert_eq!(lakes(&session), 2);
+
+    // The border of the level.
+    assert!(!session.water().unwrap().disable_border);
+    assert!(session.set_water_border(true));
+    assert!(session.water().unwrap().disable_border);
+
+    // Nothing else is chosen while the library shows water.
+    session.press(at(32.0, 32.0), false);
+    assert!(!session.release());
+    assert_eq!(session.chosen().count, 0);
+
+    for _ in 0..6 {
         assert!(session.undo());
     }
     assert_eq!(session.text().unwrap(), original);

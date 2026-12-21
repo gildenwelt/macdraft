@@ -100,6 +100,7 @@ final class MapModel: ObservableObject {
         brush = session.brush()
         terrain = session.terrain()
         cave = session.cave()
+        water = session.water()
         palette = session.palette()
         lightPalette = session.lightPalette()
         let (info, status) = (session.info(), session.status())
@@ -158,6 +159,7 @@ final class MapModel: ObservableObject {
         }
         if status.revision != before.revision || status.selection != before.selection {
             cave = session.cave()
+            water = session.water()
         }
         if status.selection != before.selection {
             selection = session.chosen()
@@ -223,6 +225,15 @@ final class MapModel: ObservableObject {
 
     /// The cave of the shown level (REQ-031).
     @Published private(set) var cave: CaveLook?
+
+    /// The water of the shown level (REQ-032).
+    @Published private(set) var water: WaterLook?
+
+    /// Changes the look of new water, and that of the chosen lake (REQ-032).
+    func changeWater(_ change: (inout Brush) -> Void) {
+        changeBrush(change)
+        edit { $0.restyleWater() }
+    }
 
     /// The kind the library shows; only elements of that kind are chosen (REQ-030).
     @Published private(set) var focus: ElementKind?

@@ -11,6 +11,7 @@ mod session;
 mod settings;
 mod terrain;
 mod view;
+mod water;
 mod workspace;
 mod writing;
 
@@ -24,9 +25,10 @@ pub use save::{back_up, backup_file};
 pub use session::{LevelName, MapInfo, Output, Performance, Phase, Session, Status};
 pub use settings::{
     CaveStyle, ExportDefaults, MapState, NewMapDefaults, PackFolder, Place, Settings, Sidebar,
-    SizeTemplate,
+    SizeTemplate, WaterDefaults,
 };
 pub use terrain::{TerrainInfo, TerrainSlotInfo, TerrainStyle};
 pub use view::View;
+pub use water::{WaterBrush, WaterInfo, WaterShape};
 pub use workspace::{PackInfo, PackStatus, Workspace};
 pub use writing::TextField;

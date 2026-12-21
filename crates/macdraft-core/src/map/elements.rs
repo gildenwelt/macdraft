@@ -417,9 +417,11 @@ impl Water {
             blend_distance: r.or("blend_distance", 1.5),
             children: Vec::new(),
         };
+        // As in the original, the look next to the tree covers that of every area.
+        let covers = r.raw("deep_color").is_some();
         Some(Self {
             disable_border: r.or("disable_border", false),
-            root: r.child("tree", |r| Some(WaterNode::read(r, &default))),
+            root: r.child("tree", |r| Some(WaterNode::read(r, &default, covers, false))),
         })
     }
 
@@ -433,15 +435,22 @@ impl Water {
 }
 
 impl WaterNode {
-    fn read(r: &Reader, default: &WaterNode) -> Self {
+    /// `covers` gives every area the default look; `is_area` tells areas from holes.
+    fn read(r: &Reader, default: &WaterNode, covers: bool, is_area: bool) -> Self {
         r.known(&["ref", "join", "end", "is_open"]);
-        Self {
+        let mut node = Self {
             polygon: r.opt("polygon").unwrap_or_default(),
             deep_color: r.or("deep_color", default.deep_color),
             shallow_color: r.or("shallow_color", default.shallow_color),
             blend_distance: r.or("blend_distance", default.blend_distance),
-            children: r.list("children", |r| Some(Self::read(r, default))),
+            children: r.list("children", |r| Some(Self::read(r, default, covers, !is_area))),
+        };
+        if covers && is_area {
+            node.deep_color = default.deep_color;
+            node.shallow_color = default.shallow_color;
+            node.blend_distance = default.blend_distance;
         }
+        node
     }
 }
 

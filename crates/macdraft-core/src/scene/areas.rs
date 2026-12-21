@@ -71,7 +71,13 @@ impl Builder<'_> {
 
     fn material(&mut self, material: &Material, offsets: Option<&Offsets>) {
         let Some(texture) = material.texture.as_ref().filter(|t| !t.is_null()) else { return };
-        let bitmap = Bitmap { grid: &material.bitmap, cell: MATERIAL_CELL, offsets, strength: 0.5 };
+        let bitmap = Bitmap {
+            grid: &material.bitmap,
+            cell: MATERIAL_CELL,
+            offsets,
+            strength: 0.5,
+            margin: 1.0,
+        };
         let order = (material.layer, Kind::Material);
         self.tiled(order, texture, bitmap.fill(), |_| WHITE);
         let Some(border) = texture.material_border() else { return };
@@ -96,7 +102,7 @@ impl Builder<'_> {
         let texture = texture.unwrap_or_else(|| TextureRef::new(DEFAULT_CAVE));
         let is_colorable = self.is_colorable(&texture);
         let tint = |color| if is_colorable { color } else { crate::variant::Color::WHITE };
-        let bitmap = |grid| Bitmap { grid, cell: CAVE_CELL, offsets, strength: 1.0 };
+        let bitmap = |grid| Bitmap { grid, cell: CAVE_CELL, offsets, strength: 1.0, margin: 1.0 };
         let closed = BitGrid::empty();
         let entrances = cave.entrances.as_ref().unwrap_or(&closed);
 

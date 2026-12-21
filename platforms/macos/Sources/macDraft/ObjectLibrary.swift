@@ -27,6 +27,15 @@ struct ObjectLibrary: View {
                         "Click beside the texts to write; Return keeps the text, Escape discards it. Click a text to choose and drag it, double-click it to type in it."
                     ))
                 Spacer()
+            } else if kind == .water {
+                // Water has no textures: it is painted (REQ-032).
+                Spacer()
+                ContentUnavailableView(
+                    "Water", systemImage: "drop",
+                    description: Text(
+                        "Paint water with the brush or draw it with a shape. Click a lake to choose it and change its look."
+                    ))
+                Spacer()
             } else {
                 TextureBrowser(model: model, kind: kind) {
                     if kind == .portals {
@@ -85,6 +94,7 @@ struct ObjectLibrary: View {
             Text("Texts").tag(ElementKind.texts)
             Text("Buildings").tag(ElementKind.buildings)
             Text("Caves").tag(ElementKind.caves)
+            Text("Water").tag(ElementKind.water)
         }
         .pickerStyle(.segmented)
         .labelsHidden()
@@ -276,11 +286,12 @@ private struct BrushControls: View {
             case .texts: textControls
             case .buildings: buildingControls
             case .caves: caveControls
+            case .water: waterControls
             }
             if kind != .terrain && kind != .texts && kind != .caves {
                 Toggle("Snap to Grid", isOn: $library.snaps)
             }
-            if model.isPlacing || kind == .buildings || kind == .caves {
+            if model.isPlacing || kind == .buildings || kind == .caves || kind == .water {
                 HStack {
                     hint.font(.caption).foregroundStyle(.secondary)
                     Spacer()
@@ -418,6 +429,51 @@ private struct BrushControls: View {
         Toggle("Show Blasted Areas", isOn: value(\.caveShowsBlasted))
     }
 
+    /// Shape, size and look are kept; the chosen lake takes every change of the look. The border
+    /// belongs to the level (REQ-032).
+    @ViewBuilder private var waterControls: some View {
+        Picker("Shape", selection: value(\.waterForm)) {
+            Text("Brush").tag(WaterForm.brush)
+            Text("Rectangle").tag(WaterForm.rectangle)
+            Text("Ellipse").tag(WaterForm.ellipse)
+            Text("Polygon").tag(WaterForm.polygon)
+        }
+        .pickerStyle(.segmented)
+        if brush.waterForm == .brush {
+            Picker("Size", selection: value(\.waterSize)) {
+                ForEach(0..<5) { size in
+                    Text(verbatim: "\(size + 1)").tag(UInt32(size))
+                }
+            }
+            .pickerStyle(.segmented)
+        }
+        ColorField("Deep Color", palette: model.palette, color: brush.waterDeepColor) { color in
+            model.changeWater { $0.waterDeepColor = color }
+        }
+        ColorField("Shallow Color", palette: model.palette, color: brush.waterShallowColor) {
+            color in
+            model.changeWater { $0.waterShallowColor = color }
+        }
+        LabeledContent("Blend Distance") {
+            // While the slider moves only the brush changes; letting go changes the chosen lake.
+            let distance = Binding(
+                get: { brush.waterBlendDistance },
+                set: { new in model.changeBrush { $0.waterBlendDistance = (new * 10).rounded() / 10 } })
+            Slider(value: distance, in: 0.5...4, step: 0.1) { isEditing in
+                if !isEditing {
+                    model.edit { $0.restyleWater() }
+                }
+            }
+            Text(verbatim: String(format: "%.1f", brush.waterBlendDistance))
+                .monospacedDigit()
+        }
+        Toggle(
+            "Disable Border",
+            isOn: Binding(
+                get: { model.water?.disableBorder ?? false },
+                set: { on in model.edit { $0.setWaterBorder(disabled: on) } }))
+    }
+
     /// Chosen texts show their values here and take the changes, as in the original. The next
     /// texts look the same.
     private var choosesTexts: Bool {
@@ -545,6 +601,21 @@ private struct BrushControls: View {
             Text(
                 "Drag on the map to dig a cave, or to blast its walls open; hold Option to fill it or to close them. Control and the mouse wheel change the size."
             )
+        case .water:
+            switch brush.waterForm {
+            case .brush:
+                Text(
+                    "Drag on the map to paint water; hold Option to take it away. Control and the mouse wheel change the size. Click a lake to choose it and change its look."
+                )
+            case .rectangle, .ellipse:
+                Text(
+                    "Drag on the map to draw water; hold Option to take the shape away. Click a lake to choose it and change its look."
+                )
+            case .polygon:
+                Text(
+                    "Each click adds a corner. Double-click or a click on the first corner finishes the water; hold Option to take it away. Delete removes the last corner. A click on a lake chooses it."
+                )
+            }
         case .paths, .walls, .terrain:
             Text(
                 "Each click adds a point. Double-click or Return finishes, a click on the first point closes, Delete removes the last point."

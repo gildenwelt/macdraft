@@ -26,6 +26,7 @@ use crate::editing::NEAR_HANDLE;
 use crate::session::Session;
 use crate::settings::CaveStyle;
 use crate::terrain::TerrainStyle;
+use crate::water::WaterBrush;
 use crate::workspace::lock;
 
 /// Distance of the positions that objects snap to.
@@ -60,6 +61,8 @@ pub enum Kind {
     Buildings,
     /// Caves are painted; their textures are those of the cave of a level (REQ-031).
     Caves,
+    /// Water has no texture: it is painted (REQ-032).
+    Water,
 }
 
 impl Kind {
@@ -92,6 +95,7 @@ impl Kind {
             Self::Texts => None,
             Self::Buildings => Some(Category::SmartTilesets),
             Self::Caves => Some(Category::Caves),
+            Self::Water => None,
         }
     }
 }
@@ -173,6 +177,8 @@ pub struct Brush {
     pub building: BuildingBrush,
     /// Kept in the settings.
     pub cave: CaveStyle,
+    /// Kept in the settings.
+    pub water: WaterBrush,
 }
 
 impl Brush {
@@ -204,6 +210,7 @@ impl Brush {
             text: TextStyle::default(),
             building: BuildingBrush::default(),
             cave: CaveStyle::default(),
+            water: WaterBrush::default(),
         }
     }
 
@@ -223,7 +230,8 @@ impl Brush {
             | Kind::Lights
             | Kind::Texts
             | Kind::Buildings
-            | Kind::Caves => return None,
+            | Kind::Caves
+            | Kind::Water => return None,
         };
         let style = LineStyle { layer: self.layer, ..self.line.clone() };
         Some(NewLine { list, texture: self.texture.clone()?, points, closed, style })
@@ -403,7 +411,8 @@ impl Session {
         let settings = self.shared.workspace.settings();
         let cave = settings.cave();
         let cave = CaveStyle { size: cave.size.min(CAVE_SIZES - 1), ..cave };
-        Brush { text: settings.text(), building: settings.building(), cave, ..brush }
+        let water = settings.water().clamped();
+        Brush { text: settings.text(), building: settings.building(), cave, water, ..brush }
     }
 
     /// Changes everything but the texture.
@@ -436,6 +445,7 @@ impl Session {
         self.shared.workspace.settings().set_building(&brush.building);
         let cave = CaveStyle { size: brush.cave.size.min(CAVE_SIZES - 1), ..brush.cave };
         self.shared.workspace.settings().set_cave(cave);
+        self.shared.workspace.settings().set_water(&brush.water.clamped());
         let light = LightStyle {
             range: brush.light.range.clamp(*LIGHT_RANGES.start(), *LIGHT_RANGES.end()),
             intensity: brush
@@ -555,6 +565,10 @@ impl Session {
         if self.paints_caves() {
             self.hover_cave(at);
         }
+        if self.draws_water() {
+            self.hover_water(at, invert);
+            return;
+        }
         let snaps = self.shared.workspace.settings().snaps() != invert;
         {
             let mut state = lock(&self.shared.state);
@@ -590,7 +604,7 @@ impl Session {
         match self.brush().kind() {
             Kind::Paths | Kind::Walls => return self.add_point(at),
             Kind::Portals => return self.place_portal(),
-            Kind::Terrain | Kind::Texts | Kind::Caves => return false,
+            Kind::Terrain | Kind::Texts | Kind::Caves | Kind::Water => return false,
             Kind::Buildings if self.brush().building.shape == BuildingShape::Polygon => {
                 return self.add_point(at)
             }
@@ -656,7 +670,7 @@ impl Session {
     }
 
     /// `at` is where the pointer really is, also if the point snaps to another place.
-    fn add_point(&self, at: Vec2) -> bool {
+    pub(crate) fn add_point(&self, at: Vec2) -> bool {
         let closes = {
             let mut state = lock(&self.shared.state);
             let reach = NEAR_HANDLE * state.density.unwrap_or(1.0) / state.view.scale();
@@ -689,6 +703,14 @@ impl Session {
 
     fn end_line(&self, closed: bool) -> bool {
         let points = lock(&self.shared.state).editing.line.clone();
+        if self.draws_water() {
+            let is_changed = self.draw_water_polygon(&points);
+            if is_changed {
+                lock(&self.shared.state).editing.line.clear();
+                self.line_has_changed();
+            }
+            return is_changed;
+        }
         if self.brush().kind() == Kind::Buildings {
             let is_changed = points.len() >= 3 && self.draw_polygon(&points);
             if is_changed {

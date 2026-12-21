@@ -78,6 +78,7 @@ It is built in steps:
 - **M6c Buildings:** draw floors as rectangles, ellipses and polygons, take them away, choose a building by a click, move its corners and change its look; floor cells and walls follow: REQ-029.
   While the library is open, only elements of its kind are chosen: REQ-030.
 - **M6d Caves:** dig and fill caves, blast their walls open and close them, change their texture and colours; building walls follow: REQ-031.
+- **M6e Water:** paint water with the brush and with shapes, take it away, choose a lake and change its look, turn the border off: REQ-032.
 
 ## Feature coverage
 

@@ -84,49 +84,17 @@ impl CaveStroke {
     /// Digs or fills the cave with a brush at a position of the map, or blasts its walls open or
     /// closes them. `set` digs or blasts. Returns whether a bit has changed.
     pub fn dab(&mut self, at: Vec2, size: usize, blast: bool, set: bool) -> bool {
-        if !(at.x.is_finite() && at.y.is_finite()) {
+        if !is_spaced(&mut self.last, at) {
             return false;
         }
-        if self.last.is_some_and(|last| (last - at).length() < SPACING) {
-            return false;
-        }
-        self.last = Some(at);
         let size = size.min(CAVE_SIZES - 1);
         let width = if blast { BLAST_WIDTHS[size] } else { DIG_WIDTHS[size] };
-        // The middle of the brush, in points of the bitmap, which has a margin of one.
-        let middle = at * (1.0 / CAVE_CELL) + Vec2::new(1.0, 1.0);
-        let half = (width as f64 - 1.0) / 2.0;
-        let first = |value: f64| (value - half).round();
-        let (left, top) = (first(middle.x), first(middle.y));
-        let (columns, rows) = (i64::from(self.width), i64::from(self.height));
-        let width_bits = self.width as usize;
+        let grid = (self.width, self.height);
         let Some(bytes) = (if blast { self.entrances.as_mut() } else { Some(&mut self.bitmap) })
         else {
             return false;
         };
-        let mut is_changed = false;
-        for row in 0..width {
-            for column in 0..width {
-                if !is_in_brush(width, column, row) {
-                    continue;
-                }
-                let (x, y) = (left + column as f64, top + row as f64);
-                if x.abs() > 1e9 || y.abs() > 1e9 {
-                    continue;
-                }
-                let (x, y) = (x as i64, y as i64);
-                // The margin stays empty.
-                if x < 1 || y < 1 || x >= columns - 1 || y >= rows - 1 {
-                    continue;
-                }
-                let bit = (y as usize) * width_bits + x as usize;
-                let (byte, mask) = (bit / 8, 1u8 << (bit % 8));
-                let Some(value) = bytes.get_mut(byte) else { continue };
-                let before = *value;
-                *value = if set { before | mask } else { before & !mask };
-                is_changed |= *value != before;
-            }
-        }
+        let is_changed = paint_disc(bytes, grid, 1.0, at, width, set);
         if blast {
             self.blasted |= is_changed;
         } else {
@@ -141,6 +109,60 @@ impl CaveStroke {
         let bitmap = grid(&self.bitmap).unwrap_or_else(BitGrid::empty);
         (bitmap, self.entrances.as_ref().and_then(grid))
     }
+}
+
+/// Whether a position of the map is a new one and far enough from the last one that was painted,
+/// which it becomes then.
+pub(super) fn is_spaced(last: &mut Option<Vec2>, at: Vec2) -> bool {
+    if !(at.x.is_finite() && at.y.is_finite()) {
+        return false;
+    }
+    if last.is_some_and(|last| (last - at).length() < SPACING) {
+        return false;
+    }
+    *last = Some(at);
+    true
+}
+
+/// Sets or clears the points of a disc of `width` points around a position of the map in a bitmap
+/// of `columns` and `rows` points of a cell each, which begins `margin` cells outside the map. The
+/// points on the edge of the bitmap stay empty. Returns whether a bit has changed.
+pub(super) fn paint_disc(
+    bytes: &mut [u8],
+    (columns, rows): (u32, u32),
+    margin: f64,
+    at: Vec2,
+    width: usize,
+    set: bool,
+) -> bool {
+    let middle = at * (1.0 / CAVE_CELL) + Vec2::new(margin, margin);
+    let half = (width as f64 - 1.0) / 2.0;
+    let first = |value: f64| (value - half).round();
+    let (left, top) = (first(middle.x), first(middle.y));
+    let (columns, rows, row_bits) = (i64::from(columns), i64::from(rows), columns as usize);
+    let mut is_changed = false;
+    for row in 0..width {
+        for column in 0..width {
+            if !is_in_brush(width, column, row) {
+                continue;
+            }
+            let (x, y) = (left + column as f64, top + row as f64);
+            if x.abs() > 1e9 || y.abs() > 1e9 {
+                continue;
+            }
+            let (x, y) = (x as i64, y as i64);
+            if x < 1 || y < 1 || x >= columns - 1 || y >= rows - 1 {
+                continue;
+            }
+            let bit = (y as usize) * row_bits + x as usize;
+            let (byte, mask) = (bit / 8, 1u8 << (bit % 8));
+            let Some(value) = bytes.get_mut(byte) else { continue };
+            let before = *value;
+            *value = if set { before | mask } else { before & !mask };
+            is_changed |= *value != before;
+        }
+    }
+    is_changed
 }
 
 /// Whether a cell of a brush of this width lies in its disc.

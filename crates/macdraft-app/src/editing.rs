@@ -27,6 +27,7 @@ use crate::cave::Caving;
 use crate::placing::{find_spot, portal_radius, snapped, Brush, Kind, NEAR_WALL, OPACITY};
 use crate::session::{Session, Shared};
 use crate::terrain::{self, Painting};
+use crate::water::{WaterShape, Watering};
 use crate::workspace::lock;
 use crate::writing::Writing;
 
@@ -203,6 +204,8 @@ pub(crate) struct Editing {
     pub(crate) focus: Option<Kind>,
     /// The cave brush (REQ-031).
     pub(crate) caving: Caving,
+    /// The water tool (REQ-032).
+    pub(crate) watering: Watering,
     undo: Vec<Step>,
     redo: Vec<Step>,
 }
@@ -294,7 +297,7 @@ pub(crate) fn keeps(focus: Option<Kind>, list: List) -> bool {
         Some(Kind::Walls) => list == List::Walls,
         Some(Kind::Lights) => list == List::Lights,
         Some(Kind::Texts) => list == List::Texts,
-        Some(Kind::Portals | Kind::Terrain | Kind::Buildings | Kind::Caves) => false,
+        Some(Kind::Portals | Kind::Terrain | Kind::Buildings | Kind::Caves | Kind::Water) => false,
     }
 }
 
@@ -314,6 +317,7 @@ impl Editing {
         self.writing = None;
         self.building = Building { subtracts: self.building.subtracts, ..Building::default() };
         self.caving = Caving::default();
+        self.watering = Watering::default();
         // Painting goes on, on another level as well.
         if let Some(painting) = &mut self.painting {
             (painting.pointer, painting.stroke) = (None, None);
@@ -421,6 +425,18 @@ impl Editing {
             let size = self.brush.as_ref().map_or(1, |brush| brush.cave.size);
             marks.lines = self.caving.circle(size);
             marks.lines.extend_from_slice(&self.caving.blasted);
+            return marks;
+        }
+        if self.focus == Some(Kind::Water) {
+            let water = self.brush.as_ref().map(|brush| brush.water).unwrap_or_default();
+            if water.shape == WaterShape::Polygon && !self.line.is_empty() {
+                let mut points = self.line.clone();
+                points.extend(self.pointer);
+                marks.lines = polyline(&points, false);
+                marks.handles.clone_from(&self.line);
+                return marks;
+            }
+            marks.lines = self.watering.marks(water.size, water.shape);
             return marks;
         }
         let draws_floors =
@@ -1031,6 +1047,7 @@ impl Session {
             || self.discard_line()
             || self.stop_placing()
             || self.forget_building()
+            || self.forget_lake()
             || self.stop_painting();
         if !is_done && !self.close_points() {
             self.shared.choose(Vec::new());
@@ -1082,6 +1099,10 @@ impl Session {
         };
         if focus != Some(Kind::Buildings) {
             _ = self.forget_building();
+        }
+        if focus != Some(Kind::Water) {
+            self.stop_watering();
+            _ = self.forget_lake();
         }
         self.follow_blasted();
         self.shared.choose_all_of(choice);

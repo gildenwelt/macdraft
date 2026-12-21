@@ -247,6 +247,7 @@ fn read_floors(document: &Value, level: &mut Level, context: Context) {
         level.shapes = r.child("shapes", Shapes::read).unwrap_or_default();
         level.tiles = read_tiles(&r, context);
         level.cave = r.child("cave", |r| Cave::read(r, context));
+        level.water = r.child("water", Water::read).unwrap_or_default();
     }
 }
 

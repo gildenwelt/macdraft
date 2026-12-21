@@ -1121,6 +1121,35 @@ fn water_grows_deeper_and_has_islands() {
     assert_ne!(image, plain);
 }
 
+#[test]
+fn painted_water_appears() {
+    let fixture = Fixture::new();
+    let mut document = map("water", json!({"disable_border": true}));
+    document["world"]["levels"]["0"]["terrain"]["enabled"] = json!(false);
+    assert_pixel(&fixture.draw(&document), MIDDLE, [0; 4]);
+    let mut map = MapFile::from_bytes(document.to_string().as_bytes()).unwrap();
+    let style = edit::WaterStyle {
+        deep_color: macdraft_core::variant::Color { a: 255, r: 0, g: 0, b: 200 },
+        shallow_color: macdraft_core::variant::Color { a: 255, r: 200, g: 0, b: 0 },
+        blend_distance: 0.5,
+    };
+    let shape = edit::rectangle(Vec2::new(-64.0, -64.0), Vec2::new(832.0, 576.0));
+    let drawn = Editor::new(&map, 0).unwrap().draw_water(&[shape], false, &style);
+    assert!(map.apply(&drawn));
+    let document: Value = serde_json::from_str(&map.to_text()).unwrap();
+    let image = fixture.draw(&document);
+    assert_pixel(&image, MIDDLE, BLUE);
+
+    // A hole is land again.
+    let hole = edit::rectangle(Vec2::new(320.0, 192.0), Vec2::new(448.0, 320.0));
+    let cut = Editor::new(&map, 0).unwrap().draw_water(&[hole], true, &style);
+    assert!(map.apply(&cut));
+    let document: Value = serde_json::from_str(&map.to_text()).unwrap();
+    let image = fixture.draw(&document);
+    assert_pixel(&image, MIDDLE, [0; 4]);
+    assert_pixel(&image, (40, 64), BLUE);
+}
+
 fn light(changes: Value) -> Value {
     let mut light = json!({
         "position": "Vector2( 384, 256 )", "rotation": 0, "range": 4, "intensity": 0.5,

@@ -51,6 +51,8 @@ pub struct Bitmap<'a> {
     pub offsets: Option<&'a Offsets>,
     /// Share of the offsets that is applied.
     pub strength: f64,
+    /// Number of grid cells the bitmap begins outside the map.
+    pub margin: f64,
 }
 
 /// A filled area as triangles.
@@ -65,8 +67,8 @@ pub struct Fill {
 impl Bitmap<'_> {
     fn position(&self, node: Node) -> Vec2 {
         let offset = self.offsets.map_or(Vec2::default(), |o| o.get(node)) * self.strength;
-        // The bitmap begins one grid cell outside the map.
-        let shift = Vec2::new(f64::from(node.0) / 2.0 - 1.0, f64::from(node.1) / 2.0 - 1.0);
+        let shift = Vec2::new(f64::from(node.0) / 2.0, f64::from(node.1) / 2.0)
+            - Vec2::new(1.0, 1.0) * self.margin;
         (shift + offset) * self.cell
     }
 
@@ -343,7 +345,7 @@ mod tests {
     }
 
     fn bitmap(grid: &BitGrid) -> Bitmap<'_> {
-        Bitmap { grid, cell: 64.0, offsets: None, strength: 1.0 }
+        Bitmap { grid, cell: 64.0, offsets: None, strength: 1.0, margin: 1.0 }
     }
 
     fn area(outline: &[Vec2]) -> f64 {

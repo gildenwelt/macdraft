@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use macdraft_app::{
     BuildingBrush, BuildingShape, ExportJob, ExportRequest, ExportState, Kind, LevelExport, Phase,
-    PortalStyle, Session, Settings, Workspace,
+    PortalStyle, Session, Settings, WaterShape, Workspace,
 };
 use macdraft_core::edit::{
     usual_box, LineStyle, Order, PortalProperty, Property, TextStyle, NO_TEXTURE,
@@ -87,6 +87,8 @@ pub enum ElementKind {
     Buildings,
     /// Caves are painted; their textures are those of the cave of a level.
     Caves,
+    /// Water is painted and has no texture (REQ-032).
+    Water,
 }
 
 impl From<Kind> for ElementKind {
@@ -101,6 +103,7 @@ impl From<Kind> for ElementKind {
             Kind::Texts => Self::Texts,
             Kind::Buildings => Self::Buildings,
             Kind::Caves => Self::Caves,
+            Kind::Water => Self::Water,
         }
     }
 }
@@ -117,6 +120,7 @@ impl From<ElementKind> for Kind {
             ElementKind::Texts => Self::Texts,
             ElementKind::Buildings => Self::Buildings,
             ElementKind::Caves => Self::Caves,
+            ElementKind::Water => Self::Water,
         }
     }
 }
@@ -267,6 +271,37 @@ impl From<BuildingShape> for FloorShape {
             BuildingShape::Rectangle => Self::Rectangle,
             BuildingShape::Ellipse => Self::Ellipse,
             BuildingShape::Polygon => Self::Polygon,
+        }
+    }
+}
+
+/// How the pointer paints water (REQ-032).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum WaterForm {
+    Brush,
+    Rectangle,
+    Ellipse,
+    Polygon,
+}
+
+impl From<WaterShape> for WaterForm {
+    fn from(shape: WaterShape) -> Self {
+        match shape {
+            WaterShape::Brush => Self::Brush,
+            WaterShape::Rectangle => Self::Rectangle,
+            WaterShape::Ellipse => Self::Ellipse,
+            WaterShape::Polygon => Self::Polygon,
+        }
+    }
+}
+
+impl From<WaterForm> for WaterShape {
+    fn from(form: WaterForm) -> Self {
+        match form {
+            WaterForm::Brush => Self::Brush,
+            WaterForm::Rectangle => Self::Rectangle,
+            WaterForm::Ellipse => Self::Ellipse,
+            WaterForm::Polygon => Self::Polygon,
         }
     }
 }
@@ -480,6 +515,19 @@ pub struct Brush {
     pub cave_blast: bool,
     /// Marks the areas of caves that are blasted open.
     pub cave_shows_blasted: bool,
+    pub water_form: WaterForm,
+    /// 0 to 4.
+    pub water_size: u32,
+    pub water_deep_color: u32,
+    pub water_shallow_color: u32,
+    /// Width of the shore in cells.
+    pub water_blend_distance: f64,
+}
+
+/// The water of the shown level (REQ-032).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct WaterLook {
+    pub disable_border: bool,
 }
 
 /// The cave of the shown level (REQ-031).
@@ -1754,6 +1802,48 @@ impl MapSession {
         self.session.release_cave()
     }
 
+    /// The water of the shown level (REQ-032).
+    pub fn water(&self) -> Option<WaterLook> {
+        let water = self.session.water()?;
+        Some(WaterLook { disable_border: water.disable_border })
+    }
+
+    /// Returns whether the map has changed.
+    pub fn set_water_border(&self, disabled: bool) -> bool {
+        self.session.set_water_border(disabled)
+    }
+
+    /// Begins a stroke of the water brush or a rectangle or ellipse; `erases` takes water away.
+    /// Returns whether the press was taken; polygons take their points one by one.
+    pub fn press_water(&self, x: f64, y: f64, erases: bool, invert: bool) -> bool {
+        self.session.press_water(Vec2::new(x, y), erases, invert)
+    }
+
+    pub fn drag_water(&self, x: f64, y: f64, invert: bool) {
+        self.session.drag_water(Vec2::new(x, y), invert);
+    }
+
+    /// Puts the stroke or shape into the map, or chooses the lake that was clicked. Returns
+    /// whether the map has changed.
+    pub fn release_water(&self) -> bool {
+        self.session.release_water()
+    }
+
+    /// Adds a point to the polygon, or chooses the lake that was clicked. Returns whether the map
+    /// has changed.
+    pub fn add_water_point(&self, x: f64, y: f64, invert: bool) -> bool {
+        self.session.add_water_point(Vec2::new(x, y), invert)
+    }
+
+    /// Gives the chosen lake the look of the brush. Returns whether the map has changed.
+    pub fn restyle_water(&self) -> bool {
+        self.session.restyle_water()
+    }
+
+    pub fn has_chosen_water(&self) -> bool {
+        self.session.has_chosen_water()
+    }
+
     /// Size of the shape being dragged.
     pub fn building_size(&self) -> Option<CellSize> {
         let size = self.session.building_size()?;
@@ -1937,6 +2027,11 @@ impl MapSession {
             cave_size: brush.cave.size as u32,
             cave_blast: brush.cave.blast,
             cave_shows_blasted: brush.cave.shows_blasted,
+            water_form: brush.water.shape.into(),
+            water_size: brush.water.size as u32,
+            water_deep_color: number_of(brush.water.style.deep_color),
+            water_shallow_color: number_of(brush.water.style.shallow_color),
+            water_blend_distance: brush.water.style.blend_distance,
         }
     }
 
@@ -1998,6 +2093,15 @@ impl MapSession {
                 size: brush.cave_size as usize,
                 blast: brush.cave_blast,
                 shows_blasted: brush.cave_shows_blasted,
+            },
+            water: macdraft_app::WaterBrush {
+                shape: brush.water_form.into(),
+                size: brush.water_size as usize,
+                style: macdraft_core::edit::WaterStyle {
+                    deep_color: color_of(brush.water_deep_color),
+                    shallow_color: color_of(brush.water_shallow_color),
+                    blend_distance: brush.water_blend_distance,
+                },
             },
         });
     }

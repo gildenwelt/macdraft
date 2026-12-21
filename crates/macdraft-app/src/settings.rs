@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use macdraft_core::edit::{usual_box, TextStyle, BORDER_WIDTHS, FONT_SIZES};
+use macdraft_core::edit::{usual_box, TextStyle, WaterStyle, BORDER_WIDTHS, FONT_SIZES};
 use macdraft_core::map::{BoxShape, List, TextBox};
 use macdraft_core::replace::Replacements;
 use macdraft_core::texture::TextureRef;
@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::building::{BuildingBrush, BuildingShape};
+use crate::water::{WaterBrush, WaterShape};
 use crate::workspace::lock;
 
 const SETTINGS: &str = "settings.json";
@@ -215,6 +216,56 @@ impl Default for CaveStyle {
     }
 }
 
+/// How water is painted and what it looks like: the last choice (REQ-032). Colours are AARRGGBB
+/// texts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WaterDefaults {
+    pub shape: WaterShape,
+    /// 0 to 4.
+    pub size: usize,
+    pub deep_color: String,
+    pub shallow_color: String,
+    /// In cells.
+    pub blend_distance: f64,
+}
+
+impl Default for WaterDefaults {
+    fn default() -> Self {
+        Self::from(&WaterBrush::default())
+    }
+}
+
+impl From<&WaterBrush> for WaterDefaults {
+    fn from(brush: &WaterBrush) -> Self {
+        Self {
+            shape: brush.shape,
+            size: brush.size,
+            deep_color: brush.style.deep_color.to_text(),
+            shallow_color: brush.style.shallow_color.to_text(),
+            blend_distance: brush.style.blend_distance,
+        }
+    }
+}
+
+impl WaterDefaults {
+    /// Colours that cannot be read are those of the original.
+    pub fn brush(&self) -> WaterBrush {
+        let usual = WaterStyle::default();
+        let color = |text: &str, usual| Color::parse(text).unwrap_or(usual);
+        WaterBrush {
+            shape: self.shape,
+            size: self.size,
+            style: WaterStyle {
+                deep_color: color(&self.deep_color, usual.deep_color),
+                shallow_color: color(&self.shallow_color, usual.shallow_color),
+                blend_distance: self.blend_distance,
+            },
+        }
+        .clamped()
+    }
+}
+
 /// Where a window looks at.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Place {
@@ -305,6 +356,7 @@ struct State {
     text: TextDefaults,
     building: BuildingDefaults,
     cave: CaveStyle,
+    water: WaterDefaults,
     maps: HashMap<String, MapState>,
     /// Values that the files do not have yet, by key.
     changed: Map<String, Value>,
@@ -356,6 +408,7 @@ impl Settings {
                     take(&mut values, "text", &mut state.text, &mut wrong);
                     take(&mut values, "building", &mut state.building, &mut wrong);
                     take(&mut values, "cave", &mut state.cave, &mut wrong);
+                    take(&mut values, "water", &mut state.water, &mut wrong);
                     if !wrong.is_empty() {
                         let text = format!("{SETTINGS}: {} cannot be used", wrong.join(", "));
                         state.problems.insert(SETTINGS, text);
@@ -446,6 +499,20 @@ impl Settings {
             self.change(|state| {
                 state.changed.insert("building".into(), json!(building));
                 state.building = building;
+            });
+        }
+    }
+
+    pub fn water(&self) -> WaterBrush {
+        lock(&self.inner.state).water.brush()
+    }
+
+    pub fn set_water(&self, brush: &WaterBrush) {
+        let water = WaterDefaults::from(brush);
+        if lock(&self.inner.state).water != water {
+            self.change(|state| {
+                state.changed.insert("water".into(), json!(water));
+                state.water = water;
             });
         }
     }
@@ -761,6 +828,16 @@ mod tests {
         settings.set_building(&building);
         let cave = CaveStyle { size: 4, blast: true, shows_blasted: true };
         settings.set_cave(cave);
+        let water = WaterBrush {
+            shape: WaterShape::Ellipse,
+            size: 3,
+            style: WaterStyle {
+                deep_color: Color { a: 255, r: 1, g: 2, b: 3 },
+                shallow_color: Color { a: 128, r: 4, g: 5, b: 6 },
+                blend_distance: 2.5,
+            },
+        };
+        settings.set_water(&water);
         settings.set_map("/map", state(3));
         settings.save();
 
@@ -777,6 +854,7 @@ mod tests {
         assert_eq!(again.text(), text);
         assert_eq!(again.building(), building);
         assert_eq!(again.cave(), cave);
+        assert_eq!(again.water(), water);
         assert_eq!(again.map("/map"), Some(state(3)));
         assert_eq!(again.map("/other"), None);
     }

@@ -8,6 +8,7 @@ mod portal;
 mod shape;
 mod terrain;
 mod text;
+mod water;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{PI, TAU};
@@ -32,6 +33,9 @@ pub use portal::{spot, NewPortal, PortalProperty, Spot, NO_TEXTURE, RADII};
 pub use shape::{least, nearest, PointChange, WIDTHS};
 pub use terrain::{TerrainBrush, TerrainSwitch, TerrainWeights, BRUSH_SIZES, SAMPLE, STRENGTHS};
 pub use text::{content, usual_box, NewText, TextStyle, BORDER_WIDTHS, FONT_SIZES, USUAL_FONT};
+pub use water::{
+    water_at, water_brush_radius, water_node, WaterStroke, WaterStyle, BLEND_DISTANCES, WATER_SIZES,
+};
 
 pub type Places = Vec<Place>;
 
@@ -54,7 +58,7 @@ pub struct Parts {
     pub lists: BTreeSet<(u32, List)>,
     /// Levels whose terrain changes.
     pub terrains: BTreeSet<u32>,
-    /// Levels whose building outlines, floor cells or cave change.
+    /// Levels whose building outlines, floor cells, cave or water change.
     pub floors: BTreeSet<u32>,
 }
 
@@ -133,7 +137,7 @@ impl Edit {
                     [world, levels, level, floor]
                         if world == "world"
                             && levels == "levels"
-                            && (floor == "shapes" || floor == "tiles" || floor == "cave") =>
+                            && ["shapes", "tiles", "cave", "water"].contains(&floor.as_str()) =>
                     {
                         _ = parts.floors.insert(level.parse().ok()?);
                     }

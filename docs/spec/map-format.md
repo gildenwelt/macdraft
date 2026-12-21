@@ -268,7 +268,18 @@ How the original changes the terrain (D):
 A tree node has `ref`, `polygon`, `join`, `end`, `is_open`, `deep_color`, `shallow_color`, `blend_distance` (in cells) and `children`.
 The root has no polygon.
 Children alternate between areas and holes.
-Older files keep the two colours and the distance once, next to `tree`.
+Older files keep the two colours and the distance once, next to `tree`; the original then lays them over every area when it reads the file (D).
+
+How the original writes the tree (D unless marked):
+
+- Polygons are those of its clipping library, in whole map units: areas run clockwise on the screen, holes the other way round, and an island in a hole is a child of the hole.
+- `ref` is a number of the running program without meaning in the file; `join` and `end` are 0 and `is_open` is `false`.
+- Holes and the root have no look of their own; the original writes the colour `00000000` and the distance 0 for them (C).
+- Its water brush paints a bitmap with a margin of four cells of 64 units around the map, with discs of 3, 4, 5, 6 and 11 points; the outline at the pointer has a radius of the size times 64 units.
+  While the button is held, it paints again only when the pointer has moved at least 32 units.
+  The outline of the bitmap is moved by the offsets of section 6, like that of a cave.
+- When the button is released, or a rectangle, ellipse or polygon is finished, the new area is joined with all water of the level, or cut out of it with Alt held, with the non-zero rule.
+- An area of the result whose outline and holes have the same points as before keeps its look; every other one gets the colours and distance set in the tool.
 
 ### 5.8 `materials` (D)
 

@@ -118,7 +118,7 @@ pub fn building_at(outlines: &[Vec<Vec2>], point: Vec2) -> Option<usize> {
 }
 
 /// Twice the area of an outline; positive for areas, which run clockwise on the screen.
-fn area(outline: &[Vec2]) -> f64 {
+pub(super) fn area(outline: &[Vec2]) -> f64 {
     let count = outline.len();
     (0..count)
         .map(|at| {
@@ -822,7 +822,7 @@ impl Editor<'_> {
 
 /// The areas of a cave bitmap.
 pub(super) fn cave_areas_of(grid: &BitGrid, offsets: Option<&Offsets>) -> Vec<Vec<Vec2>> {
-    Bitmap { grid, cell: CAVE_CELL, offsets, strength: 1.0 }.outlines()
+    Bitmap { grid, cell: CAVE_CELL, offsets, strength: 1.0, margin: 1.0 }.outlines()
 }
 
 /// Walls that changed, and the ids of the generated walls afterwards.
@@ -863,7 +863,7 @@ fn dedup(points: &[Vec2]) -> Vec<&Vec2> {
 }
 
 /// Whole numbers, as the original keeps outlines. Nothing for points that are too far out.
-fn whole(points: &[Vec2]) -> Option<Vec<Vec2>> {
+pub(super) fn whole(points: &[Vec2]) -> Option<Vec<Vec2>> {
     points
         .iter()
         .map(|p| {
@@ -881,7 +881,7 @@ fn highest(a: Vec2, b: Vec2) -> Vec2 {
     Vec2::new(a.x.max(b.x), a.y.max(b.y))
 }
 
-fn bounds(points: &[Vec2]) -> Option<(Vec2, Vec2)> {
+pub(super) fn bounds(points: &[Vec2]) -> Option<(Vec2, Vec2)> {
     let first = *points.first()?;
     Some(points.iter().fold((first, first), |(low, high), p| (lowest(low, *p), highest(high, *p))))
 }
@@ -905,7 +905,7 @@ fn overlay(outlines: &[Vec<Vec2>], shape: &[Vec2], subtract: bool) -> Option<Vec
 }
 
 /// Whether a point lies within an outline, by counting crossings.
-fn is_inside(outline: &[Vec2], point: Vec2) -> bool {
+pub(super) fn is_inside(outline: &[Vec2], point: Vec2) -> bool {
     let mut inside = false;
     let count = outline.len();
     for at in 0..count {
