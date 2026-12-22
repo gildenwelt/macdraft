@@ -118,11 +118,10 @@ pub fn textures(library: &Library, kind: Category, query: &Query) -> Choices {
                 files.into_iter().filter_map(|file| tagged(pack, file, kind)).for_each(&mut add);
             }
             None => {
-                let textures = pack.textures().filter(|(known, _)| *known == kind);
                 // Ends belong to their wall and are no walls themselves.
-                let textures =
-                    textures.filter(|(_, t)| kind != Category::Walls || !t.is_wall_end());
-                textures.for_each(|(_, texture)| add(texture));
+                let textures = pack.textures_of(kind);
+                let textures = textures.filter(|t| kind != Category::Walls || !t.is_wall_end());
+                textures.for_each(add);
             }
         }
     }
@@ -130,7 +129,7 @@ pub fn textures(library: &Library, kind: Category, query: &Query) -> Choices {
 }
 
 fn has(pack: &Pack, kind: Category) -> bool {
-    pack.textures().any(|(known, _)| known == kind)
+    pack.textures_of(kind).next().is_some()
 }
 
 /// Tags may name files that do not exist or are of another kind.

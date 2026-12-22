@@ -37,6 +37,27 @@ fn a_pack_is_indexed() {
     for single in [Category::Walls, Category::Caves, Category::Roofs, Category::Materials] {
         assert_eq!(count(single), 1, "companion files are not listed: {single:?}");
     }
+    // Reading only the folder of a category finds the same textures.
+    for category in [
+        Category::Objects,
+        Category::Terrain,
+        Category::Paths,
+        Category::Walls,
+        Category::Portals,
+        Category::Lights,
+        Category::Materials,
+        Category::Patterns,
+        Category::ColorablePatterns,
+        Category::SimpleTilesets,
+        Category::SmartTilesets,
+        Category::DoubleSmartTilesets,
+        Category::Caves,
+        Category::Roofs,
+    ] {
+        let all: Vec<TextureRef> =
+            pack.textures().filter(|(c, _)| *c == category).map(|(_, t)| t).collect();
+        assert_eq!(pack.textures_of(category).collect::<Vec<_>>(), all, "{category:?}");
+    }
 
     let tileset = &pack.tilesets[&texture("tilesets/smart/wood.png")];
     assert!(tileset.custom_color);

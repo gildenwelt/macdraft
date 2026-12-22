@@ -11,6 +11,7 @@ enum MacDraftApp {
         let app = NSApplication.shared
         app.delegate = delegate
         MainMenu.install(in: app)
+        Timing.startWatchdog()
         app.run()
     }
 }

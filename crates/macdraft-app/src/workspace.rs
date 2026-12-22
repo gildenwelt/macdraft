@@ -67,11 +67,52 @@ struct Packs {
     search: u64,
 }
 
-/// Previews of textures, forgotten all at once when they become too many.
+/// A preview, or nothing if the texture cannot be read, and when it was last used.
+type Preview = (Option<Arc<Vec<u8>>>, u64);
+
+/// Previews of textures within a size. When they become too many, those used longest ago are
+/// forgotten (DEC-044).
 #[derive(Default)]
 struct Previews {
-    files: HashMap<TextureRef, Option<Arc<Vec<u8>>>>,
+    files: HashMap<TextureRef, Preview>,
     size: usize,
+    /// Counts the uses.
+    clock: u64,
+}
+
+impl Previews {
+    fn get(&mut self, texture: &TextureRef) -> Option<Option<Arc<Vec<u8>>>> {
+        self.clock += 1;
+        let (file, used) = self.files.get_mut(texture)?;
+        *used = self.clock;
+        Some(file.clone())
+    }
+
+    fn insert(&mut self, texture: TextureRef, file: Option<Arc<Vec<u8>>>, limit: usize) {
+        self.clock += 1;
+        let size = |texture: &TextureRef, file: &Option<Arc<Vec<u8>>>| {
+            file.as_ref().map_or(0, |file| file.len()) + texture.path().len()
+        };
+        self.size += size(&texture, &file);
+        if let Some((old, _)) = self.files.insert(texture.clone(), (file, self.clock)) {
+            self.size -= size(&texture, &old);
+        }
+        if self.size <= limit {
+            return;
+        }
+        // Down to three quarters, so that this does not happen again with the next preview.
+        let mut by_use: Vec<(u64, TextureRef)> =
+            self.files.iter().map(|(texture, (_, used))| (*used, texture.clone())).collect();
+        by_use.sort_unstable();
+        for (_, texture) in by_use {
+            if self.size <= limit / 4 * 3 {
+                break;
+            }
+            if let Some((file, _)) = self.files.remove(&texture) {
+                self.size -= size(&texture, &file);
+            }
+        }
+    }
 }
 
 pub(crate) struct Inner {
@@ -206,8 +247,8 @@ impl Workspace {
 
     /// A small picture of a texture as a PNG file. Reads from disk.
     pub fn texture_preview(&self, texture: &TextureRef) -> Option<Arc<Vec<u8>>> {
-        if let Some(known) = lock(&self.inner.previews).files.get(texture) {
-            return known.clone();
+        if let Some(known) = lock(&self.inner.previews).get(texture) {
+            return known;
         }
         // The shapes of lights that macDraft draws itself.
         if let Some(falloff) = Falloff::of(texture) {
@@ -222,13 +263,7 @@ impl Workspace {
         let file = read();
         let is_current = self.library().is_some_and(|now| Arc::ptr_eq(&now, &library));
         if is_current {
-            let mut previews = lock(&self.inner.previews);
-            let size = file.as_ref().map_or(0, |file| file.len()) + texture.path().len();
-            if previews.size + size > MAX_PREVIEWS {
-                *previews = Previews::default();
-            }
-            previews.size += size;
-            previews.files.insert(texture.clone(), file.clone());
+            lock(&self.inner.previews).insert(texture.clone(), file.clone(), MAX_PREVIEWS);
         }
         file
     }
@@ -273,4 +308,38 @@ fn list(library: &Library) -> Vec<PackInfo> {
         problems: pack.problems.clone(),
     };
     library.packs().iter().map(info).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn texture(number: usize) -> TextureRef {
+        TextureRef::new(format!("res://packs/a/textures/objects/{number:04}.png"))
+    }
+
+    #[test]
+    fn previews_used_longest_ago_are_forgotten() {
+        let mut previews = Previews::default();
+        let file = Some(Arc::new(vec![0; 1000]));
+        for number in 0..10 {
+            previews.insert(texture(number), file.clone(), 11_000);
+        }
+        // The first one is used again; the next ones are not.
+        assert!(previews.get(&texture(0)).is_some());
+        previews.insert(texture(10), file.clone(), 11_000);
+        assert!(previews.size <= 8_250, "{}", previews.size);
+        assert!(previews.get(&texture(0)).is_some(), "just used");
+        assert!(previews.get(&texture(10)).is_some(), "just made");
+        assert!(previews.get(&texture(1)).is_none() && previews.get(&texture(2)).is_none());
+        let sizes: usize = previews
+            .files
+            .iter()
+            .map(|(t, (f, _))| f.as_ref().map_or(0, |f| f.len()) + t.path().len())
+            .sum();
+        assert_eq!(previews.size, sizes);
+        // Replacing one does not count it twice.
+        previews.insert(texture(0), None, 11_000);
+        assert_eq!(previews.size, sizes - 1000);
+    }
 }

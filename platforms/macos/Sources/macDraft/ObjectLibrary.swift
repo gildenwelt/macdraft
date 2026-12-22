@@ -68,11 +68,13 @@ struct ObjectLibrary: View {
             BrushControls(model: model, kind: model.isPlacing ? model.brush.kind : kind)
         }
         .onChange(of: kind) {
-            model.stopPlacing()
-            model.stopPainting()
-            model.forceLighting(kind == .lights)
+            Timing.mark("switch to \(kind)")
+            Timing.measure("  stopPlacing") { model.stopPlacing() }
+            Timing.measure("  stopPainting") { model.stopPainting() }
+            Timing.measure("  forceLighting") { model.forceLighting(kind == .lights) }
             model.isWriting = kind == .texts
-            model.setFocus(kind)
+            Timing.measure("  setFocus") { model.setFocus(kind) }
+            Timing.mark("switch handled")
         }
         .onAppear {
             model.forceLighting(kind == .lights)
@@ -503,7 +505,9 @@ private struct BrushControls: View {
             let rotation = Binding(
                 get: { brush.patternRotation },
                 set: { new in model.changeBrush { $0.patternRotation = (new * 10).rounded() / 10 } })
-            Slider(value: rotation, in: -180...180, step: 0.1) { isEditing in
+            // No step: on macOS a step becomes a tick mark each, and 3,601 of them took
+            // seconds to lay out. The binding rounds to tenths instead.
+            Slider(value: rotation, in: -180...180) { isEditing in
                 if !isEditing {
                     model.edit { $0.restylePattern() }
                 }
@@ -554,7 +558,8 @@ private struct BrushControls: View {
             let distance = Binding(
                 get: { brush.waterBlendDistance },
                 set: { new in model.changeBrush { $0.waterBlendDistance = (new * 10).rounded() / 10 } })
-            Slider(value: distance, in: 0.5...4, step: 0.1) { isEditing in
+            // No step, as with the rotation of patterns: the binding rounds to tenths.
+            Slider(value: distance, in: 0.5...4) { isEditing in
                 if !isEditing {
                     model.edit { $0.restyleWater() }
                 }
@@ -866,7 +871,7 @@ private struct TerrainSlotRow: View {
             image = nil
             guard let path = entry.texture else { return }
             let core = PackLibrary.shared.core
-            let data = await Task.detached { core.texturePreview(path: path) }.value
+            let data = await PreviewQueue.shared.preview { core.texturePreview(path: path) }
             guard !Task.isCancelled else { return }
             image = data.flatMap(NSImage.init(data:))
         }

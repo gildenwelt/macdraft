@@ -43,6 +43,13 @@ struct TextureBrowser<Header: View, Tile: View>: View {
         /// Counts what changes the lists, so that they are read again.
         var version: Int
 
+        /// Only the search text differs: the user is typing.
+        func isRetyped(from other: Request?) -> Bool {
+            guard let other else { return false }
+            return other.search != search && other.kind == kind && other.scope == scope
+                && other.pack == pack && other.tag == tag && other.packs == packs
+        }
+
         func isSameSearch(as other: Request?) -> Bool {
             var other = other
             other?.version = version
@@ -148,18 +155,30 @@ struct TextureBrowser<Header: View, Tile: View>: View {
     }
 
     private func load(_ request: Request) async {
-        // Not for every letter.
-        if found != nil {
+        Timing.mark("list \(request.kind): asked")
+        // Not for every letter, but at once for another kind or filter.
+        if request.isRetyped(from: loaded) {
             try? await Task.sleep(for: .milliseconds(200))
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else {
+            Timing.mark("list \(request.kind): cancelled while waiting")
+            return
+        }
+        Timing.mark("list \(request.kind): waited")
         let session = model.session
         let result = await Task.detached {
-            session.textures(
-                kind: request.kind, scope: request.scope, search: request.search,
-                pack: request.pack, tag: request.tag)
+            Timing.measure("list \(request.kind): textures") {
+                session.textures(
+                    kind: request.kind, scope: request.scope, search: request.search,
+                    pack: request.pack, tag: request.tag)
+            }
         }.value
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else {
+            Timing.mark("list \(request.kind): cancelled after loading")
+            return
+        }
+        Timing.mark("list \(request.kind): \(result.count()) textures shown")
+        Timing.awaitFirstTile()
         // The same list must not jump back to its start.
         let known = request.isSameSearch(as: loaded) ? shown.count : 0
         found = result

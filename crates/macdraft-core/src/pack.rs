@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::ops::Bound;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -119,6 +120,26 @@ pub enum Category {
 }
 
 impl Category {
+    /// The folder that holds the textures of the category, below the root of the pack.
+    pub fn folder(self) -> &'static str {
+        match self {
+            Self::Objects => "textures/objects/",
+            Self::Terrain => "textures/terrain/",
+            Self::Paths => "textures/paths/",
+            Self::Walls => "textures/walls/",
+            Self::Portals => "textures/portals/",
+            Self::Lights => "textures/lights/",
+            Self::Materials => "textures/materials/",
+            Self::Patterns => "textures/patterns/normal/",
+            Self::ColorablePatterns => "textures/patterns/colorable/",
+            Self::SimpleTilesets => "textures/tilesets/simple/",
+            Self::SmartTilesets => "textures/tilesets/smart/",
+            Self::DoubleSmartTilesets => "textures/tilesets/smart_double/",
+            Self::Caves => "textures/caves/",
+            Self::Roofs => "textures/roofs/",
+        }
+    }
+
     /// The category of a main texture. Companion files and other files have none.
     pub fn of(inner: &str) -> Option<Self> {
         let rest = inner.strip_prefix("textures/")?;
@@ -227,6 +248,21 @@ impl Pack {
 
     pub fn entries(&self) -> &BTreeMap<String, Entry> {
         &self.entries
+    }
+
+    /// The main textures of one category. Only the folder of the category is read, which is much
+    /// faster than [`Self::textures`] in large packs.
+    pub fn textures_of(&self, kind: Category) -> impl Iterator<Item = TextureRef> + '_ {
+        let root = self.root();
+        let start = format!("{root}{}", kind.folder());
+        let paths =
+            self.entries.range::<str, _>((Bound::Included(start.as_str()), Bound::Unbounded));
+        paths.map(|(path, _)| path).take_while(move |path| path.starts_with(&start)).filter_map(
+            move |path| {
+                let is_kind = Category::of(path.strip_prefix(&root)?) == Some(kind);
+                is_kind.then(|| TextureRef::new(path))
+            },
+        )
     }
 
     /// Main textures, without companion files such as wall ends.

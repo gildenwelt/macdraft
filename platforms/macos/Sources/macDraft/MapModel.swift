@@ -153,22 +153,28 @@ final class MapModel: ObservableObject {
     }
 
     private func refresh() {
+        Timing.measure("refresh", least: 5) { refreshNow() }
+    }
+
+    private func refreshNow() {
         let before = status
-        status = session.status()
+        status = Timing.measure("  status", least: 5) { session.status() }
         if status.revision != before.revision {
-            missing = session.missing()
-            replaced = session.replaced()
+            missing = Timing.measure("  missing", least: 5) { session.missing() }
+            replaced = Timing.measure("  replaced", least: 5) { session.replaced() }
         }
         if status.revision != before.revision || status.selection != before.selection {
-            cave = session.cave()
-            water = session.water()
-            usedMaterials = session.usedMaterials()
-            materialSmooth = session.materialSmooth()
+            cave = Timing.measure("  cave", least: 5) { session.cave() }
+            water = Timing.measure("  water", least: 5) { session.water() }
+            usedMaterials = Timing.measure("  usedMaterials", least: 5) { session.usedMaterials() }
+            materialSmooth = Timing.measure("  materialSmooth", least: 5) {
+                session.materialSmooth()
+            }
         }
         if status.selection != before.selection {
-            selection = session.chosen()
-            brush = session.brush()
-            terrain = session.terrain()
+            selection = Timing.measure("  chosen", least: 5) { session.chosen() }
+            brush = Timing.measure("  brush", least: 5) { session.brush() }
+            terrain = Timing.measure("  terrain", least: 5) { session.terrain() }
         }
     }
 

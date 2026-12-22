@@ -138,7 +138,7 @@ private struct PackDetails: View {
         .task(id: pack.file) {
             preview = nil
             let (core, file) = (PackLibrary.shared.core, pack.file)
-            let data = await Task.detached { core.preview(file: file) }.value
+            let data = await PreviewQueue.shared.preview { core.preview(file: file) }
             if !Task.isCancelled {
                 preview = data.flatMap(NSImage.init(data:))
             }

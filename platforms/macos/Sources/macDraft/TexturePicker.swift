@@ -110,6 +110,7 @@ struct TextureGrid<Tile: View>: View {
                     ForEach(shown, id: \.path) { choice in
                         tile(choice)
                             .onAppear {
+                                Timing.tileAppeared()
                                 if choice.path == shown.last?.path {
                                     more()
                                 }
@@ -179,7 +180,7 @@ struct TextureTile: View {
             try? await Task.sleep(for: .milliseconds(60))
             guard !Task.isCancelled, image == nil else { return }
             let (core, path) = (PackLibrary.shared.core, choice.path)
-            let data = await Task.detached { core.texturePreview(path: path) }.value
+            let data = await PreviewQueue.shared.preview { core.texturePreview(path: path) }
             guard !Task.isCancelled else { return }
             image = data.flatMap(NSImage.init(data:))
             isUnreadable = image == nil
