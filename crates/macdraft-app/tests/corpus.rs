@@ -106,6 +106,7 @@ fn exports_match_the_command_line() {
             composition: Default::default(),
             grid: false,
             options,
+            universal_vtt: false,
         };
         let job = session.export(request, || ()).unwrap();
         job.wait();
@@ -115,6 +116,58 @@ fn exports_match_the_command_line() {
         command.arg(root.join("packs")).arg(&file).arg("-o").arg(&theirs).output().unwrap();
         assert!(std::fs::read(ours).unwrap() == std::fs::read(theirs).unwrap());
     }
+}
+
+#[test]
+#[ignore = "needs real files, run make test-corpus"]
+fn every_level_becomes_a_universal_vtt_file() {
+    let root = std::env::var_os("MACDRAFT_CORPUS").expect("MACDRAFT_CORPUS is not set");
+    let root = PathBuf::from(root);
+    let workspace = Workspace::new(2 << 30, Settings::open(None), || ());
+    workspace.set_packs(vec![root.join("packs")], Vec::new());
+    while workspace.pack_status().is_scanning {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let target = tempfile::tempdir().unwrap();
+    let files = std::fs::read_dir(root.join("maps")).unwrap().map(|file| file.unwrap().path());
+    let maps = files.filter(|file| file.extension().is_some_and(|e| e == "dungeondraft_map"));
+    let (mut count, mut lines) = (0, 0);
+    for file in maps {
+        let map = Arc::new(MapFile::open(&file).unwrap());
+        let area = Area { x: 0, y: 0, width: map.world.width, height: map.world.height };
+        let options = ExportOptions { format: Format::Webp(50), ppi: 8, area, overwrite: true };
+        let session = Session::new(&workspace, map.clone(), None, || ());
+        let levels = map.world.levels.iter().map(|level| LevelExport {
+            level: level.index,
+            below: None,
+            file: target.path().join(format!("{}.dd2vtt", level.index)),
+        });
+        let levels: Vec<LevelExport> = levels.collect();
+        let request = ExportRequest {
+            levels: levels.clone(),
+            composition: Default::default(),
+            grid: false,
+            options,
+            universal_vtt: true,
+        };
+        let job = session.export(request, || ()).unwrap();
+        job.wait();
+        let name = file.file_name().unwrap().to_string_lossy();
+        assert_eq!(job.state(), ExportState::Finished, "{name}");
+        for (export, level) in levels.iter().zip(&map.world.levels) {
+            let vtt: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&export.file).unwrap()).unwrap();
+            let doors = level.walls.iter().map(|wall| wall.portals.len()).sum::<usize>();
+            let portals = vtt["portals"].as_array().unwrap().len();
+            assert_eq!(portals, doors + level.portals.len(), "{name}");
+            assert_eq!(vtt["lights"].as_array().unwrap().len(), level.lights.len(), "{name}");
+            assert!(!vtt["image"].as_str().unwrap().is_empty(), "{name}");
+            lines += vtt["line_of_sight"].as_array().unwrap().len();
+            count += 1;
+        }
+    }
+    assert!(count > 0, "no maps found");
+    eprintln!("{count} levels written with {lines} lines of sight");
 }
 
 /// Remembers when the last picture was finished.

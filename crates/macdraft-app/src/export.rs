@@ -11,9 +11,12 @@ use macdraft_app::file_names;
 use macdraft_core::library::Library;
 use macdraft_core::map::{Level, MapFile};
 use macdraft_core::replace::{self, Replacements};
-use macdraft_core::scene::{Scene, SceneOptions};
+use macdraft_core::scene::{sight_lines, Scene, SceneOptions};
 use macdraft_core::texture::TextureRef;
-use macdraft_render::{Area, Composition, ExportOptions, Filter, Format, Gpu, Images, Renderer};
+use macdraft_core::vtt::{universal_vtt, VttArea};
+use macdraft_render::{
+    Area, Composition, ExportError, ExportOptions, Filter, Format, Gpu, Images, Renderer,
+};
 use serde::Serialize;
 
 use crate::{output, Outcome};
@@ -21,7 +24,8 @@ use crate::{output, Outcome};
 #[derive(Args)]
 pub struct Arguments {
     map: PathBuf,
-    /// Image file to write, with the extension png or webp. With --all-levels an existing folder
+    /// Image file to write, with the extension png or webp, or dd2vtt with --vtt. With
+    /// --all-levels an existing folder
     #[arg(short, long)]
     output: PathBuf,
     /// Folder with packs. Can be given more than once
@@ -33,9 +37,12 @@ pub struct Arguments {
     /// Write one image for each level
     #[arg(long, conflicts_with_all = ["level", "below"])]
     all_levels: bool,
-    /// Type of the images with --all-levels
-    #[arg(long, value_enum, requires = "all_levels", default_value_t = FileType::Png)]
-    format: FileType,
+    /// Type of the images with --all-levels or --vtt. PNG if not given
+    #[arg(long, value_enum)]
+    format: Option<FileType>,
+    /// Write Universal VTT files, with the image, walls, doors and lights of the level
+    #[arg(long)]
+    vtt: bool,
     /// Number of another level that is visible below it
     #[arg(long, value_name = "LEVEL")]
     below: Option<u32>,
@@ -139,10 +146,17 @@ struct Gaps {
 }
 
 pub fn run(arguments: &Arguments, json: bool) -> Outcome {
+    let output = arguments.output.extension().unwrap_or_default().to_ascii_lowercase();
+    if arguments.vtt && !arguments.all_levels && output != "dd2vtt" {
+        return Err("the output file must end in .dd2vtt".into());
+    }
     let extension = match arguments.format {
-        FileType::Png if arguments.all_levels => "png".into(),
-        FileType::Webp if arguments.all_levels => "webp".into(),
-        _ => arguments.output.extension().unwrap_or_default().to_ascii_lowercase(),
+        _ if !arguments.all_levels && !arguments.vtt && arguments.format.is_some() => {
+            return Err("--format is only for --all-levels or --vtt".into());
+        }
+        Some(FileType::Webp) => "webp".into(),
+        None | Some(FileType::Png) if arguments.all_levels || arguments.vtt => "png".into(),
+        _ => output,
     };
     let format = match extension.to_str() {
         Some("png") if arguments.lossless => return Err("--lossless is only for WebP".into()),
@@ -163,7 +177,8 @@ pub fn run(arguments: &Arguments, json: bool) -> Outcome {
         };
         let titles: Vec<String> = levels.iter().map(title).collect();
         let name = arguments.map.file_stem().unwrap_or_default().to_string_lossy();
-        let names = file_names(&name, &titles, &extension.to_string_lossy());
+        let kind = if arguments.vtt { "dd2vtt".into() } else { extension.to_string_lossy() };
+        let names = file_names(&name, &titles, &kind);
         let files: Vec<PathBuf> = names.iter().map(|n| arguments.output.join(n)).collect();
         if let Some(file) = files.iter().find(|file| !arguments.force && file.exists()) {
             return Err(format!("{} already exists", file.display()));
@@ -238,7 +253,10 @@ pub fn run(arguments: &Arguments, json: bool) -> Outcome {
         };
         renderer.set_below(below.clone());
         renderer.set_composition(composition);
-        draw(renderer, &options, file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let level = shown.world.levels.iter().find(|l| l.index == level.index).unwrap_or(level);
+        let vtt = arguments.vtt.then_some((&*shown, level, &*library, &*images));
+        let result = draw(renderer, &options, file, vtt);
+        result.map_err(|e| format!("{}: {e}", file.display()))?;
         let scenes = [Some(&*scene), below.as_deref()];
         let (width, height) = (wide, high);
         let (level, below) = (level.index, arguments.below);
@@ -256,7 +274,15 @@ pub fn run(arguments: &Arguments, json: bool) -> Outcome {
     Ok(!is_complete)
 }
 
-fn draw(renderer: &mut Renderer, options: &ExportOptions, file: &Path) -> Result<(), String> {
+/// What a Universal VTT file needs besides the image.
+type Vtt<'a> = (&'a MapFile, &'a Level, &'a Library, &'a Images);
+
+fn draw(
+    renderer: &mut Renderer,
+    options: &ExportOptions,
+    file: &Path,
+    vtt: Option<Vtt>,
+) -> Result<(), String> {
     let shows_progress = std::io::stderr().is_terminal();
     let mut progress = |done, total| {
         if shows_progress {
@@ -265,7 +291,19 @@ fn draw(renderer: &mut Renderer, options: &ExportOptions, file: &Path) -> Result
         }
         ControlFlow::Continue(())
     };
-    let result = macdraft_render::export(renderer, options, file, &mut progress);
+    let result = match vtt {
+        None => macdraft_render::export(renderer, options, file, &mut progress),
+        Some((map, level, library, images)) => {
+            let sight = sight_lines(map, level, library, images).ok_or(ExportError::Sight);
+            let Area { x, y, width, height } = options.area;
+            let area = VttArea { x, y, width, height };
+            sight.and_then(|sight| {
+                macdraft_render::export_wrapped(renderer, options, file, &mut progress, |image| {
+                    universal_vtt(map, level, &sight, area, options.ppi, image)
+                })
+            })
+        }
+    };
     if shows_progress {
         eprintln!();
     }

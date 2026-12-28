@@ -1199,6 +1199,8 @@ pub struct ExportDefaults {
     pub ppi: u32,
     pub quality: u8,
     pub lossless: bool,
+    /// Universal VTT files instead of images (REQ-042).
+    pub universal_vtt: bool,
 }
 
 /// A size for new maps under a name of the user.
@@ -1255,6 +1257,8 @@ pub struct ExportSettings {
     pub format: ImageFormat,
     pub ppi: u32,
     pub area: MapArea,
+    /// Universal VTT files with the image inside (REQ-042).
+    pub universal_vtt: bool,
 }
 
 #[derive(uniffi::Enum)]
@@ -1488,9 +1492,9 @@ impl Core {
     }
 
     pub fn export_defaults(&self) -> ExportDefaults {
-        let macdraft_app::ExportDefaults { format, ppi, quality, lossless } =
+        let macdraft_app::ExportDefaults { format, ppi, quality, lossless, universal_vtt } =
             self.workspace.settings().export();
-        ExportDefaults { format, ppi, quality, lossless }
+        ExportDefaults { format, ppi, quality, lossless, universal_vtt }
     }
 
     /// Terrain textures of the packs, for a new map. Takes a moment with many packs.
@@ -1545,8 +1549,9 @@ impl Core {
     }
 
     pub fn set_export_defaults(&self, defaults: ExportDefaults) {
-        let ExportDefaults { format, ppi, quality, lossless } = defaults;
-        let defaults = macdraft_app::ExportDefaults { format, ppi, quality, lossless };
+        let ExportDefaults { format, ppi, quality, lossless, universal_vtt } = defaults;
+        let defaults =
+            macdraft_app::ExportDefaults { format, ppi, quality, lossless, universal_vtt };
         self.workspace.settings().set_export(defaults);
     }
 
@@ -1971,6 +1976,7 @@ impl MapSession {
             composition: settings.composition.into(),
             grid: settings.grid,
             options: options(&settings),
+            universal_vtt: settings.universal_vtt,
         };
         let job = self.session.export(request, move || observer.changed())?;
         Some(Arc::new(MapExport { job }))

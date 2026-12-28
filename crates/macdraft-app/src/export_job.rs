@@ -8,8 +8,11 @@ use std::thread::JoinHandle;
 
 use macdraft_core::library::Library;
 use macdraft_core::map::MapFile;
-use macdraft_core::scene::{Scene, SceneOptions};
-use macdraft_render::{export, Composition, ExportError, ExportOptions, Images, Renderer};
+use macdraft_core::scene::{sight_lines, Scene, SceneOptions};
+use macdraft_core::vtt::{universal_vtt, VttArea};
+use macdraft_render::{
+    export, export_wrapped, Composition, ExportError, ExportOptions, Images, Renderer,
+};
 
 use crate::workspace::{lock, Observer, Workspace};
 
@@ -29,6 +32,8 @@ pub struct ExportRequest {
     pub composition: Composition,
     pub grid: bool,
     pub options: ExportOptions,
+    /// Universal VTT files with the image inside instead of images (REQ-042).
+    pub universal_vtt: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -153,9 +158,9 @@ impl Job {
         renderer: &mut Option<Renderer>,
     ) -> Result<(), ExportError> {
         let Material { workspace, map, library, images } = material;
+        let find = |index: u32| map.world.levels.iter().find(|level| level.index == index);
         let build = |index: u32, grid| {
-            let level = map.world.levels.iter().find(|level| level.index == index);
-            let level = level.ok_or(ExportError::Level)?;
+            let level = find(index).ok_or(ExportError::Level)?;
             let scene = Scene::build(map, level, library, &**images, SceneOptions { grid });
             Ok::<_, ExportError>(Arc::new(scene))
         };
@@ -184,7 +189,18 @@ impl Job {
             self.set(ExportState::Running { done, total: total.saturating_mul(count) });
             std::ops::ControlFlow::Continue(())
         };
-        export(renderer, &request.options, &level.file, &mut progress)
+        if !request.universal_vtt {
+            return export(renderer, &request.options, &level.file, &mut progress);
+        }
+        // Before drawing, so that the user does not wait in vain.
+        let shown = find(level.level).ok_or(ExportError::Level)?;
+        let sight = sight_lines(map, shown, library, &**images).ok_or(ExportError::Sight)?;
+        let options = &request.options;
+        let area = options.area;
+        let area = VttArea { x: area.x, y: area.y, width: area.width, height: area.height };
+        export_wrapped(renderer, options, &level.file, &mut progress, |image| {
+            universal_vtt(map, shown, &sight, area, options.ppi, image)
+        })
     }
 }
 

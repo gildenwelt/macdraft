@@ -14,3 +14,4 @@ pub mod scene;
 pub mod tags;
 pub mod texture;
 pub mod variant;
+pub mod vtt;

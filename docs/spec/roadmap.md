@@ -88,6 +88,7 @@ It is built in steps:
 - **M6l Tags:** filter objects by several tags and by tag sets, keep own tags in place of those of the packs, import and export them: REQ-039.
 - **M6m Trace image:** lay a picture over the map, move, scale, fade and hide it, never export it: REQ-040.
 - **M6n Map size:** add or take away cells on every side, with elements and grids moving along: REQ-041.
+- **M6o Universal VTT:** export levels as `.dd2vtt` files with walls, doors and lights, PNG or WebP inside: REQ-042.
 
 ## Feature coverage
 

@@ -65,6 +65,8 @@ pub enum ExportError {
     Png(#[from] png::EncodingError),
     #[error("the WebP file cannot be created")]
     Webp,
+    #[error("too much blocks the sight for a Universal VTT file")]
+    Sight,
     #[error(transparent)]
     Render(#[from] RenderError),
 }
@@ -100,11 +102,47 @@ pub fn export(
     path: &Path,
     progress: Progress,
 ) -> Result<(), ExportError> {
+    let size = prepare(renderer, options, path)?;
+    let mut file = temporary(path)?;
+    encode(renderer, options, size, progress, file.as_file_mut())?;
+    finish(file, path, options.overwrite)
+}
+
+/// Writes a file that holds the encoded image, such as a Universal VTT file (REQ-042). `wrap`
+/// makes its content from the image. The file appears only when it is complete.
+pub fn export_wrapped(
+    renderer: &mut Renderer,
+    options: &ExportOptions,
+    path: &Path,
+    progress: Progress,
+    wrap: impl FnOnce(&[u8]) -> String,
+) -> Result<(), ExportError> {
+    let size = prepare(renderer, options, path)?;
+    let mut image = Vec::new();
+    encode(renderer, options, size, progress, &mut image)?;
+    let content = wrap(&image);
+    drop(image);
+    let mut file = temporary(path)?;
+    file.write_all(content.as_bytes())?;
+    finish(file, path, options.overwrite)
+}
+
+/// The size of the image, if it can be written to `path`.
+fn prepare(
+    renderer: &Renderer,
+    options: &ExportOptions,
+    path: &Path,
+) -> Result<(u32, u32), ExportError> {
     let map = renderer.map_size();
-    let (width, height) = options.size((map.x / CELL) as u32, (map.y / CELL) as u32)?;
+    let size = options.size((map.x / CELL) as u32, (map.y / CELL) as u32)?;
     if !options.overwrite && path.exists() {
         return Err(ExportError::Exists);
     }
+    Ok(size)
+}
+
+/// A file next to `path` that becomes it when it is complete.
+fn temporary(path: &Path) -> Result<NamedTempFile, ExportError> {
     let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let mut builder = tempfile::Builder::new();
     builder.prefix(".macdraft-");
@@ -114,10 +152,20 @@ pub fn export(
         use std::os::unix::fs::PermissionsExt;
         builder.permissions(std::fs::Permissions::from_mode(0o666));
     }
-    let mut file = builder.tempfile_in(folder)?;
+    Ok(builder.tempfile_in(folder)?)
+}
+
+/// Draws the image and writes it in its format.
+fn encode(
+    renderer: &mut Renderer,
+    options: &ExportOptions,
+    (width, height): (u32, u32),
+    progress: Progress,
+    file: &mut dyn Write,
+) -> Result<(), ExportError> {
     match options.format {
         Format::Png => {
-            let mut out = BufWriter::new(file.as_file_mut());
+            let mut out = BufWriter::new(file);
             let mut encoder = png::Encoder::new(&mut out, width, height);
             encoder.set_color(png::ColorType::Rgba);
             encoder.set_depth(png::BitDepth::Eight);
@@ -164,7 +212,7 @@ pub fn export(
             file.write_all(&encoded)?;
         }
     }
-    finish(file, path, options.overwrite)
+    Ok(())
 }
 
 fn finish(file: NamedTempFile, path: &Path, overwrite: bool) -> Result<(), ExportError> {

@@ -3,7 +3,7 @@ import MacDraftCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Chooses what is exported and how (REQ-008, REQ-009, REQ-015).
+/// Chooses what is exported and how (REQ-008, REQ-009, REQ-015, REQ-042).
 @MainActor
 struct ExportSheet: View {
     @ObservedObject var model: MapModel
@@ -26,6 +26,9 @@ struct ExportSheet: View {
     }
 
     private var isWebp: Bool { defaults.format == Self.webp }
+    private var isVtt: Bool { defaults.universalVtt }
+    private var fileExtension: String { isVtt ? "dd2vtt" : defaults.format }
+    private var formatName: LocalizedStringKey { isVtt ? "Image Format" : "Format" }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -141,9 +144,23 @@ struct ExportSheet: View {
             }
             .fixedSize()
         }
-        Picker("Format", selection: $defaults.format) {
+        Picker("File Type", selection: $defaults.universalVtt) {
+            Text("Image").tag(false)
+            Text("Universal VTT (.dd2vtt)").tag(true)
+        }
+        if isVtt {
+            Text(
+                "The file holds the image together with the walls, doors and lights of the level, for virtual tabletops."
+            )
+            .font(.caption).foregroundStyle(.secondary)
+        }
+        Picker(formatName, selection: $defaults.format) {
             Text(verbatim: "PNG").tag(Self.png)
             Text(verbatim: "WebP").tag(Self.webp)
+        }
+        if isVtt && isWebp {
+            Text("Not every virtual tabletop reads WebP inside a Universal VTT file.")
+                .font(.caption).foregroundStyle(.secondary)
         }
         if isWebp {
             Toggle("Lossless", isOn: $defaults.lossless)
@@ -221,7 +238,8 @@ struct ExportSheet: View {
         let whole = MapArea(x: 0, y: 0, width: model.info.width, height: model.info.height)
         return ExportSettings(
             composition: model.draft.composition, grid: model.draft.grid, format: format,
-            ppi: defaults.ppi, area: model.draft.isCropped ? model.draft.area : whole)
+            ppi: defaults.ppi, area: model.draft.isCropped ? model.draft.area : whole,
+            universalVtt: isVtt)
     }
 
     // MARK: Files
@@ -243,7 +261,8 @@ struct ExportSheet: View {
 
     private func chooseFile() -> URL? {
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [isWebp ? .webP : .png]
+        let vtt = UTType(filenameExtension: "dd2vtt", conformingTo: .json) ?? .json
+        panel.allowedContentTypes = [isVtt ? vtt : isWebp ? .webP : .png]
         panel.canCreateDirectories = true
         let suffix = model.info.levels.count > 1 ? " – " + title(of: model.draft.level) : ""
         panel.nameFieldStringValue = (name + suffix).replacingOccurrences(of: "/", with: "-")
@@ -256,16 +275,22 @@ struct ExportSheet: View {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
-        panel.message = String(localized: "Choose the folder for the images.")
+        panel.message =
+            isVtt
+            ? String(localized: "Choose the folder for the files.")
+            : String(localized: "Choose the folder for the images.")
         panel.prompt = String(localized: "Export")
         guard panel.runModal() == .OK, let folder = panel.url else { return nil }
         let titles = levels.map { title(of: $0.level) }
-        let names = exportFileNames(map: name, levels: titles, extension: defaults.format)
+        let names = exportFileNames(map: name, levels: titles, extension: fileExtension)
         let files = names.map { folder.appendingPathComponent($0) }
         let existingCount = files.filter { FileManager.default.fileExists(atPath: $0.path) }.count
         guard existingCount > 0 else { return files }
         let alert = NSAlert()
-        alert.messageText = String(localized: "Images that already exist: \(existingCount)")
+        alert.messageText =
+            isVtt
+            ? String(localized: "Files that already exist: \(existingCount)")
+            : String(localized: "Images that already exist: \(existingCount)")
         alert.informativeText = String(localized: "They are replaced if you continue.")
         alert.addButton(withTitle: String(localized: "Replace"))
         alert.addButton(withTitle: String(localized: "Cancel"))

@@ -61,6 +61,7 @@ fn maps_are_checked_and_exported() {
         format,
         ppi,
         area: MapArea { x: 0, y: 0, width: info.width, height: info.height },
+        universal_vtt: false,
     };
     let file = folder.path().join("map.png");
     let path = file.to_string_lossy().into_owned();

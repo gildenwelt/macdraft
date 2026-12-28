@@ -8,6 +8,7 @@ mod areas;
 mod light;
 mod text;
 
+pub use light::{sight_lines, SightLines};
 pub use text::{text_frame, TextShape};
 
 pub use crate::geometry::ShoreDistance;
@@ -265,7 +266,7 @@ impl Scene {
             library,
             assets,
             parts: Vec::new(),
-            cave_edges: Vec::new(),
+            cave_lines: Vec::new(),
             missing: BTreeSet::new(),
             missing_fonts: BTreeSet::new(),
             not_drawn: BTreeMap::new(),
@@ -433,8 +434,8 @@ struct Builder<'a> {
     library: &'a Library,
     assets: &'a dyn Assets,
     parts: Vec<Part>,
-    /// Cave walls, which cast shadows like others.
-    cave_edges: Vec<(Vec2, Vec2)>,
+    /// Cave walls, which cast shadows like others, and whether each is closed.
+    cave_lines: Vec<(Vec<Vec2>, bool)>,
     missing: BTreeSet<TextureRef>,
     missing_fonts: BTreeSet<String>,
     not_drawn: BTreeMap<&'static str, usize>,

@@ -13,7 +13,7 @@ mod trace;
 mod window;
 
 pub use compose::{Composition, Filter};
-pub use export::{export, Area, ExportError, ExportOptions, Format, Progress};
+pub use export::{export, export_wrapped, Area, ExportError, ExportOptions, Format, Progress};
 pub use fonts::{FontFace, Fonts};
 pub use gpu::{Gpu, GpuError};
 pub use images::{decode_picture, light_preview, thumbnail, ImageError, Images, Pixels};

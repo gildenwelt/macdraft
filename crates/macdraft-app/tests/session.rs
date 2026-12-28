@@ -297,7 +297,7 @@ fn export(session: &Session, file: PathBuf, ppi: u32) -> ExportJob {
     let Status { level, below, composition, .. } = session.status();
     let level = level.unwrap();
     let levels = vec![LevelExport { level, below, file }];
-    let request = ExportRequest { levels, composition, grid: false, options };
+    let request = ExportRequest { levels, composition, grid: false, options, universal_vtt: false };
     session.export(request, || ()).unwrap()
 }
 
@@ -328,6 +328,74 @@ fn exports_run_in_the_background() {
     let again = export(&session, file("a.png"), 40);
     again.wait();
     assert!(matches!(again.state(), ExportState::Failed(_)), "the file exists");
+}
+
+/// Standard Base64, as Universal VTT files hold their image.
+fn from_base64(text: &str) -> Vec<u8> {
+    const DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let values: Vec<u32> = text
+        .bytes()
+        .filter(|b| *b != b'=')
+        .map(|b| DIGITS.iter().position(|d| *d == b).unwrap() as u32)
+        .collect();
+    let mut bytes = Vec::new();
+    for chunk in values.chunks(4) {
+        let group = chunk.iter().enumerate().fold(0, |group, (i, v)| group | v << (18 - 6 * i));
+        bytes.extend(group.to_be_bytes()[1..chunk.len()].iter());
+    }
+    bytes
+}
+
+#[test]
+fn a_universal_vtt_file_holds_the_image_and_the_walls() {
+    let workspace = workspace();
+    let (folder, folders) = pack_folder();
+    search(&workspace, &folders, Vec::new());
+    let map = fixtures::sample_map();
+    let session = open(&workspace, &map);
+    let info = session.info();
+    let area = Area { x: 1, y: 0, width: info.width - 1, height: info.height };
+    let Status { level, composition, .. } = session.status();
+    let read = |format: Format, name: &str| {
+        let file = folder.path().join(name);
+        let options = ExportOptions { format, ppi: 40, area, overwrite: false };
+        let levels = vec![LevelExport { level: level.unwrap(), below: None, file: file.clone() }];
+        let request =
+            ExportRequest { levels, composition, grid: false, options, universal_vtt: true };
+        let job = session.export(request, || ()).unwrap();
+        job.wait();
+        assert_eq!(job.state(), ExportState::Finished);
+        let text = fs::read_to_string(&file).unwrap();
+        let vtt: Value = serde_json::from_str(&text).unwrap();
+        let image = from_base64(vtt["image"].as_str().unwrap());
+        let pixels = macdraft_render::decode_picture(&image).unwrap();
+        assert_eq!((pixels.width, pixels.height), ((info.width - 1) * 40, info.height * 40));
+        (text, vtt, image)
+    };
+    let (text, vtt, png) = read(Format::Png, "a.dd2vtt");
+    assert!(png.starts_with(b"\x89PNG"));
+    assert_eq!(vtt["resolution"]["map_origin"]["x"], 1);
+    assert_eq!(vtt["resolution"]["pixels_per_grid"], 40);
+    assert!(!vtt["line_of_sight"].as_array().unwrap().is_empty());
+    assert_eq!(vtt["portals"].as_array().unwrap().len(), 2);
+    assert_eq!(vtt["lights"].as_array().unwrap().len(), 1);
+    let (_, _, webp) = read(Format::WebpLossless, "b.dd2vtt");
+    assert!(webp.starts_with(b"RIFF"));
+    let names: Vec<_> =
+        fs::read_dir(folder.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert!(!names.iter().any(|n| n.to_string_lossy().starts_with(".macdraft-")), "{names:?}");
+
+    // The command line gives the same file.
+    fs::write(folder.path().join("map.dungeondraft_map"), map.to_string()).unwrap();
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_macdraft"));
+    command.args(["map", "export", "--vtt", "--ppi", "40", "--crop"]);
+    command.arg(format!("1,0,{},{}", info.width - 1, info.height)).arg("--packs");
+    command.arg(folder.path()).arg(folder.path().join("map.dungeondraft_map"));
+    command.arg("-o").arg(folder.path().join("c.dd2vtt"));
+    let output = command.output().unwrap();
+    let cli = fs::read_to_string(folder.path().join("c.dd2vtt"));
+    assert!(cli.is_ok(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(text == cli.unwrap());
 }
 
 #[test]
@@ -555,6 +623,7 @@ fn several_levels_are_exported_at_once() {
             composition: Default::default(),
             grid: false,
             options: ExportOptions { format: Format::Png, ppi, area, overwrite: true },
+            universal_vtt: false,
         };
         let job = session.export(request, || ()).unwrap();
         job.wait();

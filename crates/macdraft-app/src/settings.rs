@@ -55,11 +55,13 @@ pub struct ExportDefaults {
     pub ppi: u32,
     pub quality: u8,
     pub lossless: bool,
+    /// Universal VTT files instead of images (REQ-042).
+    pub universal_vtt: bool,
 }
 
 impl Default for ExportDefaults {
     fn default() -> Self {
-        Self { format: "png".into(), ppi: 256, quality: 90, lossless: false }
+        Self { format: "png".into(), ppi: 256, quality: 90, lossless: false, universal_vtt: false }
     }
 }
 
@@ -1105,7 +1107,13 @@ mod tests {
         let filter = TagFilter { set: Some("Forest".into()), tags: vec!["Trees".into()] };
         settings.set_tag_filter(filter.clone());
         settings.set_preferred_packs([("id".into(), "/file".into())].into());
-        let export = ExportDefaults { format: "webp".into(), ppi: 70, quality: 5, lossless: true };
+        let export = ExportDefaults {
+            format: "webp".into(),
+            ppi: 70,
+            quality: 5,
+            lossless: true,
+            universal_vtt: true,
+        };
         settings.set_export(export.clone());
         let object = |number: usize| TextureRef::new(format!("res://{number}.png"));
         for number in (0..150).chain([100]) {

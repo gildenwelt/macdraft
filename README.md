@@ -83,7 +83,7 @@ Settings lie in `~/.config/macdraft`.
 | `crates/macdraft-ffi/` | Interface between Rust and Swift |
 | `crates/macdraft-fixtures/` | Synthetic test data |
 | `platforms/macos/` | The macOS app |
-| `docs/spec/` | [Overview](docs/spec/overview.md), [architecture](docs/spec/architecture.md), [map format](docs/spec/map-format.md), [pack format](docs/spec/pack-format.md), [rendering](docs/spec/rendering.md), [roadmap](docs/spec/roadmap.md), [open questions](docs/spec/open-questions.md) |
+| `docs/spec/` | [Overview](docs/spec/overview.md), [architecture](docs/spec/architecture.md), [map format](docs/spec/map-format.md), [pack format](docs/spec/pack-format.md), [Universal VTT format](docs/spec/vtt-format.md), [rendering](docs/spec/rendering.md), [roadmap](docs/spec/roadmap.md), [open questions](docs/spec/open-questions.md) |
 | `docs/requirements/` | What the application must do |
 | `docs/decisions/` | Why it is built this way |
 

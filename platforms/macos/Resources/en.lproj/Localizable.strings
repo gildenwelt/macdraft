@@ -455,3 +455,12 @@
 "Right" = "Right";
 "The new size %lld × %lld cells is not possible." = "The new size %lld × %lld cells is not possible.";
 "Top" = "Top";
+
+/* Universal VTT export (REQ-042) */
+"Choose the folder for the files." = "Choose the folder for the files.";
+"File Type" = "File Type";
+"Files that already exist: %lld" = "Files that already exist: %lld";
+"Image Format" = "Image Format";
+"Not every virtual tabletop reads WebP inside a Universal VTT file." = "Not every virtual tabletop reads WebP inside a Universal VTT file.";
+"The file holds the image together with the walls, doors and lights of the level, for virtual tabletops." = "The file holds the image together with the walls, doors and lights of the level, for virtual tabletops.";
+"Universal VTT (.dd2vtt)" = "Universal VTT (.dd2vtt)";
