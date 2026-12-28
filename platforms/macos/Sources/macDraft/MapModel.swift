@@ -101,6 +101,7 @@ final class MapModel: ObservableObject {
         terrain = session.terrain()
         cave = session.cave()
         water = session.water()
+        roofLook = session.roofLook()
         usedMaterials = session.usedMaterials()
         materialSmooth = session.materialSmooth()
         palette = session.palette()
@@ -166,6 +167,7 @@ final class MapModel: ObservableObject {
         if status.revision != before.revision || status.selection != before.selection {
             cave = Timing.measure("  cave", least: 5) { session.cave() }
             water = Timing.measure("  water", least: 5) { session.water() }
+            roofLook = Timing.measure("  roofLook", least: 5) { session.roofLook() }
             usedMaterials = Timing.measure("  usedMaterials", least: 5) { session.usedMaterials() }
             materialSmooth = Timing.measure("  materialSmooth", least: 5) {
                 session.materialSmooth()
@@ -238,6 +240,15 @@ final class MapModel: ObservableObject {
 
     /// The water of the shown level (REQ-032).
     @Published private(set) var water: WaterLook?
+
+    /// The shading of the roofs of the shown level (REQ-036).
+    @Published private(set) var roofLook: RoofLook?
+
+    /// Chooses the style of new roofs (REQ-036).
+    func setRoofTexture(_ texture: String?) {
+        session.setRoofTexture(texture: texture)
+        refresh()
+    }
 
     /// Materials of the chosen layer of the shown level, and whether the chosen one is smooth
     /// there (REQ-033).

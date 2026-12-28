@@ -7,12 +7,12 @@ use std::time::{Duration, Instant};
 
 use macdraft_app::{
     back_up, backup_file, Brush, BuildingShape, ExportJob, ExportRequest, ExportState, Grip, Kind,
-    LevelExport, Output, PatternShape, Phase, Scope, Session, Settings, Status, WaterShape,
-    Workspace,
+    LevelExport, Output, PatternShape, Phase, RoofMode, RoofType, Scope, Session, Settings, Status,
+    WaterShape, Workspace,
 };
-use macdraft_core::edit::{LineStyle, PortalProperty, Property, TerrainSwitch};
+use macdraft_core::edit::{LineStyle, PortalProperty, Property, RoofShading, TerrainSwitch};
 use macdraft_core::edit::{Order, WaterStyle, LIGHT_SHAPES};
-use macdraft_core::map::MapFile;
+use macdraft_core::map::{MapFile, RoofKind};
 use macdraft_core::texture::TextureRef;
 use macdraft_core::variant::{Color, Vec2};
 use macdraft_fixtures as fixtures;
@@ -1883,6 +1883,91 @@ fn patterns_are_drawn_and_changed() {
     assert!(session.set_property(&Property::Outline(false)));
     assert_eq!(session.chosen().outline, Some(false));
     for _ in 0..11 {
+        assert!(session.undo());
+    }
+    assert_eq!(session.text().unwrap(), original);
+}
+
+#[test]
+fn roofs_are_drawn_and_changed() {
+    let (folder, workspace, session, _picture) = editable();
+    let red = image([250, 0, 0]);
+    let files = [("textures/roofs/slate/tiles.png", red.as_slice())];
+    fs::write(folder.path().join("r.dungeondraft_pack"), fixtures::pack("Roofs", "1", &files))
+        .unwrap();
+    workspace.set_packs(vec![folder.path().to_owned()], Vec::new());
+    let start = Instant::now();
+    while session.textures(Kind::Roofs, Scope::All, "", None, None).textures.is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    wait(&session, "a picture", is_settled);
+    let original = session.text().unwrap();
+    let slate = TextureRef::new("res://packs/Roofs/textures/roofs/slate/tiles.png");
+    let roofs = |session: &Session| {
+        let document: Value = serde_json::from_str(&session.text().unwrap()).unwrap();
+        document["world"]["levels"]["0"]["roofs"]["roofs"].as_array().cloned().unwrap_or_default()
+    };
+    session.set_roof_texture(Some(slate.clone()));
+    assert!(!session.press_roof(at(0.0, 64.0), false), "only while the library shows them");
+    session.set_focus(Some(Kind::Roofs));
+    workspace.settings().set_snaps(true);
+
+    // A box gives the ridge along its longer side.
+    assert!(session.press_roof(at(0.0, 64.0), false));
+    session.drag_roof(at(127.0, 97.0), false);
+    assert_eq!(session.building_size(), Some(Vec2::new(2.0, 0.5)));
+    assert_eq!(session.text().unwrap(), original, "only the marks change");
+    assert!(session.release_roof());
+    let drawn = roofs(&session);
+    assert_eq!(drawn.len(), 1);
+    assert_eq!(drawn[0]["points"], "PoolVector2Array( 0, 320, 512, 320 )");
+    assert_eq!(
+        (drawn[0]["width"].as_f64(), &drawn[0]["texture"]),
+        (Some(64.0), &slate.path().into())
+    );
+
+    // A ridge point by point, below the other roofs.
+    let mut brush = session.brush();
+    (brush.roof.mode, brush.roof.under, brush.roof.kind) = (RoofMode::Ridge, true, RoofType::Hip);
+    brush.roof.width = 40.0;
+    session.set_brush(brush);
+    assert_eq!(session.brush().roof.width, 16.0, "within the range of the original");
+    assert!(!session.press_roof(at(0.0, 112.0), false));
+    assert!(!session.add_roof_point(at(0.0, 112.0), false));
+    assert!(!session.add_roof_point(at(64.0, 112.0), false));
+    assert!(session.finish_line());
+    let drawn = roofs(&session);
+    assert_eq!(drawn.len(), 2);
+    assert_eq!(drawn[0]["points"], "PoolVector2Array( 0, 512, 256, 512 )");
+    assert_eq!((drawn[0]["width"].as_f64(), &drawn[0]["type"]), (Some(4096.0), &1.into()));
+    let kept = workspace.settings().roof();
+    assert_eq!((kept.mode, kept.under, kept.texture), (RoofMode::Ridge, true, Some(slate)));
+
+    // Nothing is chosen while the library shows roofs.
+    session.press(at(64.0, 80.0), false);
+    assert!(!session.release());
+    assert_eq!(session.chosen().count, 0);
+
+    // Without a kind in the library they are chosen and changed like other elements.
+    session.set_focus(None);
+    session.press(at(64.0, 77.0), false);
+    assert!(!session.release());
+    let chosen = session.chosen();
+    assert_eq!((chosen.count, chosen.roofs, chosen.roof_width), (1, 1, Some(0.25)));
+    assert_eq!((chosen.roof_kind, chosen.objects()), (Some(RoofType::Gable), 0));
+    assert!(session.set_property(&Property::RoofKind(RoofKind::Dormer)));
+    assert_eq!(session.chosen().roof_kind, Some(RoofType::Dormer));
+    assert!(session.duplicate_chosen());
+    assert_eq!(roofs(&session).len(), 3);
+
+    // The shading of the level.
+    let look = session.roof_look().unwrap();
+    assert!(look.shade);
+    let shading = RoofShading { sun_direction: Some(-90.0), ..RoofShading::default() };
+    assert!(session.set_roof_shading(&shading));
+    assert_eq!(session.roof_look().unwrap().sun_direction, -90.0);
+    for _ in 0..5 {
         assert!(session.undo());
     }
     assert_eq!(session.text().unwrap(), original);

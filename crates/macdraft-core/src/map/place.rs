@@ -1,6 +1,6 @@
 //! Elements that can be edited, whatever their kind.
 
-use super::{Common, Level, Light, Object, Path, Pattern, Portal, Text, Wall, WallKind};
+use super::{Common, Level, Light, Object, Path, Pattern, Portal, Roof, Text, Wall, WallKind};
 use crate::pack::Category;
 use crate::texture::TextureRef;
 
@@ -11,23 +11,32 @@ pub enum List {
     Paths,
     Objects,
     Walls,
+    Roofs,
     Lights,
     Texts,
 }
 
 impl List {
-    pub const ALL: [Self; 6] =
-        [Self::Patterns, Self::Paths, Self::Objects, Self::Walls, Self::Lights, Self::Texts];
+    pub const ALL: [Self; 7] = [
+        Self::Patterns,
+        Self::Paths,
+        Self::Objects,
+        Self::Walls,
+        Self::Roofs,
+        Self::Lights,
+        Self::Texts,
+    ];
 
-    /// Name in the file.
-    pub fn key(self) -> &'static str {
+    /// Where the list is in a level of the file. Roofs lie within the settings of the roofs.
+    pub fn path(self) -> &'static [&'static str] {
         match self {
-            Self::Patterns => "patterns",
-            Self::Paths => "paths",
-            Self::Objects => "objects",
-            Self::Walls => "walls",
-            Self::Lights => "lights",
-            Self::Texts => "texts",
+            Self::Patterns => &["patterns"],
+            Self::Paths => &["paths"],
+            Self::Objects => &["objects"],
+            Self::Walls => &["walls"],
+            Self::Roofs => &["roofs", "roofs"],
+            Self::Lights => &["lights"],
+            Self::Texts => &["texts"],
         }
     }
 
@@ -39,6 +48,7 @@ impl List {
             Self::Paths => Some(Category::Paths),
             Self::Objects => Some(Category::Objects),
             Self::Walls => Some(Category::Walls),
+            Self::Roofs => Some(Category::Roofs),
             Self::Lights => Some(Category::Lights),
             Self::Texts => None,
         }
@@ -83,6 +93,7 @@ pub enum Element<'a> {
     Path(&'a Path),
     Object(&'a Object),
     Wall(&'a Wall),
+    Roof(&'a Roof),
     Light(&'a Light),
     Text(&'a Text),
 }
@@ -94,6 +105,7 @@ impl<'a> Element<'a> {
             Self::Path(path) => Place::new(List::Paths, path.at),
             Self::Object(object) => Place::new(List::Objects, object.at),
             Self::Wall(wall) => Place::new(List::Walls, wall.at),
+            Self::Roof(roof) => Place::new(List::Roofs, roof.at),
             Self::Light(light) => Place::new(List::Lights, light.at),
             Self::Text(text) => Place::new(List::Texts, text.at),
         }
@@ -105,6 +117,7 @@ impl<'a> Element<'a> {
             Self::Path(path) => &path.common,
             Self::Object(object) => &object.common,
             Self::Wall(wall) => &wall.common,
+            Self::Roof(roof) => &roof.common,
             Self::Light(light) => &light.common,
             Self::Text(text) => &text.common,
         }
@@ -116,6 +129,7 @@ impl<'a> Element<'a> {
             Self::Path(path) => path.texture.as_ref(),
             Self::Object(object) => object.texture.as_ref(),
             Self::Wall(wall) => wall.texture.as_ref(),
+            Self::Roof(roof) => roof.texture.as_ref(),
             Self::Light(light) => light.texture.as_ref(),
             Self::Text(_) => None,
         }
@@ -127,7 +141,7 @@ impl<'a> Element<'a> {
             Self::Pattern(pattern) => Some(pattern.layer),
             Self::Path(path) => Some(path.layer),
             Self::Object(object) => Some(object.layer),
-            Self::Wall(_) | Self::Light(_) | Self::Text(_) => None,
+            Self::Wall(_) | Self::Roof(_) | Self::Light(_) | Self::Text(_) => None,
         }
     }
 
@@ -144,11 +158,13 @@ impl Level {
         let paths = self.paths.iter().map(Element::Path);
         let objects = self.objects.iter().map(Element::Object);
         let walls = self.walls.iter().map(Element::Wall);
+        let roofs = self.roofs.roofs.iter().map(Element::Roof);
         let lights = self.lights.iter().map(Element::Light);
         patterns
             .chain(paths)
             .chain(objects)
             .chain(walls)
+            .chain(roofs)
             .chain(lights)
             .chain(self.texts.iter().map(Element::Text))
     }
@@ -169,6 +185,7 @@ impl Level {
             List::Paths => self.paths.iter().find(|e| e.at == at).map(Element::Path),
             List::Objects => self.objects.iter().find(|e| e.at == at).map(Element::Object),
             List::Walls => self.walls.iter().find(|e| e.at == at).map(Element::Wall),
+            List::Roofs => self.roofs.roofs.iter().find(|e| e.at == at).map(Element::Roof),
             List::Lights => self.lights.iter().find(|e| e.at == at).map(Element::Light),
             List::Texts => self.texts.iter().find(|e| e.at == at).map(Element::Text),
         }

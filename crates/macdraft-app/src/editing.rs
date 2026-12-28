@@ -27,6 +27,7 @@ use crate::cave::Caving;
 use crate::material::Materializing;
 use crate::pattern::Patterning;
 use crate::placing::{find_spot, portal_radius, snapped, Brush, Kind, NEAR_WALL, OPACITY};
+use crate::roof::{RoofType, Roofing};
 use crate::session::{Session, Shared};
 use crate::terrain::{self, Painting};
 use crate::water::{WaterShape, Watering};
@@ -141,9 +142,11 @@ impl Points {
             Element::Path(path) => (path.map_points(), path.closed),
             Element::Wall(wall) => (wall.points.clone(), wall.closed),
             // Corners of patterns are changed with the library (REQ-034).
-            Element::Object(_) | Element::Light(_) | Element::Text(_) | Element::Pattern(_) => {
-                return None
-            }
+            Element::Object(_)
+            | Element::Light(_)
+            | Element::Text(_)
+            | Element::Pattern(_)
+            | Element::Roof(_) => return None,
         };
         let place = element.place();
         Some(Self { place, points, is_closed, chosen: None, moved: None })
@@ -215,6 +218,8 @@ pub(crate) struct Editing {
     pub(crate) materializing: Materializing,
     /// Patterns being drawn or changed (REQ-034).
     pub(crate) patterning: Patterning,
+    /// Roofs being drawn (REQ-036).
+    pub(crate) roofing: Roofing,
     undo: Vec<Step>,
     redo: Vec<Step>,
 }
@@ -282,6 +287,10 @@ pub struct Chosen {
     pub plain: Option<bool>,
     pub outline: Option<bool>,
     pub texture_rotation: Option<f64>,
+    /// Of roofs: their kind and width in cells.
+    pub roofs: usize,
+    pub roof_kind: Option<RoofType>,
+    pub roof_width: Option<f64>,
     /// The chosen door, if it is chosen. Nothing else is chosen then.
     pub portal: Option<ChosenPortal>,
 }
@@ -299,7 +308,7 @@ pub struct ChosenPortal {
 
 impl Chosen {
     pub fn objects(&self) -> usize {
-        self.count - self.paths - self.walls - self.lights - self.texts - self.patterns
+        self.count - self.paths - self.walls - self.lights - self.texts - self.patterns - self.roofs
     }
 }
 
@@ -319,7 +328,8 @@ pub(crate) fn keeps(focus: Option<Kind>, list: List) -> bool {
             | Kind::Caves
             | Kind::Water
             | Kind::Materials
-            | Kind::Patterns,
+            | Kind::Patterns
+            | Kind::Roofs,
         ) => false,
     }
 }
@@ -343,6 +353,7 @@ impl Editing {
         self.watering = Watering::default();
         self.materializing = Materializing::default();
         self.patterning = Patterning::default();
+        self.roofing = Roofing::default();
         // Painting goes on, on another level as well.
         if let Some(painting) = &mut self.painting {
             (painting.pointer, painting.stroke) = (None, None);
@@ -422,7 +433,7 @@ impl Editing {
                 List::Walls => {
                     level.walls.extend(line.wall().map(|w| Wall { opacity: OPACITY, ..w }))
                 }
-                List::Patterns | List::Objects | List::Lights | List::Texts => {}
+                List::Patterns | List::Objects | List::Roofs | List::Lights | List::Texts => {}
             }
         }
         Arc::new(map)
@@ -459,6 +470,20 @@ impl Editing {
         if self.focus == Some(Kind::Materials) && paints_material {
             let size = self.brush.as_ref().map_or(1, |brush| brush.material.size);
             marks.lines = self.materializing.circle(size);
+            return marks;
+        }
+        if self.focus == Some(Kind::Roofs) {
+            let roof = self.brush.as_ref().map(|brush| brush.roof.clone()).unwrap_or_default();
+            if !self.line.is_empty() {
+                let mut points = self.line.clone();
+                points.extend(self.pointer);
+                marks.lines = polyline(&points, false);
+                marks.lines.extend(closed(&roof.eave(&points)));
+                marks.handles.clone_from(&self.line);
+                return marks;
+            }
+            let outlines = self.roofing.marks(&roof);
+            marks.lines = outlines.iter().flat_map(|points| polyline(points, false)).collect();
             return marks;
         }
         if self.focus == Some(Kind::Patterns) {
@@ -831,6 +856,7 @@ impl Session {
             Element::Light(light) => Some(light.position),
             Element::Text(text) => Some(text.position),
             Element::Pattern(pattern) => Some(pattern.position),
+            Element::Roof(roof) => Some(roof.placement.position),
             Element::Path(path) => nearest_point(&path.map_points(), start),
             Element::Wall(wall) => nearest_point(&wall.points, start),
         };
@@ -1155,6 +1181,9 @@ impl Session {
             self.stop_patterning();
             _ = self.forget_pattern();
         }
+        if focus != Some(Kind::Roofs) {
+            self.stop_roofing();
+        }
         self.follow_blasted();
         self.shared.choose_all_of(choice);
     }
@@ -1187,8 +1216,10 @@ impl Session {
         let (mut objects, mut paths, mut walls) = (Vec::new(), Vec::new(), Vec::new());
         let motion = state.editing.motion.unwrap_or(Motion::NONE);
         let (mut lights, mut texts, mut patterns) = (Vec::new(), Vec::new(), Vec::new());
+        let mut roofs = Vec::new();
         for element in &elements {
             match element {
+                Element::Roof(roof) => roofs.push(*roof),
                 Element::Pattern(pattern) => patterns.push(pattern.moved(&motion)),
                 Element::Object(object) => objects.push(*object),
                 Element::Path(path) => paths.push(*path),
@@ -1238,6 +1269,9 @@ impl Session {
             plain: common(patterns.iter().map(|p| pattern_style(p).texture.is_none())),
             outline: common(patterns.iter().map(|p| p.outline)),
             texture_rotation: common(patterns.iter().map(|p| pattern_style(p).rotation)),
+            roofs: roofs.len(),
+            roof_kind: common(roofs.iter().map(|r| RoofType::from(r.kind))),
+            roof_width: common(roofs.iter().map(|r| r.width / CELL)),
             ..Default::default()
         };
         if let [Element::Object(object)] = elements[..] {
@@ -1256,6 +1290,11 @@ impl Session {
         if let ([pattern], 1) = (&patterns[..], elements.len()) {
             chosen.position = Some(pattern.position * (1.0 / CELL));
             chosen.rotation = Some(pattern.shape_rotation.to_degrees());
+        }
+        if let ([roof], 1) = (&roofs[..], elements.len()) {
+            let placement = motion.placement(&roof.placement);
+            chosen.position = Some(placement.position * (1.0 / CELL));
+            chosen.rotation = Some(placement.rotation.to_degrees());
         }
         chosen
     }
@@ -1329,6 +1368,9 @@ impl Session {
                 rotation: pattern.shape_rotation,
                 scale: Vec2::new(0.0, 0.0),
             },
+            Some(Element::Roof(roof)) => {
+                Placement { scale: Vec2::new(0.0, 0.0), ..roof.placement.clone() }
+            }
             _ => return false,
         };
         let before = &before;

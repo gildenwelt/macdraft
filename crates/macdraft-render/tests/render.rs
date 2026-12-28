@@ -602,6 +602,38 @@ fn roofs_are_shaded_by_the_sun() {
 }
 
 #[test]
+fn a_drawn_roof_appears_and_follows_the_sun() {
+    let fixture = Fixture::new();
+    let settings = json!({"shade": true, "shade_contrast": 0.5, "sun_direction": 45, "roofs": []});
+    let mut map = MapFile::from_bytes(map("roofs", settings).to_string().as_bytes()).unwrap();
+    let style = edit::RoofStyle {
+        texture: TextureRef::new(texture("roofs/slate/tiles.png")),
+        kind: macdraft_core::map::RoofKind::Hip,
+        width: 128.0,
+    };
+    let ridge = [Vec2::new(256.0, 256.0), Vec2::new(512.0, 256.0)];
+    let (drawn, _) =
+        Editor::new(&map, 0).unwrap().insert_roof(&Library::default(), &ridge, &style, false);
+    assert!(map.apply(&drawn));
+    let draw = |map: &MapFile| fixture.draw(&serde_json::from_str(&map.to_text()).unwrap());
+    let image = draw(&map);
+    assert_pixel(&image, (96, 72), [236, 236, 236, 255]);
+    assert_pixel(&image, (96, 56), [146, 146, 146, 255]);
+
+    // The sun from the other side, and no shading.
+    let turned = edit::RoofShading { sun_direction: Some(-135.0), ..Default::default() };
+    assert!(map.apply(&Editor::new(&map, 0).unwrap().set_roof_shading(&turned)));
+    let image = draw(&map);
+    assert_pixel(&image, (96, 72), [146, 146, 146, 255]);
+    assert_pixel(&image, (96, 56), [236, 236, 236, 255]);
+    let flat = edit::RoofShading { shade: Some(false), ..Default::default() };
+    assert!(map.apply(&Editor::new(&map, 0).unwrap().set_roof_shading(&flat)));
+    let image = draw(&map);
+    assert_pixel(&image, (96, 72), [255, 255, 255, 255]);
+    assert_pixel(&image, (96, 56), [255, 255, 255, 255]);
+}
+
+#[test]
 fn the_grid_lies_on_the_cell_borders() {
     let fixture = Fixture::new();
     let map = map("objects", json!([]));

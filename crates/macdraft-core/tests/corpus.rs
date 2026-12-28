@@ -119,7 +119,8 @@ fn every_element_can_be_edited() {
                     Element::Object(_)
                     | Element::Light(_)
                     | Element::Text(_)
-                    | Element::Pattern(_) => 0,
+                    | Element::Pattern(_)
+                    | Element::Roof(_) => 0,
                 };
                 let to = Vec2::new(1234.5, 678.9);
                 for change in [

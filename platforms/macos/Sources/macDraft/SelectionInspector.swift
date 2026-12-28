@@ -1,8 +1,8 @@
 import MacDraftCore
 import SwiftUI
 
-/// Shows and changes the chosen objects, paths, walls, doors, lights, texts and patterns (REQ-018,
-/// REQ-022, REQ-024, REQ-027, REQ-028, REQ-035).
+/// Shows and changes the chosen objects, paths, walls, doors, lights, texts, patterns and roofs
+/// (REQ-018, REQ-022, REQ-024, REQ-027, REQ-028, REQ-035, REQ-036).
 @MainActor
 struct SelectionInspector: View {
     @ObservedObject var model: MapModel
@@ -19,16 +19,18 @@ struct SelectionInspector: View {
     private var hasLights: Bool { selection.lights > 0 }
     private var hasTexts: Bool { selection.texts > 0 }
     private var hasPatterns: Bool { selection.patterns > 0 }
+    private var hasRoofs: Bool { selection.roofs > 0 }
     private var hasObjects: Bool {
         selection.count > selection.paths + selection.walls + selection.lights + selection.texts
-            + selection.patterns
+            + selection.patterns + selection.roofs
     }
     private var onlyLights: Bool { selection.count == selection.lights }
     private var onlyPatterns: Bool { selection.count == selection.patterns }
+    private var onlyRoofs: Bool { selection.count == selection.roofs }
 
     /// The kind of texture that all chosen elements can take.
     private var textureKind: ElementKind? {
-        onlyLights ? .lights : onlyPatterns ? .patterns : lineKind
+        onlyLights ? .lights : onlyPatterns ? .patterns : onlyRoofs ? .roofs : lineKind
     }
 
     /// Only paths or only walls are chosen.
@@ -46,7 +48,7 @@ struct SelectionInspector: View {
             ContentUnavailableView(
                 "Nothing selected", systemImage: "cursorarrow",
                 description: Text(
-                    "Click an object, a path, a wall, a door, a pattern or the middle of a light on the map, or drag a frame around several."))
+                    "Click an object, a path, a wall, a door, a pattern, a roof or the middle of a light on the map, or drag a frame around several."))
         } else {
             Form {
                 titleSection
@@ -68,6 +70,9 @@ struct SelectionInspector: View {
                 }
                 if hasPatterns {
                     patternSection
+                }
+                if hasRoofs {
+                    roofSection
                 }
                 if !selection.showsPoints && selection.count > selection.fixed {
                     actionSection
@@ -316,6 +321,38 @@ struct SelectionInspector: View {
                     get: { selection.outline ?? false },
                     set: { on in model.edit { $0.setPattern(change: .outline(on: on)) } }))
             Text("Choose Patterns in the library to change the corners.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// The style is chosen with "Other Texture…" when only roofs are chosen; the shading belongs
+    /// to the level and is changed in the library.
+    private var roofSection: some View {
+        Section {
+            Picker(
+                "Type",
+                selection: Binding(
+                    get: { selection.roofShape },
+                    set: { shape in
+                        if let shape {
+                            model.edit { $0.setRoof(change: .shape(shape: shape)) }
+                        }
+                    })
+            ) {
+                if selection.roofShape == nil {
+                    Text("Mixed").tag(RoofShape?.none)
+                }
+                Text("Gable").tag(RoofShape?.some(.gable))
+                Text("Hip").tag(RoofShape?.some(.hip))
+                Text("Dormer").tag(RoofShape?.some(.dormer))
+            }
+            NumberField(title: "Width", value: selection.roofWidth ?? 3, digits: 1, step: 0.5) {
+                value in
+                let cells = max(0.1, min(16, value))
+                model.edit { $0.setRoof(change: .width(cells: cells)) }
+            }
+            Text("Choose Roofs in the library to change the shading of the level.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

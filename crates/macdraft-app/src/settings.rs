@@ -21,6 +21,7 @@ use serde_json::{json, Map, Value};
 use crate::building::{BuildingBrush, BuildingShape};
 use crate::material::MaterialStyle;
 use crate::pattern::{PatternBrush, PatternShape};
+use crate::roof::{RoofBrush, RoofMode, RoofType};
 use crate::water::{WaterBrush, WaterShape};
 use crate::workspace::lock;
 
@@ -268,6 +269,50 @@ impl WaterDefaults {
     }
 }
 
+/// How roofs are drawn and what they look like: the last choice (REQ-036).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RoofDefaults {
+    pub mode: RoofMode,
+    pub under: bool,
+    #[serde(rename = "type")]
+    pub kind: RoofType,
+    /// In cells.
+    pub width: f64,
+    pub texture: Option<String>,
+}
+
+impl Default for RoofDefaults {
+    fn default() -> Self {
+        Self::from(&RoofBrush::default())
+    }
+}
+
+impl From<&RoofBrush> for RoofDefaults {
+    fn from(brush: &RoofBrush) -> Self {
+        Self {
+            mode: brush.mode,
+            under: brush.under,
+            kind: brush.kind,
+            width: brush.width,
+            texture: brush.texture.as_ref().map(|texture| texture.path().to_owned()),
+        }
+    }
+}
+
+impl RoofDefaults {
+    pub fn brush(&self) -> RoofBrush {
+        RoofBrush {
+            mode: self.mode,
+            under: self.under,
+            kind: self.kind,
+            width: self.width,
+            texture: self.texture.clone().map(TextureRef::new),
+        }
+        .clamped()
+    }
+}
+
 /// How patterns are drawn and what they look like: the last choice (REQ-034). The colour is an
 /// AARRGGBB text.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -410,6 +455,7 @@ struct State {
     water: WaterDefaults,
     material: MaterialStyle,
     pattern: PatternDefaults,
+    roof: RoofDefaults,
     maps: HashMap<String, MapState>,
     /// Values that the files do not have yet, by key.
     changed: Map<String, Value>,
@@ -464,6 +510,7 @@ impl Settings {
                     take(&mut values, "water", &mut state.water, &mut wrong);
                     take(&mut values, "material", &mut state.material, &mut wrong);
                     take(&mut values, "pattern", &mut state.pattern, &mut wrong);
+                    take(&mut values, "roof", &mut state.roof, &mut wrong);
                     if !wrong.is_empty() {
                         let text = format!("{SETTINGS}: {} cannot be used", wrong.join(", "));
                         state.problems.insert(SETTINGS, text);
@@ -582,6 +629,20 @@ impl Settings {
             self.change(|state| {
                 state.changed.insert("pattern".into(), json!(pattern));
                 state.pattern = pattern;
+            });
+        }
+    }
+
+    pub fn roof(&self) -> RoofBrush {
+        lock(&self.inner.state).roof.brush()
+    }
+
+    pub fn set_roof(&self, brush: &RoofBrush) {
+        let roof = RoofDefaults::from(&brush.clone().clamped());
+        if lock(&self.inner.state).roof != roof {
+            self.change(|state| {
+                state.changed.insert("roof".into(), json!(roof));
+                state.roof = roof;
             });
         }
     }
@@ -932,6 +993,14 @@ mod tests {
             layer: -100,
         };
         settings.set_pattern(&pattern);
+        let roof = RoofBrush {
+            mode: RoofMode::Ridge,
+            under: true,
+            kind: RoofType::Dormer,
+            width: 4.5,
+            texture: Some(object(8)),
+        };
+        settings.set_roof(&roof);
         settings.set_map("/map", state(3));
         settings.save();
 
@@ -951,6 +1020,7 @@ mod tests {
         assert_eq!(again.water(), water);
         assert_eq!(again.material(), material);
         assert_eq!(again.pattern(), pattern);
+        assert_eq!(again.roof(), roof);
         assert_eq!(again.map("/map"), Some(state(3)));
         assert_eq!(again.map("/other"), None);
     }

@@ -553,7 +553,7 @@ fn new_lines_look_like_those_of_the_original() {
     let mut insert = |line: &NewLine| {
         let (edit, places) = editor(&map).insert_line(&library, line);
         apply(&mut map, &edit);
-        let list = map.document()["world"]["levels"]["0"][line.list.key()].as_array().unwrap();
+        let list = map.document()["world"]["levels"]["0"][line.list.path()[0]].as_array().unwrap();
         places.first().map(|place| list[place.at].to_string())
     };
     let expected = json!({
@@ -581,6 +581,7 @@ fn new_lines_look_like_those_of_the_original() {
 fn paths_and_walls_are_picked() {
     let mut document = lines();
     document["world"]["levels"]["0"]["objects"] = json!([]);
+    document["world"]["levels"]["0"]["roofs"]["roofs"] = json!([]);
     document["world"]["levels"]["0"]["walls"][0]["points"] =
         "PoolVector2Array( 2000, 0, 2512, 0 )".into();
     let map = read(&document);

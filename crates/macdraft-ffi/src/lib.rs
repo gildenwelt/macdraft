@@ -8,10 +8,11 @@ use std::sync::Arc;
 
 use macdraft_app::{
     BuildingBrush, BuildingShape, ExportJob, ExportRequest, ExportState, Kind, LevelExport,
-    PatternShape, Phase, PortalStyle, Session, Settings, WaterShape, Workspace,
+    PatternShape, Phase, PortalStyle, RoofBrush, RoofMode, RoofType, Session, Settings, WaterShape,
+    Workspace,
 };
 use macdraft_core::edit::{
-    usual_box, LineStyle, Order, PortalProperty, Property, TextStyle, NO_TEXTURE,
+    usual_box, LineStyle, Order, PortalProperty, Property, RoofShading, TextStyle, NO_TEXTURE,
 };
 use macdraft_core::map::{BoxShape, Joint, MapError, MapFile, TextBox, FORMAT};
 use macdraft_core::replace::Choices;
@@ -93,6 +94,8 @@ pub enum ElementKind {
     Materials,
     /// Patterns are drawn as shapes (REQ-034).
     Patterns,
+    /// Roofs are drawn along a ridge (REQ-036).
+    Roofs,
 }
 
 impl From<Kind> for ElementKind {
@@ -110,6 +113,7 @@ impl From<Kind> for ElementKind {
             Kind::Water => Self::Water,
             Kind::Materials => Self::Materials,
             Kind::Patterns => Self::Patterns,
+            Kind::Roofs => Self::Roofs,
         }
     }
 }
@@ -129,6 +133,7 @@ impl From<ElementKind> for Kind {
             ElementKind::Water => Self::Water,
             ElementKind::Materials => Self::Materials,
             ElementKind::Patterns => Self::Patterns,
+            ElementKind::Roofs => Self::Roofs,
         }
     }
 }
@@ -184,6 +189,91 @@ pub enum PatternChange {
     },
     /// No texture.
     PlainColor,
+}
+
+/// How the pointer draws roofs (REQ-036).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RoofDrawing {
+    /// A dragged box.
+    Box,
+    /// The ridge point by point.
+    Ridge,
+}
+
+impl From<RoofMode> for RoofDrawing {
+    fn from(mode: RoofMode) -> Self {
+        match mode {
+            RoofMode::Box => Self::Box,
+            RoofMode::Ridge => Self::Ridge,
+        }
+    }
+}
+
+impl From<RoofDrawing> for RoofMode {
+    fn from(drawing: RoofDrawing) -> Self {
+        match drawing {
+            RoofDrawing::Box => Self::Box,
+            RoofDrawing::Ridge => Self::Ridge,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RoofShape {
+    Gable,
+    Hip,
+    Dormer,
+}
+
+impl From<RoofType> for RoofShape {
+    fn from(kind: RoofType) -> Self {
+        match kind {
+            RoofType::Gable => Self::Gable,
+            RoofType::Hip => Self::Hip,
+            RoofType::Dormer => Self::Dormer,
+        }
+    }
+}
+
+impl From<RoofShape> for RoofType {
+    fn from(shape: RoofShape) -> Self {
+        match shape {
+            RoofShape::Gable => Self::Gable,
+            RoofShape::Hip => Self::Hip,
+            RoofShape::Dormer => Self::Dormer,
+        }
+    }
+}
+
+/// A value of the chosen roofs (REQ-036).
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum RoofChange {
+    Shape {
+        shape: RoofShape,
+    },
+    /// From the ridge to the eave, in cells.
+    Width {
+        cells: f64,
+    },
+}
+
+impl From<RoofChange> for Property {
+    fn from(change: RoofChange) -> Self {
+        match change {
+            RoofChange::Shape { shape } => Self::RoofKind(RoofType::from(shape).into()),
+            RoofChange::Width { cells } => Self::RoofWidth(cells * CELL),
+        }
+    }
+}
+
+/// The shading of all roofs of the shown level (REQ-036).
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct RoofLook {
+    pub shade: bool,
+    /// In degrees, −180 to 180.
+    pub sun_direction: f64,
+    /// 0 to 1.
+    pub contrast: f64,
 }
 
 impl From<PatternChange> for Property {
@@ -501,6 +591,10 @@ pub struct ChosenElements {
     pub plain: Option<bool>,
     pub outline: Option<bool>,
     pub texture_rotation: Option<f64>,
+    pub roofs: u64,
+    pub roof_shape: Option<RoofShape>,
+    /// In cells.
+    pub roof_width: Option<f64>,
     /// The chosen door, if it is chosen. Nothing else is chosen then.
     pub portal: Option<ChosenPortal>,
 }
@@ -602,6 +696,14 @@ pub struct Brush {
     pub pattern_rotation: f64,
     pub pattern_outline: bool,
     pub pattern_layer: i32,
+    pub roof_drawing: RoofDrawing,
+    /// New roofs go below the others.
+    pub roof_under: bool,
+    pub roof_shape: RoofShape,
+    /// In cells, for ridges drawn point by point.
+    pub roof_width: f64,
+    /// The style of new roofs. Changed with `set_roof_texture`.
+    pub roof_texture: Option<String>,
 }
 
 /// The water of the shown level (REQ-032).
@@ -1716,6 +1818,9 @@ impl MapSession {
             plain: chosen.plain,
             outline: chosen.outline,
             texture_rotation: chosen.texture_rotation,
+            roofs: chosen.roofs as u64,
+            roof_shape: chosen.roof_kind.map(RoofShape::from),
+            roof_width: chosen.roof_width,
             portal: chosen.portal.map(|portal| ChosenPortal {
                 texture: portal.texture.map(|texture| texture.path().to_owned()),
                 closed: portal.closed,
@@ -1774,6 +1879,11 @@ impl MapSession {
 
     /// Changes the chosen lights.
     pub fn set_light(&self, change: LightChange) -> bool {
+        self.session.set_property(&change.into())
+    }
+
+    /// Changes the chosen roofs.
+    pub fn set_roof(&self, change: RoofChange) -> bool {
         self.session.set_property(&change.into())
     }
 
@@ -1920,6 +2030,50 @@ impl MapSession {
     /// Returns whether the map has changed.
     pub fn set_material_smooth(&self, on: bool) -> bool {
         self.session.set_material_smooth(on)
+    }
+
+    /// Begins a box of a roof. Returns whether the press was taken; otherwise it may be a point
+    /// of a ridge (REQ-036).
+    pub fn press_roof(&self, x: f64, y: f64, invert: bool) -> bool {
+        self.session.press_roof(Vec2::new(x, y), invert)
+    }
+
+    pub fn drag_roof(&self, x: f64, y: f64, invert: bool) {
+        self.session.drag_roof(Vec2::new(x, y), invert);
+    }
+
+    /// Returns whether the map has changed.
+    pub fn release_roof(&self) -> bool {
+        self.session.release_roof()
+    }
+
+    /// Returns whether the map has changed.
+    pub fn add_roof_point(&self, x: f64, y: f64, invert: bool) -> bool {
+        self.session.add_roof_point(Vec2::new(x, y), invert)
+    }
+
+    /// Chooses the style of new roofs.
+    pub fn set_roof_texture(&self, texture: Option<String>) {
+        self.session.set_roof_texture(texture.map(TextureRef::new));
+    }
+
+    /// The shading of the roofs of the shown level.
+    pub fn roof_look(&self) -> Option<RoofLook> {
+        let look = self.session.roof_look()?;
+        Some(RoofLook {
+            shade: look.shade,
+            sun_direction: look.sun_direction,
+            contrast: look.contrast,
+        })
+    }
+
+    /// Changes the shading of the roofs of the shown level. Returns whether the map has changed.
+    pub fn set_roof_look(&self, look: RoofLook) -> bool {
+        self.session.set_roof_shading(&RoofShading {
+            shade: Some(look.shade),
+            sun_direction: Some(look.sun_direction),
+            contrast: Some(look.contrast),
+        })
     }
 
     /// The water of the shown level (REQ-032).
@@ -2206,6 +2360,11 @@ impl MapSession {
             pattern_rotation: brush.pattern.rotation,
             pattern_outline: brush.pattern.outline,
             pattern_layer: brush.pattern.layer,
+            roof_drawing: brush.roof.mode.into(),
+            roof_under: brush.roof.under,
+            roof_shape: brush.roof.kind.into(),
+            roof_width: brush.roof.width,
+            roof_texture: brush.roof.texture.as_ref().map(|t| t.path().to_owned()),
         }
     }
 
@@ -2289,6 +2448,13 @@ impl MapSession {
                 rotation: brush.pattern_rotation,
                 outline: brush.pattern_outline,
                 layer: brush.pattern_layer,
+            },
+            roof: RoofBrush {
+                mode: brush.roof_drawing.into(),
+                under: brush.roof_under,
+                kind: brush.roof_shape.into(),
+                width: brush.roof_width,
+                texture: self.session.brush().roof.texture,
             },
         });
     }

@@ -384,7 +384,10 @@ impl Session {
     /// Size of the rectangle or ellipse being dragged, in cells.
     pub fn building_size(&self) -> Option<Vec2> {
         let Some(shaping) = lock(&self.shared.state).editing.building.shaping else {
-            return self.water_shape_size().or_else(|| self.pattern_shape_size());
+            return self
+                .water_shape_size()
+                .or_else(|| self.pattern_shape_size())
+                .or_else(|| self.roof_box_size());
         };
         let size = shaping.end - shaping.start;
         Some(Vec2::new(size.x.abs(), size.y.abs()) * (1.0 / CELL))

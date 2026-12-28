@@ -5,6 +5,7 @@ Objects from the packs can be found and placed on the map.
 ## Acceptance criteria
 
 - A library next to the map shows all objects with a picture; O opens and closes it.
+  Its kinds are chosen by symbols, each with its name as tooltip; the name of the shown kind is written below them.
 - They are found by words from name, folder or pack, by pack and by tag.
   All conditions apply together.
 - Instead of all objects the library shows those of this map with frequent ones first, the 100 of each kind placed last, or favourites.

@@ -88,23 +88,43 @@ struct ObjectLibrary: View {
         }
     }
 
+    /// The kinds with their names and system symbols. The names are tooltips and are read out
+    /// (REQ-020).
+    private static let kinds: [(kind: ElementKind, name: LocalizedStringKey, symbol: String)] = [
+        (.objects, "Objects", "cube"),
+        (.paths, "Paths", "point.topleft.down.to.point.bottomright.curvepath"),
+        (.walls, "Walls", "square.split.bottomrightquarter"),
+        (.portals, "Doors", "door.left.hand.open"),
+        (.terrain, "Terrain", "mountain.2"),
+        (.lights, "Lights", "lightbulb"),
+        (.texts, "Texts", "textformat"),
+        (.buildings, "Buildings", "building.2"),
+        (.caves, "Caves", "circle.dashed"),
+        (.water, "Water", "drop"),
+        (.materials, "Materials", "paintbrush"),
+        (.patterns, "Patterns", "square.grid.3x3"),
+        (.roofs, "Roofs", "house"),
+    ]
+
+    /// Symbols only, so that every kind fits the sidebar; the shown kind is named below.
     private var kindPicker: some View {
-        Picker("Kind", selection: $kind) {
-            Text("Objects").tag(ElementKind.objects)
-            Text("Paths").tag(ElementKind.paths)
-            Text("Walls").tag(ElementKind.walls)
-            Text("Doors").tag(ElementKind.portals)
-            Text("Terrain").tag(ElementKind.terrain)
-            Text("Lights").tag(ElementKind.lights)
-            Text("Texts").tag(ElementKind.texts)
-            Text("Buildings").tag(ElementKind.buildings)
-            Text("Caves").tag(ElementKind.caves)
-            Text("Water").tag(ElementKind.water)
-            Text("Materials").tag(ElementKind.materials)
-            Text("Patterns").tag(ElementKind.patterns)
+        VStack(spacing: 4) {
+            Picker("Kind", selection: $kind) {
+                ForEach(Self.kinds, id: \.kind) { entry in
+                    Label(entry.name, systemImage: entry.symbol)
+                        .labelStyle(.iconOnly)
+                        .help(entry.name)
+                        .tag(entry.kind)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            if let entry = Self.kinds.first(where: { $0.kind == kind }) {
+                Text(entry.name)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
     }
 
     /// An opening has no image, so it is not among the textures.
@@ -194,6 +214,9 @@ private struct ObjectTile: View {
         if kind == .patterns {
             return choice.path == model.brush.patternTexture
         }
+        if kind == .roofs {
+            return choice.path == model.brush.roofTexture
+        }
         guard kind == .terrain else { return choice.path == model.brush.texture }
         guard let terrain = model.terrain, let slot = terrain.painting.map(Int.init) else {
             return false
@@ -214,6 +237,9 @@ private struct ObjectTile: View {
                 // Patterns are drawn; a chosen one takes on the texture (REQ-034).
                 let path = choice.path
                 model.edit { $0.setPatternTexture(texture: path) }
+            } else if kind == .roofs {
+                // Roofs are drawn with the chosen style (REQ-036).
+                model.setRoofTexture(choice.path)
             } else if kind == .terrain {
                 let path = choice.path
                 model.edit { $0.paintWith(texture: path) }
@@ -302,6 +328,8 @@ private struct BrushControls: View {
     @ObservedObject var model: MapModel
     @ObservedObject private var library = PackLibrary.shared
     let kind: ElementKind
+    /// The shading of roofs while a slider moves.
+    @State private var roofDraft: RoofLook?
 
     init(model: MapModel, kind: ElementKind) {
         self.model = model
@@ -325,11 +353,12 @@ private struct BrushControls: View {
             case .water: waterControls
             case .materials: materialControls
             case .patterns: patternControls
+            case .roofs: roofControls
             }
             if kind != .terrain && kind != .texts && kind != .caves && kind != .materials {
                 Toggle("Snap to Grid", isOn: $library.snaps)
             }
-            if model.isPlacing || [.buildings, .caves, .water, .patterns].contains(kind) {
+            if model.isPlacing || [.buildings, .caves, .water, .patterns, .roofs].contains(kind) {
                 HStack {
                     hint.font(.caption).foregroundStyle(.secondary)
                     Spacer()
@@ -528,6 +557,93 @@ private struct BrushControls: View {
         }
     }
 
+    /// Everything is kept. The shading belongs to the level: it changes all of its roofs, and
+    /// letting go of a slider is one step that can be taken back (REQ-036).
+    @ViewBuilder private var roofControls: some View {
+        Picker("Mode", selection: value(\.roofDrawing)) {
+            Text("Box").tag(RoofDrawing.box)
+            Text("Ridge").tag(RoofDrawing.ridge)
+        }
+        .pickerStyle(.segmented)
+        Picker("Sorting", selection: value(\.roofUnder)) {
+            Text("Over").tag(false)
+            Text("Under").tag(true)
+        }
+        .pickerStyle(.segmented)
+        Picker("Type", selection: value(\.roofShape)) {
+            Text("Gable").tag(RoofShape.gable)
+            Text("Hip").tag(RoofShape.hip)
+            Text("Dormer").tag(RoofShape.dormer)
+        }
+        .pickerStyle(.segmented)
+        if brush.roofDrawing == .ridge {
+            LabeledContent("Width") {
+                let width = Binding(
+                    get: { brush.roofWidth },
+                    set: { new in model.changeBrush { $0.roofWidth = (new * 10).rounded() / 10 } })
+                // No step, as with the rotation of patterns: the binding rounds to tenths.
+                Slider(value: width, in: 0.1...16)
+                Text(verbatim: String(format: "%.1f", brush.roofWidth))
+                    .monospacedDigit()
+            }
+        }
+        if let look = model.roofLook {
+            Section("Shading") {
+                Toggle(
+                    "Shade",
+                    isOn: Binding(
+                        get: { look.shade },
+                        set: { on in
+                            let changed = RoofLook(
+                                shade: on, sunDirection: look.sunDirection,
+                                contrast: look.contrast)
+                            model.edit { $0.setRoofLook(look: changed) }
+                        }))
+                LabeledContent("Sun Direction") {
+                    Slider(
+                        value: shading(look: look, rounded: 10, get: \.sunDirection) {
+                            RoofLook(shade: $0.shade, sunDirection: $1, contrast: $0.contrast)
+                        }, in: -180...180
+                    ) { isEditing in
+                        if !isEditing { commitShading() }
+                    }
+                    Text(verbatim: String(format: "%.1f°", (roofDraft ?? look).sunDirection))
+                        .monospacedDigit()
+                }
+                LabeledContent("Contrast") {
+                    let contrast = shading(look: look, rounded: 20, get: \.contrast) {
+                        RoofLook(shade: $0.shade, sunDirection: $0.sunDirection, contrast: $1)
+                    }
+                    Slider(value: contrast, in: 0...1) {
+                        isEditing in
+                        if !isEditing { commitShading() }
+                    }
+                    Text(verbatim: String(format: "%.2f", (roofDraft ?? look).contrast))
+                        .monospacedDigit()
+                }
+                .disabled(!look.shade)
+            }
+        }
+    }
+
+    /// A value of the shading while its slider moves; the map changes when it is let go.
+    private func shading(
+        look: RoofLook, rounded: Double, get: KeyPath<RoofLook, Double>,
+        set: @escaping (RoofLook, Double) -> RoofLook
+    ) -> Binding<Double> {
+        Binding(
+            get: { (roofDraft ?? look)[keyPath: get] },
+            set: { new in
+                roofDraft = set(roofDraft ?? look, (new * rounded).rounded() / rounded)
+            })
+    }
+
+    private func commitShading() {
+        guard let draft = roofDraft else { return }
+        roofDraft = nil
+        model.edit { $0.setRoofLook(look: draft) }
+    }
+
     /// Shape, size and look are kept; the chosen lake takes every change of the look. The border
     /// belongs to the level (REQ-032).
     @ViewBuilder private var waterControls: some View {
@@ -705,6 +821,17 @@ private struct BrushControls: View {
             Text(
                 "Choose a material and drag on the map to paint it into the layer; hold Option to erase it. Control and the mouse wheel change the size. Marked materials are already in the layer."
             )
+        case .roofs:
+            switch brush.roofDrawing {
+            case .box:
+                Text(
+                    "Choose a style and drag a box on the map: the ridge runs along its longer side. Choose roofs without a kind in the library to move or change them."
+                )
+            case .ridge:
+                Text(
+                    "Choose a style; each click adds a point of the ridge. Double-click or Return finishes the roof. Delete removes the last point."
+                )
+            }
         case .patterns:
             switch brush.patternForm {
             case .rectangle, .ellipse:

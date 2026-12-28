@@ -7,6 +7,7 @@ mod light;
 mod material;
 mod pattern;
 mod portal;
+mod roof;
 mod shape;
 mod terrain;
 mod text;
@@ -19,8 +20,8 @@ use serde_json::{Map, Number, Value};
 
 use crate::library::Library;
 use crate::map::{
-    Element, Joint, Level, List, MapFile, Object, Path, Place, Placement, Portal, TextBox, Wall,
-    WallKind,
+    Element, Joint, Level, List, MapFile, Object, Path, Place, Placement, Portal, Roof, RoofKind,
+    TextBox, Wall, WallKind,
 };
 use crate::replace::Replaced;
 use crate::texture::{Source, TextureRef};
@@ -39,6 +40,10 @@ pub use pattern::{
     pattern_style, PatternStyle, PATTERN_ROTATIONS,
 };
 pub use portal::{spot, NewPortal, PortalProperty, Spot, NO_TEXTURE, RADII};
+pub use roof::{
+    roof_box, roof_contains, roof_eave, roof_outline, roof_width, RoofShading, RoofStyle,
+    ROOF_WIDTHS, SHADE_CONTRASTS, SUN_DIRECTIONS,
+};
 pub use shape::{least, nearest, PointChange, WIDTHS};
 pub use terrain::{TerrainBrush, TerrainSwitch, TerrainWeights, BRUSH_SIZES, SAMPLE, STRENGTHS};
 pub use text::{content, usual_box, NewText, TextStyle, BORDER_WIDTHS, FONT_SIZES, USUAL_FONT};
@@ -67,7 +72,8 @@ pub struct Parts {
     pub lists: BTreeSet<(u32, List)>,
     /// Levels whose terrain changes.
     pub terrains: BTreeSet<u32>,
-    /// Levels whose building outlines, floor cells, cave, water, materials or patterns change.
+    /// Levels whose building outlines, floor cells, cave, water, materials, patterns or roofs
+    /// change.
     pub floors: BTreeSet<u32>,
 }
 
@@ -151,6 +157,12 @@ impl Edit {
                     {
                         _ = parts.floors.insert(level.parse().ok()?);
                     }
+                    // Settings of the roofs, or all roofs at once.
+                    [world, levels, level, roofs, ..]
+                        if world == "world" && levels == "levels" && roofs == "roofs" =>
+                    {
+                        _ = parts.floors.insert(level.parse().ok()?);
+                    }
                     _ => return None,
                 },
             }
@@ -164,7 +176,10 @@ impl Edit {
         self.changes.iter().all(|change| match change {
             Change::Element { level, place: Place { list, at }, before, after } => {
                 let level = document["world"]["levels"].get_mut(level.to_string());
-                let list = level.and_then(|level| level.get_mut(list.key())?.as_array_mut());
+                let list = level.and_then(|level| {
+                    list.path().iter().try_fold(level, |value, key| value.get_mut(*key))
+                });
+                let list = list.and_then(Value::as_array_mut);
                 let Some(list) = list else { return false };
                 if before.is_some() && list.get(*at) != before.as_ref() || *at > list.len() {
                     return false;
@@ -459,6 +474,9 @@ pub enum Property {
     Outline(bool),
     TextureRotation(f64),
     PlainColor,
+    /// Of roofs: the width from ridge to eave in map units, and the kind.
+    RoofWidth(f64),
+    RoofKind(RoofKind),
 }
 
 fn joint_number(joint: Joint) -> i32 {
@@ -491,7 +509,8 @@ impl<'a> Editor<'a> {
     }
 
     fn list(&self, list: List) -> &'a [Value] {
-        self.document.get(list.key()).and_then(Value::as_array).map_or(&[], Vec::as_slice)
+        let value = list.path().iter().try_fold(self.document, |value, key| value.get(*key));
+        value.and_then(Value::as_array).map_or(&[], Vec::as_slice)
     }
 
     /// Chosen elements that may be changed, in the order of their places.
@@ -546,6 +565,9 @@ impl<'a> Editor<'a> {
             Element::Light(light) => light::set_moved(fields, light, motion),
             Element::Text(text) => text::set_moved(fields, text, motion),
             Element::Pattern(pattern) => pattern::set_moved(fields, pattern, motion),
+            Element::Roof(Roof { placement, .. }) => {
+                set_placement(fields, placement, &motion.placement(placement));
+            }
         })
     }
 
@@ -559,6 +581,15 @@ impl<'a> Editor<'a> {
             // Letters are never mirrored.
             Element::Text(_) => {}
             Element::Pattern(pattern) => pattern::set_mirrored(fields, pattern, line),
+            // As the original does it.
+            Element::Roof(Roof { placement: before, .. }) => {
+                let after = Placement {
+                    position: Vec2::new(2.0 * line - before.position.x, before.position.y),
+                    rotation: -before.rotation,
+                    scale: Vec2::new(-before.scale.x, before.scale.y),
+                };
+                set_placement(fields, before, &after);
+            }
             Element::Object(object) => {
                 let before = &object.placement;
                 let mirror = !object.mirror;
@@ -590,7 +621,11 @@ impl<'a> Editor<'a> {
                 }
             }
             // Corners of patterns are changed with the library (REQ-034).
-            Element::Object(_) | Element::Light(_) | Element::Text(_) | Element::Pattern(_) => {}
+            Element::Object(_)
+            | Element::Light(_)
+            | Element::Text(_)
+            | Element::Pattern(_)
+            | Element::Roof(_) => {}
         })
     }
 
@@ -665,6 +700,15 @@ impl<'a> Editor<'a> {
                 (Element::Pattern(pattern), Property::PlainColor) => {
                     pattern::set_pattern_texture(fields, pattern, None);
                 }
+                (Element::Roof(roof), Property::RoofWidth(width)) => {
+                    if let Some(width) = roof_width(*width) {
+                        set(fields, "width", number(roof.width), number(width));
+                    }
+                }
+                (Element::Roof(roof), Property::RoofKind(kind)) => {
+                    let (before, after) = (roof::kind_number(roof.kind), roof::kind_number(*kind));
+                    set(fields, "type", before.into(), after.into());
+                }
                 _ => {}
             }
         })
@@ -710,7 +754,7 @@ impl<'a> Editor<'a> {
     pub fn set_shadow(&self, places: &[Place], shadow: bool) -> Edit {
         self.each(places, |element, fields| {
             let (known, key) = match element {
-                Element::Path(_) | Element::Pattern(_) => return,
+                Element::Path(_) | Element::Pattern(_) | Element::Roof(_) => return,
                 Element::Object(object) => (object.shadow, "shadow"),
                 Element::Wall(wall) => (wall.shadow, "shadow"),
                 Element::Light(light) => (light.shadows, "shadows"),
@@ -724,7 +768,7 @@ impl<'a> Editor<'a> {
 
     pub fn set_color(&self, places: &[Place], color: Color) -> Edit {
         self.each(places, |element, fields| match element {
-            Element::Path(_) => {}
+            Element::Path(_) | Element::Roof(_) => {}
             Element::Pattern(pattern) => {
                 set(fields, "color", pattern.color.to_text().into(), color.to_text().into());
             }
@@ -784,7 +828,9 @@ impl<'a> Editor<'a> {
         let mut fields = Map::new();
         let mut set = |key: &str, value: Value| _ = fields.insert(key.to_owned(), value);
         match line.list {
-            List::Patterns | List::Objects | List::Lights | List::Texts => return nothing,
+            List::Patterns | List::Objects | List::Roofs | List::Lights | List::Texts => {
+                return nothing
+            }
             List::Paths => {
                 let Some(path) = line.path() else { return nothing };
                 set("position", vector(path.placement.position));
@@ -870,6 +916,9 @@ impl<'a> Editor<'a> {
                 Element::Light(light) => light::set_moved(fields, light, &motion),
                 Element::Text(text) => text::set_moved(fields, text, &motion),
                 Element::Pattern(pattern) => pattern::set_moved(fields, pattern, &motion),
+                Element::Roof(Roof { placement, .. }) => {
+                    set_placement(fields, placement, &motion.placement(placement));
+                }
                 Element::Wall(wall) => {
                     set_wall(fields, wall, &wall.moved(&motion));
                     let portals = fields.get_mut("portals").and_then(Value::as_array_mut);

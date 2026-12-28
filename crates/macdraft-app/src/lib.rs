@@ -8,6 +8,7 @@ mod file_names;
 mod material;
 mod pattern;
 mod placing;
+mod roof;
 mod save;
 mod session;
 mod settings;
@@ -25,6 +26,7 @@ pub use file_names::file_names;
 pub use material::MaterialStyle;
 pub use pattern::{PatternBrush, PatternShape};
 pub use placing::{Brush, Kind, LightStyle, PortalStyle, Scope};
+pub use roof::{RoofBrush, RoofLook, RoofMode, RoofType};
 pub use save::{back_up, backup_file};
 pub use session::{LevelName, MapInfo, Output, Performance, Phase, Session, Status};
 pub use settings::{

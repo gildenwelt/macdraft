@@ -1,6 +1,6 @@
 //! Finds elements below the pointer (REQ-018, REQ-022, REQ-024, REQ-027, REQ-028, REQ-030).
 
-use crate::edit::{pattern_contains, pattern_outline};
+use crate::edit::{pattern_contains, pattern_outline, roof_contains, roof_outline};
 use crate::geometry;
 use crate::map::{
     Element, Level, List, Object, Path, Place, Portal, PortalPlace, Text, Wall, WallKind,
@@ -34,6 +34,7 @@ pub fn outline(element: Element, assets: &dyn Assets) -> (Vec<Vec2>, bool) {
         Element::Light(light) => (circle(light.position, LIGHT_MARK), true),
         Element::Text(text) => (text_corners(text, assets).to_vec(), true),
         Element::Pattern(pattern) => (pattern_outline(pattern), true),
+        Element::Roof(roof) => (roof_outline(roof), true),
     }
 }
 
@@ -59,7 +60,7 @@ pub fn circle(middle: Vec2, radius: f64) -> Vec<Vec2> {
 pub fn bounds(element: Element, assets: &dyn Assets) -> Option<(Vec2, Vec2)> {
     let reach = match element {
         Element::Path(path) => path.width / 2.0,
-        Element::Object(_) | Element::Text(_) | Element::Pattern(_) => 0.0,
+        Element::Object(_) | Element::Text(_) | Element::Pattern(_) | Element::Roof(_) => 0.0,
         // The frame of a light shows its range.
         Element::Light(light) => (light.range * scene::CELL - LIGHT_MARK).max(0.0),
         Element::Wall(wall) => wall_height(wall, assets) / 2.0,
@@ -165,6 +166,7 @@ pub fn at_in(
         Element::Wall(wall) if wall.kind == WallKind::Building => scene::layer::WALLS,
         Element::Wall(_) => scene::layer::LOW_WALLS,
         // Their marks lie above everything, and texts above them.
+        Element::Roof(_) => scene::layer::ROOFS,
         Element::Light(_) => i32::MAX - 1,
         Element::Text(_) => i32::MAX,
         _ => element.layer().unwrap_or_default(),
@@ -187,6 +189,7 @@ pub fn at_in(
                 |at: f64, low: f64, high: f64| at >= low - tolerance && at <= high + tolerance;
             is_within(point.x, low.x, high.x) && is_within(point.y, low.y, high.y)
         }
+        Element::Roof(roof) => roof_contains(roof, point),
         Element::Pattern(pattern) => {
             let outline = pattern_outline(pattern);
             pattern_contains(pattern, point)

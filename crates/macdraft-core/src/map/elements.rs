@@ -614,6 +614,8 @@ pub enum RoofKind {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Roof {
+    /// Place in the list of the file.
+    pub at: usize,
     pub common: Common,
     pub placement: Placement,
     /// The ridge line.
@@ -636,8 +638,9 @@ impl Roofs {
 }
 
 impl Roof {
-    fn read(r: &Reader) -> Option<Self> {
+    pub(super) fn read(r: &Reader) -> Option<Self> {
         Some(Self {
+            at: r.index,
             common: Common::read(r),
             placement: Placement::read(r)?,
             points: r.req("points")?,

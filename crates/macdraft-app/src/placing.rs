@@ -25,6 +25,7 @@ use crate::building::{BuildingBrush, BuildingShape};
 use crate::editing::NEAR_HANDLE;
 use crate::material::MaterialStyle;
 use crate::pattern::{PatternBrush, PATTERN_CATEGORIES};
+use crate::roof::RoofBrush;
 use crate::session::Session;
 use crate::settings::CaveStyle;
 use crate::terrain::TerrainStyle;
@@ -69,6 +70,8 @@ pub enum Kind {
     Materials,
     /// Patterns are drawn as shapes, with a texture or without (REQ-034).
     Patterns,
+    /// Roofs are drawn along a ridge, by their style (REQ-036).
+    Roofs,
 }
 
 impl Kind {
@@ -88,6 +91,7 @@ impl Kind {
             Some(List::Paths) => Self::Paths,
             Some(List::Walls) => Self::Walls,
             Some(List::Lights) => Self::Lights,
+            Some(List::Roofs) => Self::Roofs,
             _ => Self::Objects,
         }
     }
@@ -106,6 +110,7 @@ impl Kind {
             Self::Water => None,
             Self::Materials => Some(Category::Materials),
             Self::Patterns => Some(Category::Patterns),
+            Self::Roofs => Some(Category::Roofs),
         }
     }
 }
@@ -117,6 +122,7 @@ impl From<List> for Kind {
             List::Objects => Self::Objects,
             List::Paths => Self::Paths,
             List::Walls => Self::Walls,
+            List::Roofs => Self::Roofs,
             List::Lights => Self::Lights,
             List::Texts => Self::Texts,
         }
@@ -194,6 +200,8 @@ pub struct Brush {
     pub material: MaterialStyle,
     /// Kept in the settings.
     pub pattern: PatternBrush,
+    /// Kept in the settings.
+    pub roof: RoofBrush,
 }
 
 impl Brush {
@@ -228,6 +236,7 @@ impl Brush {
             water: WaterBrush::default(),
             material: MaterialStyle::default(),
             pattern: PatternBrush::default(),
+            roof: RoofBrush::default(),
         }
     }
 
@@ -250,7 +259,8 @@ impl Brush {
             | Kind::Caves
             | Kind::Water
             | Kind::Materials
-            | Kind::Patterns => return None,
+            | Kind::Patterns
+            | Kind::Roofs => return None,
         };
         let style = LineStyle { layer: self.layer, ..self.line.clone() };
         Some(NewLine { list, texture: self.texture.clone()?, points, closed, style })
@@ -443,6 +453,7 @@ impl Session {
         let pattern = settings.pattern();
         Brush {
             pattern,
+            roof: settings.roof(),
             text: settings.text(),
             building: settings.building(),
             cave,
@@ -485,6 +496,7 @@ impl Session {
         self.shared.workspace.settings().set_water(&brush.water.clamped());
         self.shared.workspace.settings().set_material(brush.material);
         self.shared.workspace.settings().set_pattern(&brush.pattern.clone().clamped());
+        self.shared.workspace.settings().set_roof(&brush.roof);
         let light = LightStyle {
             range: brush.light.range.clamp(*LIGHT_RANGES.start(), *LIGHT_RANGES.end()),
             intensity: brush
@@ -616,6 +628,10 @@ impl Session {
             self.hover_pattern(at, invert);
             return;
         }
+        if self.draws_roofs() {
+            self.hover_roof(at, invert);
+            return;
+        }
         let snaps = self.shared.workspace.settings().snaps() != invert;
         {
             let mut state = lock(&self.shared.state);
@@ -656,7 +672,8 @@ impl Session {
             | Kind::Caves
             | Kind::Water
             | Kind::Materials
-            | Kind::Patterns => return false,
+            | Kind::Patterns
+            | Kind::Roofs => return false,
             Kind::Buildings if self.brush().building.shape == BuildingShape::Polygon => {
                 return self.add_point(at)
             }
@@ -757,6 +774,14 @@ impl Session {
         let points = lock(&self.shared.state).editing.line.clone();
         if self.draws_patterns() {
             let is_changed = self.draw_pattern_polygon(&points);
+            if is_changed {
+                lock(&self.shared.state).editing.line.clear();
+                self.line_has_changed();
+            }
+            return is_changed;
+        }
+        if self.draws_roofs() {
+            let is_changed = self.draw_roof_ridge(&points);
             if is_changed {
                 lock(&self.shared.state).editing.line.clear();
                 self.line_has_changed();

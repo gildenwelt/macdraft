@@ -39,6 +39,8 @@ final class CanvasView: NSView {
     private var isMaterializing = false
     /// A pattern shape is being dragged or a corner moved (REQ-034).
     private var isPatterning = false
+    /// The box of a roof is being dragged (REQ-036).
+    private var isRoofing = false
     private var sizeLabel: NSTextField?
     private var isOverGrip = false
     /// Where the pointer is, while it is above the map.
@@ -178,6 +180,9 @@ final class CanvasView: NSView {
     /// Whether the pointer draws patterns (REQ-034).
     private var drawsPatterns: Bool { model.focus == .patterns }
 
+    /// Whether the pointer draws roofs (REQ-036).
+    private var drawsRoofs: Bool { model.focus == .roofs }
+
     /// The original refuses polygons that cross themselves; their points stay (REQ-034).
     private func warnOfRefusal() {
         guard session.takePatternRefusal(), let window else { return }
@@ -229,7 +234,7 @@ final class CanvasView: NSView {
 
     private func hover(_ event: NSEvent) {
         if model.isPlacing || model.isPainting || drawsFloors || paintsCaves || drawsWater
-            || drawsPatterns,
+            || drawsPatterns || drawsRoofs,
             let lastPoint
         {
             session.hover(x: lastPoint.x, y: lastPoint.y, invert: invertsSnapping(event))
@@ -337,7 +342,7 @@ final class CanvasView: NSView {
                 case .paths: brush.width = scaled(brush.width * 100) / 100
                 case .lights: brush.lightRange = scaled(brush.lightRange * 10) / 10
                 case .walls, .portals, .terrain, .texts, .buildings, .caves, .water, .materials,
-                    .patterns:
+                    .patterns, .roofs:
                     break
                 }
             }
@@ -451,6 +456,19 @@ final class CanvasView: NSView {
                 model.edit { $0.addPatternPoint(x: at.x, y: at.y, invert: invert) }
                 warnOfRefusal()
             }
+        } else if drawsRoofs {
+            let at = pixel(event)
+            let invert = invertsSnapping(event)
+            if session.pressRoof(x: at.x, y: at.y, invert: invert) {
+                isRoofing = true
+            } else if model.brush.roofDrawing != .ridge {
+                return
+            } else if event.clickCount > 1 && session.isDrawing() {
+                // The first click has added the last point.
+                model.edit { $0.finishLine() }
+            } else {
+                model.edit { $0.addRoofPoint(x: at.x, y: at.y, invert: invert) }
+            }
         } else if model.isWriting && !model.isPlacing {
             // As in the original: a text is chosen and moved, typed in after a double-click, and
             // a click beside all texts writes a new one.
@@ -502,6 +520,11 @@ final class CanvasView: NSView {
             let at = pixel(event)
             session.dragMaterial(x: at.x, y: at.y)
             updatePointer(event)
+        } else if isRoofing {
+            let at = pixel(event)
+            session.dragRoof(x: at.x, y: at.y, invert: invertsSnapping(event))
+            showSize(at: convert(event.locationInWindow, from: nil))
+            updatePointer(event)
         } else if isPatterning {
             let at = pixel(event)
             session.dragPattern(x: at.x, y: at.y, invert: invertsSnapping(event))
@@ -550,6 +573,13 @@ final class CanvasView: NSView {
         if isMaterializing {
             isMaterializing = false
             model.edit { $0.releaseMaterial() }
+            return
+        }
+        if isRoofing {
+            isRoofing = false
+            sizeLabel?.removeFromSuperview()
+            sizeLabel = nil
+            model.edit { $0.releaseRoof() }
             return
         }
         if isPatterning {

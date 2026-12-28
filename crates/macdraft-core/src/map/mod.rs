@@ -251,6 +251,7 @@ fn read_floors(document: &Value, level: &mut Level, context: Context) {
         level.materials =
             r.child("materials", |r| Some(Material::read_all(r, context))).unwrap_or_default();
         level.patterns = r.list("patterns", Pattern::read);
+        level.roofs = r.child("roofs", Roofs::read).unwrap_or_default();
     }
 }
 
@@ -263,6 +264,10 @@ fn read_list(document: &Value, level: &mut Level, list: List, context: Context) 
     };
     match list {
         List::Patterns => level.patterns = r.list("patterns", Pattern::read),
+        List::Roofs => {
+            let roofs = r.child("roofs", |r| Some(r.list("roofs", Roof::read)));
+            level.roofs.roofs = roofs.unwrap_or_default();
+        }
         List::Paths => level.paths = r.list("paths", Path::read),
         List::Objects => level.objects = r.list("objects", Object::read),
         List::Walls => level.walls = r.list("walls", |r| Wall::read(r, context)),

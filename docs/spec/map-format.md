@@ -356,6 +356,16 @@ None of the analysed maps contains a light.
 
 `shade` (bool), `shade_contrast` (0 to 1), `sun_direction` (**degrees**) and the list `roofs` with `position`, `rotation`, `scale`, `points` (ridge line), `texture` (the `tiles` file), `width` (ridge to eave) and `type` (`0` gable, `1` hip, `2` dormer).
 
+The original writes the settings in the order `shade`, `shade_contrast`, `sun_direction`, `roofs`, and a roof in the order `position`, `rotation`, `scale`, `points`, `texture`, `width`, `type`, followed by `node_id` (D).
+`width` is in map units (D).
+A level without roofs is written with shading on, a contrast of 0.5 and a sun direction of 45 (D).
+The roof tool of the original starts with shading on, a contrast of 0.3 and a sun direction of 45; it offers −180 to 180 for the sun and 0 to 1 for the contrast (D).
+Its shading applies at once to all roofs of the level (D).
+A new roof has no offset, rotation or scaling: its ridge is in map coordinates (D).
+It is drawn as a dragged box, whose ridge runs through the middle along the longer side, from the side where dragging began, with half the shorter side as width; or point by point, with a width of 3 cells at first, from about 0 to 16 (D).
+New roofs go last in the list, or first when sorted under the others (D).
+Roofs are chosen, moved, turned, scaled, copied and deleted with the other elements; mirroring negates the x scale and the rotation and mirrors the position (D).
+
 ### 5.13 `texts` (D)
 
 `text`, `position` (upper left corner), `font_name`, `font_size`, `font_color`, `box_shape` (`0` none, `1` square, `2` rounded).
