@@ -183,6 +183,8 @@ pub(crate) struct State {
     is_lighting_forced: bool,
     /// The picture over the map to draw after (REQ-040).
     pub(crate) trace: TraceState,
+    /// The map was resized: the place shown no longer fits it (REQ-041).
+    pub(crate) forget_place: bool,
 }
 
 pub(crate) struct Shared {
@@ -278,6 +280,7 @@ impl Session {
             close: false,
             is_finished: false,
             trace: TraceState::new(trace),
+            forget_place: false,
         };
         let shared = Arc::new(Shared {
             workspace: workspace.clone(),
@@ -721,7 +724,7 @@ impl Shared {
             };
             MapState {
                 level: state.status.level,
-                place: state.view.place().map(place),
+                place: state.view.place().map(place).filter(|_| !state.forget_place),
                 grid: state.status.grid,
                 below: state.below.iter().map(|(level, below)| (*level, *below)).collect(),
                 composition: state.status.composition.into(),

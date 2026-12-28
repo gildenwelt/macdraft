@@ -128,6 +128,9 @@ struct MapWindow: View {
         .sheet(isPresented: $model.showsExport) {
             ExportSheet(model: model, name: model.name)
         }
+        .sheet(isPresented: $model.showsResize) {
+            ResizeSheet(model: model)
+        }
         .packFolderChooser(isPresented: $isChoosing)
     }
 

@@ -442,3 +442,16 @@
 "Scale" = "Maßstab";
 "Show Trace Image" = "Trace-Bild zeigen";
 "Trace Image" = "Trace-Bild";
+
+/* Map size (REQ-041) */
+"Bottom" = "Unten";
+"Cells are added on each side, negative numbers take them away; the map stays between %lld and %lld cells wide and high. Elements move along and are kept even outside of the map, while floors, terrain, caves and materials that are taken away are lost. The change cannot be undone; Revert to Saved brings the saved map back." = "Auf jeder Seite werden Zellen hinzugefügt, negative Zahlen nehmen welche weg; die Karte bleibt zwischen %lld und %lld Zellen breit und hoch. Elemente wandern mit und bleiben auch außerhalb der Karte erhalten, während weggenommene Böden, Gelände, Höhlen und Materialien verloren gehen. Die Änderung lässt sich nicht rückgängig machen; Zurück zur letzten Fassung holt die gespeicherte Karte zurück.";
+"Change Map Size" = "Kartengröße ändern";
+"Change Map Size…" = "Kartengröße ändern …";
+"Change Size" = "Größe ändern";
+"Current Size" = "Aktuelle Größe";
+"Left" = "Links";
+"New Size" = "Neue Größe";
+"Right" = "Rechts";
+"The new size %lld × %lld cells is not possible." = "Die neue Größe von %lld × %lld Zellen ist nicht möglich.";
+"Top" = "Oben";

@@ -84,6 +84,9 @@ enum MainMenu {
                 item(String(localized: "Revert to Saved"), #selector(NSDocument.revertToSaved(_:))),
                 .separator(),
                 item(String(localized: "Export Image…"), #selector(MapDocument.exportImage(_:)), "e"),
+                item(
+                    String(localized: "Change Map Size…"),
+                    #selector(MapDocument.changeMapSize(_:))),
             ])
     }
 

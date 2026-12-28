@@ -106,3 +106,25 @@ fn the_trace_image_of_the_original_is_taken_over() {
     assert_eq!(trace.file.as_deref(), missing.to_str());
     assert!(trace.problem.unwrap().contains("broken.png"));
 }
+
+#[test]
+fn a_resized_map_takes_the_trace_image_along() {
+    let folder = tempfile::tempdir().unwrap();
+    let sketch = folder.path().join("sketch.png");
+    fs::write(&sketch, png()).unwrap();
+    let workspace = Workspace::new(1 << 30, Settings::open(Some(folder.path().into())), || ());
+    let session = open(&workspace, &fixtures::empty_map(), "/maps/c.dungeondraft_map");
+    session.set_trace_file(sketch.to_str().unwrap());
+    loaded(&session);
+    let before = workspace.settings().map("/maps/c.dungeondraft_map").unwrap().trace.unwrap();
+
+    let sides = macdraft_core::map::Sides { top: 6, bottom: 0, left: 5, right: 0 };
+    let text = session.resized(sides).unwrap();
+    let map = MapFile::from_bytes(text.as_bytes()).unwrap();
+    assert_eq!((map.world.width, map.world.height), (8, 8));
+    let state = workspace.settings().map("/maps/c.dungeondraft_map").unwrap();
+    let trace = state.trace.unwrap();
+    assert_eq!((trace.x, trace.y), (before.x + 5.0 * 256.0, before.y + 6.0 * 256.0));
+    assert_eq!(state.place, None, "the new map starts with the whole map");
+    assert!(session.resized(macdraft_core::map::Sides::default()).is_err(), "too small");
+}

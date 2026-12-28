@@ -37,6 +37,13 @@ impl TraceState {
         Self { stored, ..Self::default() }
     }
 
+    /// Moves the image with the elements of a resized map.
+    pub(crate) fn shift(&mut self, offset: Vec2) {
+        if let Some(stored) = &mut self.stored {
+            (stored.x, stored.y) = (stored.x + offset.x, stored.y + offset.y);
+        }
+    }
+
     pub(crate) fn stored(&self) -> Option<StoredTrace> {
         self.stored.clone()
     }

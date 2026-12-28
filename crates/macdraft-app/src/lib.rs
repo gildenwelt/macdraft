@@ -9,6 +9,7 @@ mod material;
 mod pattern;
 mod placing;
 mod prefab;
+mod resize;
 mod roof;
 mod save;
 mod scatter;

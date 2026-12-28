@@ -4,6 +4,7 @@ mod elements;
 mod new;
 mod place;
 mod read;
+mod resize;
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
@@ -14,6 +15,7 @@ pub use elements::*;
 pub use new::{CreationDate, NewMap, NEW_MAP_SIDES};
 pub use place::*;
 pub use read::{Issue, IssueKind};
+pub use resize::{resized, ResizeError, Sides, MAX_SIZE, MIN_SIZE};
 
 use crate::edit::Edit;
 use crate::json;

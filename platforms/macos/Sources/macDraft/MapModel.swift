@@ -400,6 +400,31 @@ final class MapModel: ObservableObject {
     }
 
     /// Opens the export dialog with what the window shows.
+    /// The sheet for changing the size of the map (REQ-041).
+    @Published var showsResize = false
+
+    /// Gives the map another size. The window then shows the new map. Returns why not, if not.
+    func resize(top: Int, bottom: Int, left: Int, right: Int) -> String? {
+        let content: MapContent
+        do {
+            content = try session.resized(
+                top: Int32(top), bottom: Int32(bottom), left: Int32(left), right: Int32(right))
+        } catch ResizeError.Size(let width, let height) {
+            return String(localized: "The new size \(Int(width)) × \(Int(height)) cells is not possible.")
+        } catch ResizeError.Map(let reason) {
+            return reason
+        } catch {
+            return error.localizedDescription
+        }
+        showsResize = false
+        // The sheet closes first; the window then gets a new model.
+        let document = self.document
+        DispatchQueue.main.async {
+            document?.replaceMap(with: content)
+        }
+        return nil
+    }
+
     func startExport() {
         guard !isChoosing else { return }
         draft = ExportDraft(info: info, status: status)

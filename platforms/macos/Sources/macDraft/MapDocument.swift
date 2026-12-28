@@ -140,6 +140,16 @@ final class MapDocument: NSDocument {
     // MARK: Menu
 
     @objc func exportImage(_ sender: Any?) { model?.startExport() }
+    @objc func changeMapSize(_ sender: Any?) { model?.showsResize = true }
+
+    /// The map with another size takes the place of the old one as a whole (REQ-041). As in the
+    /// original, the steps before cannot be taken back; Revert to Saved still can.
+    func replaceMap(with content: MapContent) {
+        self.content = content
+        undoManager?.removeAllActions()
+        showMap()
+        updateChangeCount(.changeDone)
+    }
     @objc func duplicateObjects(_ sender: Any?) { model?.edit { $0.duplicateChosen() } }
     @objc func mirrorObjects(_ sender: Any?) {
         if model?.isPlacing == true {
@@ -179,7 +189,7 @@ final class MapDocument: NSDocument {
         case #selector(duplicateObjects(_:)),
             #selector(bringToFront(_:)), #selector(sendToBack(_:)):
             return model.canEdit
-        case #selector(exportImage(_:)):
+        case #selector(exportImage(_:)), #selector(changeMapSize(_:)):
             return !model.isChoosing
         case #selector(toggleLibrary(_:)):
             mark(model.showsLibrary)

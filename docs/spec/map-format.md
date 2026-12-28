@@ -91,6 +91,13 @@ macDraft uses only `current_level`, the camera, the two palettes and `trace_imag
 | `embedded` | C | empty | Embedded images by name |
 | `levels` | C | – | Levels by index `"0"`, `"1"`, …; index 0 is the topmost list entry |
 
+How the original changes the size of a map (D):
+
+- It adds cells at the top, bottom, left and right, or takes them away; width and height stay between 8 and 128 cells.
+- Every element moves by the cells added on the left and at the top, times 256 units, and is kept even outside of the map.
+- Floor cells and their colours, terrain weights and the bitmaps of caves and materials are copied into grids of the new size at that shift; what lies outside is lost, new terrain samples belong to the first slot.
+- Afterwards its undo history is empty.
+
 An `embedded` entry (D) has `width`, `height`, `format` (`raw` = RGBA8 pixels, `png`; default `raw`) and `data` (Base64).
 Elements refer to it as `embedded://<name>`.
 

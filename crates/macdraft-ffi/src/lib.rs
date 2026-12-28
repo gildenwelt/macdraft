@@ -55,6 +55,21 @@ pub enum SaveError {
     Map { reason: String },
 }
 
+/// Why a map cannot get another size (REQ-041).
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum ResizeError {
+    #[error("the new size {width} × {height} is outside of the limits")]
+    Size { width: i64, height: i64 },
+    #[error("{reason}")]
+    Map { reason: String },
+}
+
+/// The sizes a map can get, in cells.
+#[uniffi::export]
+pub fn map_size_limits() -> Vec<i64> {
+    vec![macdraft_core::map::MIN_SIZE, macdraft_core::map::MAX_SIZE]
+}
+
 /// Whose tags the library uses (REQ-039).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum TagsMode {
@@ -2963,6 +2978,27 @@ impl MapSession {
     pub fn text(&self) -> Result<Vec<u8>, SaveError> {
         let text = self.session.text().map_err(|reason| SaveError::Map { reason })?;
         Ok(text.into_bytes())
+    }
+
+    /// The map with cells added on each side, negative numbers take cells away (REQ-041). This
+    /// window keeps showing the old map: the new one takes its place as a whole.
+    pub fn resized(
+        &self,
+        top: i32,
+        bottom: i32,
+        left: i32,
+        right: i32,
+    ) -> Result<Arc<MapContent>, ResizeError> {
+        let sides = macdraft_core::map::Sides { top, bottom, left, right };
+        let text = self.session.resized(sides).map_err(|error| match error {
+            macdraft_core::map::ResizeError::Size { width, height } => {
+                ResizeError::Size { width, height }
+            }
+            other => ResizeError::Map { reason: other.to_string() },
+        })?;
+        let map = MapFile::from_bytes(text.as_bytes())
+            .map_err(|error| ResizeError::Map { reason: error.to_string() })?;
+        Ok(Arc::new(MapContent { map: Arc::new(map) }))
     }
 
     /// The map has another file from now on.

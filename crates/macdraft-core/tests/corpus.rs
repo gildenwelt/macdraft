@@ -169,3 +169,59 @@ fn every_element_can_be_edited() {
     assert!(elements > 0, "nothing found");
     eprintln!("{elements} elements on {maps} maps edited");
 }
+
+/// Every map grows by two cells on each side and shrinks back: its grids are the same again, and
+/// its elements are where they were (REQ-041).
+#[test]
+#[ignore = "needs real files, run make test-corpus"]
+fn maps_change_their_size_and_back() {
+    use macdraft_core::map::{resized, Sides, MAX_SIZE};
+    let mut count = 0;
+    let mut failures = Vec::new();
+    for file in WalkDir::new(corpus("maps")).follow_links(true).sort_by_file_name() {
+        let file = file.unwrap().into_path();
+        if file.extension().is_none_or(|e| e != "dungeondraft_map") {
+            continue;
+        }
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        let Ok(map) = MapFile::from_bytes(&std::fs::read(&file).unwrap()) else { continue };
+        if i64::from(map.world.width.max(map.world.height)) + 4 > MAX_SIZE {
+            continue;
+        }
+        count += 1;
+        let read = |text: String| MapFile::from_bytes(text.as_bytes()).unwrap();
+        let grown = Sides { top: 2, bottom: 2, left: 2, right: 2 };
+        let shrunk = Sides { top: -2, bottom: -2, left: -2, right: -2 };
+        let big = match resized(&map, grown) {
+            Ok(text) => read(text),
+            Err(error) => {
+                failures.push(format!("{name}: {error}"));
+                continue;
+            }
+        };
+        if !big.issues.is_empty() {
+            failures.push(format!("{name}: {:?}", big.issues));
+        }
+        let again = read(resized(&big, shrunk).unwrap());
+        for (a, b) in map.world.levels.iter().zip(&again.world.levels) {
+            let terrain = |level: &macdraft_core::map::Level| {
+                level.terrain.as_ref().map(|terrain| terrain.weights.clone())
+            };
+            let cave = |level: &macdraft_core::map::Level| {
+                level.cave.as_ref().map(|cave| cave.bitmap.bytes().to_vec())
+            };
+            if a.tiles.cells != b.tiles.cells || terrain(a) != terrain(b) || cave(a) != cave(b) {
+                failures.push(format!("{name}: the grids of level {} differ", a.index));
+            }
+            for (x, y) in a.objects.iter().zip(&b.objects) {
+                if (x.placement.position - y.placement.position).length() > 0.5 {
+                    failures.push(format!("{name}: an object of level {} moved", a.index));
+                    break;
+                }
+            }
+        }
+    }
+    assert!(count > 0, "no maps found");
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    eprintln!("{count} maps resized");
+}

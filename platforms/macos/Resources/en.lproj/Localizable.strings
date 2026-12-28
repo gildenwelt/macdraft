@@ -442,3 +442,16 @@
 "Scale" = "Scale";
 "Show Trace Image" = "Show Trace Image";
 "Trace Image" = "Trace Image";
+
+/* Map size (REQ-041) */
+"Bottom" = "Bottom";
+"Cells are added on each side, negative numbers take them away; the map stays between %lld and %lld cells wide and high. Elements move along and are kept even outside of the map, while floors, terrain, caves and materials that are taken away are lost. The change cannot be undone; Revert to Saved brings the saved map back." = "Cells are added on each side, negative numbers take them away; the map stays between %lld and %lld cells wide and high. Elements move along and are kept even outside of the map, while floors, terrain, caves and materials that are taken away are lost. The change cannot be undone; Revert to Saved brings the saved map back.";
+"Change Map Size" = "Change Map Size";
+"Change Map Size…" = "Change Map Size…";
+"Change Size" = "Change Size";
+"Current Size" = "Current Size";
+"Left" = "Left";
+"New Size" = "New Size";
+"Right" = "Right";
+"The new size %lld × %lld cells is not possible." = "The new size %lld × %lld cells is not possible.";
+"Top" = "Top";
