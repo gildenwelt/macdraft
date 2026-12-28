@@ -4,12 +4,12 @@
 It serves tests, comparisons and the processing of whole collections.
 
 ```
-macdraft map export <map> --packs <folder> -o <image.png|image.webp>
+macdraft map export <map> --packs <folder> -o <image.png|image.jpg|image.webp>
     [--level N] [--ppi 256] [--crop X,Y,W,H] [--grid] [--quality 90 | --lossless] [--force]
     [--below N [--brightness 50] [--blur 0] [--opacity 100]] [--filter none|printer|sepia]
     [--no-light] [--no-light-below]
-macdraft map export <map> --packs <folder> --all-levels [--format png|webp] -o <folder>
-macdraft map export <map> --packs <folder> --vtt [--format png|webp] -o <map.dd2vtt>
+macdraft map export <map> --packs <folder> --all-levels [--format png|jpeg|webp] -o <folder>
+macdraft map export <map> --packs <folder> --vtt [--format png|jpeg|webp] -o <map.dd2vtt>
 ```
 
 ## Acceptance criteria

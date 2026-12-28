@@ -464,3 +464,23 @@
 "Not every virtual tabletop reads WebP inside a Universal VTT file." = "Not every virtual tabletop reads WebP inside a Universal VTT file.";
 "The file holds the image together with the walls, doors and lights of the level, for virtual tabletops." = "The file holds the image together with the walls, doors and lights of the level, for virtual tabletops.";
 "Universal VTT (.dd2vtt)" = "Universal VTT (.dd2vtt)";
+
+/* JPEG export (REQ-043) */
+"JPEG" = "JPEG";
+"Too large for JPEG. At most %lld pixels per cell are possible." = "Too large for JPEG. At most %lld pixels per cell are possible.";
+
+/* Map wizard (REQ-044) */
+"Boundary: %lld cells" = "Boundary: %lld cells";
+"Cave" = "Cave";
+"Choose a floor below." = "Choose a floor below.";
+"Complexity" = "Complexity";
+"Density" = "Density";
+"Design" = "Design";
+"Dungeon" = "Dungeon";
+"Finish" = "Finish";
+"Floor" = "Floor";
+"Generate" = "Generate";
+"Generate replaces the floors, the walls of buildings and the cave of the level; everything else stays. Each result can be undone." = "Generate replaces the floors, the walls of buildings and the cave of the level; everything else stays. Each result can be undone.";
+"Map Wizard" = "Map Wizard";
+"Map Wizard…" = "Map Wizard…";
+"Rolls a dungeon or a cave for the new map." = "Rolls a dungeon or a cave for the new map.";

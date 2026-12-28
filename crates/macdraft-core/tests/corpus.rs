@@ -225,3 +225,59 @@ fn maps_change_their_size_and_back() {
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
     eprintln!("{count} maps resized");
 }
+
+#[test]
+#[ignore = "needs real files, run make test-corpus"]
+fn the_map_wizard_works_on_every_level() {
+    use macdraft_core::edit::{generate, BuildingStyle};
+    use macdraft_core::generate::{Design, Wizard};
+    use macdraft_core::texture::TextureRef;
+    use macdraft_core::variant::Color;
+    let style = BuildingStyle {
+        tileset: TextureRef::new("res://textures/tilesets/smart/stone.png"),
+        floor_color: Color::WHITE,
+        wall: Some(TextureRef::new("res://textures/walls/stone.png")),
+        wall_color: Color::WHITE,
+        bevel: true,
+    };
+    let (mut count, mut failures) = (0, Vec::new());
+    for file in WalkDir::new(corpus("maps")).follow_links(true).sort_by_file_name() {
+        let file = file.unwrap().into_path();
+        if file.extension().is_none_or(|e| e != "dungeondraft_map") {
+            continue;
+        }
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        let Ok(map) = MapFile::from_bytes(&std::fs::read(&file).unwrap()) else { continue };
+        let text = map.to_text();
+        for (seed, level) in map.world.levels.iter().enumerate() {
+            for design in [Design::Dungeon, Design::Cave] {
+                let wizard = Wizard {
+                    design,
+                    boundary: 1,
+                    complexity: 0.5,
+                    density: 0.5,
+                    seed: seed as u64,
+                };
+                let Some(edit) = generate(&map, level.index, &Library::default(), &wizard, &style)
+                else {
+                    failures.push(format!("{name}, level {}: {design:?} failed", level.index));
+                    continue;
+                };
+                let mut changed = map.clone();
+                assert!(changed.apply(&edit), "{name}");
+                let again = MapFile::from_bytes(changed.to_checked_text().unwrap().as_bytes());
+                if again.map_or(true, |again| again.issues.len() > map.issues.len()) {
+                    failures.push(format!("{name}, level {}: {design:?} reads badly", level.index));
+                }
+                assert!(changed.apply(&edit.opposite()), "{name}");
+                if changed.to_text() != text {
+                    failures.push(format!("{name}, level {}: {design:?} not undone", level.index));
+                }
+                count += 1;
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+    assert!(count > 0, "no maps found");
+    eprintln!("{count} floor plans generated");
+}

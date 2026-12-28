@@ -89,6 +89,8 @@ It is built in steps:
 - **M6m Trace image:** lay a picture over the map, move, scale, fade and hide it, never export it: REQ-040.
 - **M6n Map size:** add or take away cells on every side, with elements and grids moving along: REQ-041.
 - **M6o Universal VTT:** export levels as `.dd2vtt` files with walls, doors and lights, PNG or WebP inside: REQ-042.
+- **M6p JPEG:** export images as JPEG with a quality, also inside Universal VTT files: REQ-043.
+- **M6q Map wizard:** roll a dungeon or a cave for a level, from the New dialog or the menu: REQ-044.
 
 ## Feature coverage
 

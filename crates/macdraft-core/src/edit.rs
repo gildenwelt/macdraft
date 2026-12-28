@@ -3,6 +3,7 @@
 
 mod building;
 mod cave;
+mod generate;
 mod light;
 mod material;
 mod pattern;
@@ -32,6 +33,7 @@ pub use building::{
     FLOOR_CELL,
 };
 pub use cave::{cave_brush_radius, CaveStroke, CAVE_CELL, CAVE_GREY, CAVE_SIZES};
+pub use generate::generate;
 pub use light::{NewLight, LIGHT_INTENSITIES, LIGHT_RANGES, LIGHT_SHAPES};
 pub use material::{
     material_brush_radius, material_smooth, used_materials, MaterialStroke, MATERIAL_SIZES,

@@ -101,6 +101,12 @@ fn maps_are_checked_and_exported() {
     let ExportCheck::TooLargeForWebp { highest } = check(webp(), 16_000) else { panic!() };
     assert!(matches!(check(webp(), highest), ExportCheck::Possible { .. }));
     assert!(matches!(check(webp(), highest + 1), ExportCheck::TooLargeForWebp { .. }));
+    let jpeg = || ImageFormat::Jpeg { quality: 90 };
+    // Larger than JPEG allows, smaller than any image may be.
+    let ppi = 70_000 / info.width.max(info.height);
+    let ExportCheck::TooLargeForJpeg { highest } = check(jpeg(), ppi) else { panic!() };
+    assert!(matches!(check(jpeg(), highest), ExportCheck::Possible { .. }));
+    assert!(matches!(check(jpeg(), highest + 1), ExportCheck::TooLargeForJpeg { .. }));
     assert!(matches!(check(ImageFormat::Png, 0), ExportCheck::InvalidArea));
 
     let export = start(settings(ImageFormat::Png, 16)).unwrap();

@@ -68,4 +68,5 @@ macDraft closes these outlines with their first point.
 ## 6. Image
 
 The original always embeds a PNG file.
-macDraft also allows WebP ([DEC-051](../decisions/051-universal-vtt-with-webp-and-per-level.md)); readers that only expect PNG cannot show it.
+macDraft also allows WebP ([DEC-051](../decisions/051-universal-vtt-with-webp-and-per-level.md)) and JPEG (REQ-043); readers that only expect PNG cannot show them.
+Readers recognise the format by its first bytes: `\x89PNG`, `RIFF`, or the JFIF header `FF D8 FF E0`.

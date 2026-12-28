@@ -132,10 +132,12 @@ fn every_level_becomes_a_universal_vtt_file() {
     let files = std::fs::read_dir(root.join("maps")).unwrap().map(|file| file.unwrap().path());
     let maps = files.filter(|file| file.extension().is_some_and(|e| e == "dungeondraft_map"));
     let (mut count, mut lines) = (0, 0);
-    for file in maps {
+    for (number, file) in maps.enumerate() {
         let map = Arc::new(MapFile::open(&file).unwrap());
         let area = Area { x: 0, y: 0, width: map.world.width, height: map.world.height };
-        let options = ExportOptions { format: Format::Webp(50), ppi: 8, area, overwrite: true };
+        // Both smaller formats, one map after the other.
+        let format = if number % 2 == 0 { Format::Webp(50) } else { Format::Jpeg(50) };
+        let options = ExportOptions { format, ppi: 8, area, overwrite: true };
         let session = Session::new(&workspace, map.clone(), None, || ());
         let levels = map.world.levels.iter().map(|level| LevelExport {
             level: level.index,

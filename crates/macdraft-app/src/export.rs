@@ -24,7 +24,7 @@ use crate::{output, Outcome};
 #[derive(Args)]
 pub struct Arguments {
     map: PathBuf,
-    /// Image file to write, with the extension png or webp, or dd2vtt with --vtt. With
+    /// Image file to write, with the extension png, jpg, jpeg or webp, or dd2vtt with --vtt. With
     /// --all-levels an existing folder
     #[arg(short, long)]
     output: PathBuf,
@@ -76,7 +76,7 @@ pub struct Arguments {
     /// Draw the grid
     #[arg(long)]
     grid: bool,
-    /// Quality of a WebP file
+    /// Quality of a JPEG or WebP file
     #[arg(long, default_value_t = 90, value_parser = clap::value_parser!(u8).range(1..=100))]
     quality: u8,
     /// Write a WebP file without loss
@@ -93,6 +93,7 @@ pub struct Arguments {
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum FileType {
     Png,
+    Jpeg,
     Webp,
 }
 
@@ -155,15 +156,19 @@ pub fn run(arguments: &Arguments, json: bool) -> Outcome {
             return Err("--format is only for --all-levels or --vtt".into());
         }
         Some(FileType::Webp) => "webp".into(),
+        Some(FileType::Jpeg) => "jpg".into(),
         None | Some(FileType::Png) if arguments.all_levels || arguments.vtt => "png".into(),
         _ => output,
     };
     let format = match extension.to_str() {
-        Some("png") if arguments.lossless => return Err("--lossless is only for WebP".into()),
+        Some("png" | "jpg" | "jpeg") if arguments.lossless => {
+            return Err("--lossless is only for WebP".into());
+        }
         Some("png") => Format::Png,
+        Some("jpg" | "jpeg") => Format::Jpeg(arguments.quality),
         Some("webp") if arguments.lossless => Format::WebpLossless,
         Some("webp") => Format::Webp(arguments.quality),
-        _ => return Err("the output file must end in .png or .webp".into()),
+        _ => return Err("the output file must end in .png, .jpg, .jpeg or .webp".into()),
     };
     let map = Arc::new(MapFile::open(&arguments.map).map_err(|e| e.to_string())?);
     let (levels, files) = if arguments.all_levels {

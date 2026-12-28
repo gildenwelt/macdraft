@@ -113,7 +113,9 @@ struct MapWindow: View {
         }
         .inspector(isPresented: $model.showsInspector) {
             Group {
-                if model.showsSelection {
+                if model.showsWizard {
+                    MapWizardPanel(model: model)
+                } else if model.showsSelection {
                     SelectionInspector(model: model)
                 } else if model.showsLibrary {
                     ObjectLibrary(model: model)

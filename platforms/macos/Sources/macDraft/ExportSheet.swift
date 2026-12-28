@@ -3,7 +3,7 @@ import MacDraftCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Chooses what is exported and how (REQ-008, REQ-009, REQ-015, REQ-042).
+/// Chooses what is exported and how (REQ-008, REQ-009, REQ-015, REQ-042, REQ-043).
 @MainActor
 struct ExportSheet: View {
     @ObservedObject var model: MapModel
@@ -13,21 +13,22 @@ struct ExportSheet: View {
     @State private var defaults: ExportDefaults
 
     private static let presets: [UInt32] = [256, 128, 300, 70, 54, 80]
-    private static let (png, webp) = ("png", "webp")
+    private static let (png, jpeg, webp) = ("png", "jpeg", "webp")
 
     init(model: MapModel, name: String) {
         self.model = model
         self.name = name
         var defaults = PackLibrary.shared.core.exportDefaults()
-        if defaults.format != Self.webp {
+        if ![Self.webp, Self.jpeg].contains(defaults.format) {
             defaults.format = Self.png
         }
         _defaults = State(initialValue: defaults)
     }
 
     private var isWebp: Bool { defaults.format == Self.webp }
+    private var isJpeg: Bool { defaults.format == Self.jpeg }
     private var isVtt: Bool { defaults.universalVtt }
-    private var fileExtension: String { isVtt ? "dd2vtt" : defaults.format }
+    private var fileExtension: String { isVtt ? "dd2vtt" : isJpeg ? "jpg" : defaults.format }
     private var formatName: LocalizedStringKey { isVtt ? "Image Format" : "Format" }
 
     var body: some View {
@@ -156,11 +157,17 @@ struct ExportSheet: View {
         }
         Picker(formatName, selection: $defaults.format) {
             Text(verbatim: "PNG").tag(Self.png)
+            Text(verbatim: "JPEG").tag(Self.jpeg)
             Text(verbatim: "WebP").tag(Self.webp)
         }
         if isVtt && isWebp {
             Text("Not every virtual tabletop reads WebP inside a Universal VTT file.")
                 .font(.caption).foregroundStyle(.secondary)
+        }
+        if isJpeg {
+            Slider(value: quality, in: 1...100) {
+                Text("Quality: \(Int(defaults.quality))")
+            }
         }
         if isWebp {
             Toggle("Lossless", isOn: $defaults.lossless)
@@ -188,6 +195,14 @@ struct ExportSheet: View {
             HStack {
                 Label(
                     "Too large for WebP. At most \(Int(highest)) pixels per cell are possible.",
+                    systemImage: "exclamationmark.triangle")
+                Spacer()
+                Button("Use \(Int(highest))") { defaults.ppi = highest }
+            }
+        case .tooLargeForJpeg(let highest):
+            HStack {
+                Label(
+                    "Too large for JPEG. At most \(Int(highest)) pixels per cell are possible.",
                     systemImage: "exclamationmark.triangle")
                 Spacer()
                 Button("Use \(Int(highest))") { defaults.ppi = highest }
@@ -234,7 +249,9 @@ struct ExportSheet: View {
 
     private var settings: ExportSettings {
         let format: ImageFormat =
-            isWebp ? .webp(quality: defaults.lossless ? nil : defaults.quality) : .png
+            isWebp
+            ? .webp(quality: defaults.lossless ? nil : defaults.quality)
+            : isJpeg ? .jpeg(quality: defaults.quality) : .png
         let whole = MapArea(x: 0, y: 0, width: model.info.width, height: model.info.height)
         return ExportSettings(
             composition: model.draft.composition, grid: model.draft.grid, format: format,
@@ -262,7 +279,7 @@ struct ExportSheet: View {
     private func chooseFile() -> URL? {
         let panel = NSSavePanel()
         let vtt = UTType(filenameExtension: "dd2vtt", conformingTo: .json) ?? .json
-        panel.allowedContentTypes = [isVtt ? vtt : isWebp ? .webP : .png]
+        panel.allowedContentTypes = [isVtt ? vtt : isWebp ? .webP : isJpeg ? .jpeg : .png]
         panel.canCreateDirectories = true
         let suffix = model.info.levels.count > 1 ? " – " + title(of: model.draft.level) : ""
         panel.nameFieldStringValue = (name + suffix).replacingOccurrences(of: "/", with: "-")

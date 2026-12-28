@@ -70,6 +70,19 @@ pub fn map_size_limits() -> Vec<i64> {
     vec![macdraft_core::map::MIN_SIZE, macdraft_core::map::MAX_SIZE]
 }
 
+/// The largest boundary of the map wizard, in cells (REQ-044).
+#[uniffi::export]
+pub fn wizard_boundary_limit() -> u32 {
+    *macdraft_core::generate::BOUNDARIES.end()
+}
+
+/// What the map wizard rolls (REQ-044).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum MapDesign {
+    Dungeon,
+    Cave,
+}
+
 /// Whose tags the library uses (REQ-039).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum TagsMode {
@@ -1152,6 +1165,10 @@ pub enum ImageFormat {
     Webp {
         quality: Option<u8>,
     },
+    /// Quality from 1 to 100 (REQ-043).
+    Jpeg {
+        quality: u8,
+    },
 }
 
 /// Part of a map in cells.
@@ -1194,7 +1211,7 @@ pub struct PackFolder {
 /// What the export dialog starts with.
 #[derive(Clone, PartialEq, Debug, uniffi::Record)]
 pub struct ExportDefaults {
-    /// `png` or `webp`.
+    /// `png`, `jpeg` or `webp`.
     pub format: String,
     pub ppi: u32,
     pub quality: u8,
@@ -1223,6 +1240,8 @@ pub struct NewMapChoice {
     /// Covers the map in brush 1.
     pub terrain: Option<String>,
     pub templates: Vec<SizeTemplate>,
+    /// Opens the map wizard for the new map (REQ-044).
+    pub map_wizard: bool,
 }
 
 /// Local time when a map is created.
@@ -1269,6 +1288,10 @@ pub enum ExportCheck {
     },
     /// `highest` is the largest possible PPI.
     TooLargeForWebp {
+        highest: u32,
+    },
+    /// `highest` is the largest possible PPI.
+    TooLargeForJpeg {
         highest: u32,
     },
     TooLarge,
@@ -1525,6 +1548,7 @@ impl Core {
             templates: templates
                 .map(|t| SizeTemplate { name: t.name, width: t.width, height: t.height })
                 .collect(),
+            map_wizard: defaults.map_wizard,
         }
     }
 
@@ -1544,6 +1568,7 @@ impl Core {
                     height: t.height,
                 })
                 .collect(),
+            map_wizard: choice.map_wizard,
         };
         self.workspace.settings().set_new_map(defaults);
     }
@@ -1953,9 +1978,14 @@ impl MapSession {
             Err(ExportError::TooLargeForWebp { highest }) if highest > 0 => {
                 ExportCheck::TooLargeForWebp { highest }
             }
-            Err(ExportError::TooLarge | ExportError::TooLargeForWebp { .. }) => {
-                ExportCheck::TooLarge
+            Err(ExportError::TooLargeForJpeg { highest }) if highest > 0 => {
+                ExportCheck::TooLargeForJpeg { highest }
             }
+            Err(
+                ExportError::TooLarge
+                | ExportError::TooLargeForWebp { .. }
+                | ExportError::TooLargeForJpeg { .. },
+            ) => ExportCheck::TooLarge,
             Err(_) => ExportCheck::InvalidArea,
         }
     }
@@ -2986,6 +3016,25 @@ impl MapSession {
         Ok(text.into_bytes())
     }
 
+    /// Replaces the floors, walls of buildings and cave of the shown level with a floor plan of the
+    /// map wizard (REQ-044). One step to take back. Returns whether the map has changed.
+    pub fn generate(
+        &self,
+        design: MapDesign,
+        boundary: u32,
+        complexity: f64,
+        density: f64,
+        tileset: String,
+        wall: Option<String>,
+    ) -> bool {
+        let design = match design {
+            MapDesign::Dungeon => macdraft_core::generate::Design::Dungeon,
+            MapDesign::Cave => macdraft_core::generate::Design::Cave,
+        };
+        let (tileset, wall) = (TextureRef::new(tileset), wall.map(TextureRef::new));
+        self.session.generate(design, boundary, complexity, density, tileset, wall)
+    }
+
     /// The map with cells added on each side, negative numbers take cells away (REQ-041). This
     /// window keeps showing the old map: the new one takes its place as a whole.
     pub fn resized(
@@ -3020,6 +3069,7 @@ fn options(settings: &ExportSettings) -> ExportOptions {
             ImageFormat::Png => Format::Png,
             ImageFormat::Webp { quality: None } => Format::WebpLossless,
             ImageFormat::Webp { quality: Some(quality) } => Format::Webp(quality),
+            ImageFormat::Jpeg { quality } => Format::Jpeg(quality),
         },
         ppi,
         area: area.into(),

@@ -464,3 +464,23 @@
 "Not every virtual tabletop reads WebP inside a Universal VTT file." = "Nicht jeder virtuelle Spieltisch liest WebP in einer Universal-VTT-Datei.";
 "The file holds the image together with the walls, doors and lights of the level, for virtual tabletops." = "Die Datei enthält das Bild zusammen mit den Wänden, Türen und Lichtern der Ebene, für virtuelle Spieltische.";
 "Universal VTT (.dd2vtt)" = "Universal VTT (.dd2vtt)";
+
+/* JPEG export (REQ-043) */
+"JPEG" = "JPEG";
+"Too large for JPEG. At most %lld pixels per cell are possible." = "Zu groß für JPEG. Höchstens %lld Pixel pro Feld sind möglich.";
+
+/* Map wizard (REQ-044) */
+"Boundary: %lld cells" = "Rand: %lld Felder";
+"Cave" = "Höhle";
+"Choose a floor below." = "Wähle unten einen Boden.";
+"Complexity" = "Komplexität";
+"Density" = "Dichte";
+"Design" = "Bauart";
+"Dungeon" = "Verlies";
+"Finish" = "Fertig";
+"Floor" = "Boden";
+"Generate" = "Generieren";
+"Generate replaces the floors, the walls of buildings and the cave of the level; everything else stays. Each result can be undone." = "Generieren ersetzt die Böden, die Gebäudewände und die Höhle der Ebene; alles andere bleibt. Jedes Ergebnis lässt sich rückgängig machen.";
+"Map Wizard" = "Karten-Assistent";
+"Map Wizard…" = "Karten-Assistent …";
+"Rolls a dungeon or a cave for the new map." = "Würfelt ein Verlies oder eine Höhle für die neue Karte.";

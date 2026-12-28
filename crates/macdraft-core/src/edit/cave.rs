@@ -215,6 +215,23 @@ impl Editor<'_> {
         Edit { changes }
     }
 
+    /// Replaces the cave of the level, without entrances, as the map wizard does (REQ-044).
+    pub(super) fn replace_cave(&self, grid: &BitGrid) -> Edit {
+        if self.document.get("cave").is_some() && self.level.cave.is_none() {
+            return Edit::default();
+        }
+        let Some(mut fields) = self.cave_fields() else { return Edit::default() };
+        let empty = vec![0; grid.bytes().len()];
+        fields.insert("bitmap".into(), variant::bytes_to_text(grid.bytes()).into());
+        fields.insert("entrance_bitmap".into(), variant::bytes_to_text(&empty).into());
+        let offsets = self.map.world.distortion.as_ref().and_then(Offsets::new);
+        let Some(mut changes) = self.reclip_walls(&cave_areas_of(grid, offsets.as_ref())) else {
+            return Edit::default();
+        };
+        changes.extend(self.cave_change(fields));
+        Edit { changes }
+    }
+
     /// Gives the cave of the level another texture or other colours.
     pub fn set_cave_look(
         &self,

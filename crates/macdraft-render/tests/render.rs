@@ -737,6 +737,30 @@ fn image_files() {
         options.format = Format::Webp(90);
         export(renderer, &options, &path, &mut go_on).unwrap();
         assert_eq!(image::image_dimensions(&path).unwrap(), (192, 128));
+
+        // JPEG has a JFIF header, which tabletops look for, and loses little at quality 95.
+        options.format = Format::Jpeg(95);
+        let path = folder.path().join("a.jpg");
+        export(renderer, &options, &path, &mut go_on).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        assert_eq!(bytes[..4], [0xFF, 0xD8, 0xFF, 0xE0]);
+        assert_eq!(&bytes[6..11], b"JFIF\0");
+        assert_eq!(bytes[13..18], [1, 0, 64, 0, 64], "64 dots per inch");
+        let jpeg = image::open(&path).unwrap().to_rgb8();
+        assert_eq!(jpeg.dimensions(), (192, 128));
+        let difference: u64 = jpeg
+            .pixels()
+            .zip(expected.pixels())
+            .flat_map(|(a, b)| {
+                (0..3).map(move |i| {
+                    // Transparent pixels become black.
+                    let wanted = u16::from(b[i]) * u16::from(b[3]) / 255;
+                    u64::from(u16::from(a[i]).abs_diff(wanted))
+                })
+            })
+            .sum();
+        let mean = difference as f64 / (192.0 * 128.0 * 3.0);
+        assert!(mean < 4.0, "mean difference {mean}");
     });
 }
 
@@ -769,6 +793,9 @@ fn impossible_sizes_are_refused() {
     assert_eq!(size(Format::Png, 256, 90).unwrap(), (23040, 256));
     let too_large = size(Format::Webp(90), 256, 90);
     assert!(matches!(too_large, Err(ExportError::TooLargeForWebp { highest: 182 })));
+    assert_eq!(size(Format::Jpeg(90), 256, 90).unwrap(), (23040, 256));
+    let too_large = size(Format::Jpeg(90), 1024, 90);
+    assert!(matches!(too_large, Err(ExportError::TooLargeForJpeg { highest: 728 })));
     assert!(matches!(size(Format::Png, 256, 91), Err(ExportError::Area)));
     assert!(matches!(size(Format::Png, 256, 0), Err(ExportError::Area)));
     assert!(matches!(size(Format::Png, u32::MAX, 90), Err(ExportError::TooLarge)));

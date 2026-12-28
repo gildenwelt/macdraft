@@ -5,6 +5,8 @@ use std::io::{BufWriter, Write};
 use std::ops::ControlFlow;
 use std::path::Path;
 
+use image::codecs::jpeg::{JpegEncoder, PixelDensity};
+use image::ExtendedColorType;
 use macdraft_core::scene::CELL;
 use macdraft_core::variant::Vec2;
 use tempfile::NamedTempFile;
@@ -13,6 +15,8 @@ use crate::renderer::{RenderError, Renderer};
 
 /// Largest side of a WebP file.
 const WEBP_MAX: u32 = 16383;
+/// Largest side of a JPEG file.
+const JPEG_MAX: u32 = 65535;
 /// Larger images are certainly a mistake.
 const PNG_MAX: u32 = 1 << 18;
 
@@ -22,6 +26,8 @@ pub enum Format {
     WebpLossless,
     /// Quality from 1 to 100.
     Webp(u8),
+    /// Quality from 1 to 100 (REQ-043).
+    Jpeg(u8),
 }
 
 /// Part of a map, in cells.
@@ -53,6 +59,12 @@ pub enum ExportError {
         "WebP allows at most {WEBP_MAX} pixels per side, the highest possible PPI is {highest}"
     )]
     TooLargeForWebp { highest: u32 },
+    #[error(
+        "JPEG allows at most {JPEG_MAX} pixels per side, the highest possible PPI is {highest}"
+    )]
+    TooLargeForJpeg { highest: u32 },
+    #[error("the JPEG file cannot be created: {0}")]
+    Jpeg(String),
     #[error("the image is too large")]
     TooLarge,
     #[error("the file already exists")]
@@ -88,8 +100,17 @@ impl ExportOptions {
         let (Some(wide), Some(high)) = (side(width), side(height)) else {
             return Err(ExportError::TooLarge);
         };
-        if self.format != Format::Png && wide.max(high) > WEBP_MAX {
-            return Err(ExportError::TooLargeForWebp { highest: WEBP_MAX / width.max(height) });
+        let side = wide.max(high);
+        match self.format {
+            Format::Png => {}
+            Format::Jpeg(_) if side > JPEG_MAX => {
+                return Err(ExportError::TooLargeForJpeg { highest: JPEG_MAX / width.max(height) });
+            }
+            Format::Jpeg(_) => {}
+            Format::Webp(_) | Format::WebpLossless if side > WEBP_MAX => {
+                return Err(ExportError::TooLargeForWebp { highest: WEBP_MAX / width.max(height) });
+            }
+            Format::Webp(_) | Format::WebpLossless => {}
         }
         Ok((wide, high))
     }
@@ -185,6 +206,25 @@ fn encode(
             writer.finish()?;
             image.finish()?;
             out.flush()?;
+        }
+        Format::Jpeg(quality) => {
+            // Without alpha: what is transparent becomes black, like a premultiplied image
+            // (DEC-052). The encoder needs the complete image.
+            let mut image = Vec::with_capacity(width as usize * height as usize * 3);
+            draw(renderer, options, (width, height), progress, |rows| {
+                image.extend(rows.chunks_exact(4).flat_map(|pixel| {
+                    let alpha = u16::from(pixel[3]);
+                    let channel = |value: u8| ((u16::from(value) * alpha + 127) / 255) as u8;
+                    [channel(pixel[0]), channel(pixel[1]), channel(pixel[2])]
+                }));
+                Ok(())
+            })?;
+            let mut encoder = JpegEncoder::new_with_quality(file, quality.clamp(1, 100));
+            // One cell is one inch.
+            let dots = u16::try_from(options.ppi).unwrap_or(u16::MAX);
+            encoder.set_pixel_density(PixelDensity::dpi(dots));
+            let jpeg = |error: image::ImageError| ExportError::Jpeg(error.to_string());
+            encoder.encode(&image, width, height, ExtendedColorType::Rgb8).map_err(jpeg)?;
         }
         Format::Webp(_) | Format::WebpLossless => {
             // The encoder needs the complete image.

@@ -325,6 +325,25 @@ fn exports_run_in_the_background() {
     command.output().unwrap();
     assert!(image == fs::read(file("c.png")).unwrap());
 
+    // JPEG, from the window and from the command line.
+    let jpeg = file("d.jpg");
+    let info = session.info();
+    let area = Area { x: 0, y: 0, width: info.width, height: info.height };
+    let options = ExportOptions { format: Format::Jpeg(70), ppi: 40, area, overwrite: false };
+    let Status { level, composition, .. } = session.status();
+    let levels = vec![LevelExport { level: level.unwrap(), below: None, file: jpeg.clone() }];
+    let request = ExportRequest { levels, composition, grid: false, options, universal_vtt: false };
+    let job = session.export(request, || ()).unwrap();
+    job.wait();
+    assert_eq!(job.state(), ExportState::Finished);
+    let pixels = macdraft_render::decode_picture(&fs::read(&jpeg).unwrap()).unwrap();
+    assert_eq!((pixels.width, pixels.height), (info.width * 40, info.height * 40));
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_macdraft"));
+    command.args(["map", "export", "--ppi", "40", "--quality", "70", "--packs"]);
+    command.arg(folder.path()).arg(file("map.dungeondraft_map")).arg("-o").arg(file("e.jpeg"));
+    command.output().unwrap();
+    assert!(fs::read(&jpeg).unwrap() == fs::read(file("e.jpeg")).unwrap());
+
     let again = export(&session, file("a.png"), 40);
     again.wait();
     assert!(matches!(again.state(), ExportState::Failed(_)), "the file exists");
@@ -381,6 +400,8 @@ fn a_universal_vtt_file_holds_the_image_and_the_walls() {
     assert_eq!(vtt["lights"].as_array().unwrap().len(), 1);
     let (_, _, webp) = read(Format::WebpLossless, "b.dd2vtt");
     assert!(webp.starts_with(b"RIFF"));
+    let (_, _, jpeg) = read(Format::Jpeg(80), "d.dd2vtt");
+    assert!(jpeg.starts_with(&[0xFF, 0xD8, 0xFF, 0xE0]), "JFIF, as tabletops expect");
     let names: Vec<_> =
         fs::read_dir(folder.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
     assert!(!names.iter().any(|n| n.to_string_lossy().starts_with(".macdraft-")), "{names:?}");
@@ -813,6 +834,37 @@ fn red_at(session: &Session, picture: &Arc<Mutex<Picture>>, expected: &[(usize, 
 
 fn at(x: f64, y: f64) -> Vec2 {
     Vec2::new(x, y)
+}
+
+#[test]
+fn the_map_wizard_rolls_one_step_at_a_time() {
+    use macdraft_core::generate::{Design, Wizard};
+    let workspace = workspace();
+    let (_folder, folders) = pack_folder();
+    search(&workspace, &folders, Vec::new());
+    // Large enough for rooms.
+    let small = MapFile::from_bytes(fixtures::sample_map().to_string().as_bytes()).unwrap();
+    let sides = macdraft_core::map::Sides { top: 8, bottom: 8, left: 8, right: 8 };
+    let large = macdraft_core::map::resized(&small, sides).unwrap();
+    let session = open(&workspace, &serde_json::from_str(&large).unwrap());
+    let original = session.text().unwrap();
+    let tileset = TextureRef::new(fixtures::texture("tilesets/smart/wood.png"));
+    let wall = Some(TextureRef::new(fixtures::texture("walls/brick.png")));
+    let wizard =
+        Wizard { design: Design::Cave, boundary: 0, complexity: 0.5, density: 0.5, seed: 2 };
+    assert!(session.generate_with(wizard, tileset.clone(), wall.clone()));
+    let cave = session.text().unwrap();
+    assert_ne!(cave, original);
+    let floors = |text: String| {
+        MapFile::from_bytes(text.as_bytes()).unwrap().world.levels[0].shapes.polygons.len()
+    };
+    assert_eq!(floors(cave.clone()), 0);
+    assert!(session.generate(Design::Dungeon, 0, 0.5, 0.5, tileset, wall));
+    assert!(floors(session.text().unwrap()) > 0);
+    assert!(session.undo());
+    assert_eq!(session.text().unwrap(), cave);
+    assert!(session.undo());
+    assert_eq!(session.text().unwrap(), original);
 }
 
 #[test]

@@ -39,6 +39,7 @@ final class MapModel: ObservableObject {
             if showsMissing {
                 showsSelection = false
                 showsLibrary = false
+                showsWizard = false
             } else {
                 cancelReplacing()
             }
@@ -50,6 +51,7 @@ final class MapModel: ObservableObject {
             if showsSelection {
                 showsMissing = false
                 showsLibrary = false
+                showsWizard = false
             }
             rememberSidebar()
             markLights()
@@ -61,12 +63,23 @@ final class MapModel: ObservableObject {
             if showsLibrary {
                 showsMissing = false
                 showsSelection = false
+                showsWizard = false
             } else {
                 stopPlacing()
                 stopPainting()
             }
             rememberSidebar()
             markLights()
+        }
+    }
+    /// The map wizard next to the map (REQ-044).
+    @Published var showsWizard = false {
+        didSet {
+            if showsWizard {
+                showsMissing = false
+                showsSelection = false
+                showsLibrary = false
+            }
         }
     }
     /// Texts are chosen in the library: a click on the map writes one (REQ-028).
@@ -359,12 +372,13 @@ final class MapModel: ObservableObject {
     }
 
     var showsInspector: Bool {
-        get { showsMissing || showsSelection || showsLibrary }
+        get { showsMissing || showsSelection || showsLibrary || showsWizard }
         set {
             if !newValue {
                 showsMissing = false
                 showsSelection = false
                 showsLibrary = false
+                showsWizard = false
             }
         }
     }

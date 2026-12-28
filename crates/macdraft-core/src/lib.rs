@@ -2,6 +2,7 @@
 
 pub mod browse;
 pub mod edit;
+pub mod generate;
 pub mod geometry;
 pub mod json;
 pub mod library;

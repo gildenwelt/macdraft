@@ -50,7 +50,7 @@ pub struct PackFolder {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ExportDefaults {
-    /// `png` or `webp`.
+    /// `png`, `jpeg` or `webp`.
     pub format: String,
     pub ppi: u32,
     pub quality: u8,
@@ -85,6 +85,8 @@ pub struct NewMapDefaults {
     pub terrain: Option<TextureRef>,
     /// The user's own sizes, besides the fixed ones.
     pub templates: Vec<SizeTemplate>,
+    /// Open the map wizard for the new map (REQ-044).
+    pub map_wizard: bool,
 }
 
 impl Default for NewMapDefaults {
@@ -97,6 +99,7 @@ impl Default for NewMapDefaults {
             building_wear: true,
             terrain: None,
             templates: Vec::new(),
+            map_wizard: false,
         }
     }
 }
@@ -1131,6 +1134,7 @@ mod tests {
             object_shadow: false,
             terrain: Some(object(7)),
             templates: vec![template],
+            map_wizard: true,
             ..NewMapDefaults::default()
         };
         settings.set_new_map(new_map.clone());

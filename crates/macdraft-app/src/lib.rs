@@ -5,6 +5,7 @@ mod cave;
 mod editing;
 mod export_job;
 mod file_names;
+mod generate;
 mod material;
 mod pattern;
 mod placing;
