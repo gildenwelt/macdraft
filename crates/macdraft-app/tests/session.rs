@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use macdraft_app::{
     back_up, backup_file, Brush, BuildingShape, ExportJob, ExportRequest, ExportState, Grip, Kind,
-    LevelExport, Output, PatternShape, Phase, RoofMode, RoofType, Scope, Session, Settings, Status,
-    WaterShape, Workspace,
+    LevelExport, Output, PackFolder, PatternShape, Phase, PrefabProblem, PrefabShelf, RoofMode,
+    RoofType, Scope, Session, Settings, Status, WaterShape, Workspace,
 };
 use macdraft_core::edit::{LineStyle, PortalProperty, Property, RoofShading, TerrainSwitch};
 use macdraft_core::edit::{Order, WaterStyle, LIGHT_SHAPES};
@@ -696,6 +696,13 @@ fn missing_textures_can_be_replaced() {
 /// A map of 3 x 2 cells with two red squares of a quarter cell, in the middle of cells, and a
 /// level above. A window shows it with 64 pixels per cell.
 fn editable() -> (TempDir, Workspace, Session, Arc<Mutex<Picture>>) {
+    editable_with(|_| Settings::open(None))
+}
+
+/// Like [`editable`], with settings that may be kept in the folder.
+fn editable_with(
+    settings: impl FnOnce(&std::path::Path) -> Settings,
+) -> (TempDir, Workspace, Session, Arc<Mutex<Picture>>) {
     let folder = tempfile::tempdir().unwrap();
     let red = image([250, 0, 0]);
     let files = [("textures/objects/red.png", red.as_slice())];
@@ -712,7 +719,7 @@ fn editable() -> (TempDir, Workspace, Session, Arc<Mutex<Picture>>) {
     map["world"]["levels"]["0"] = fixtures::empty_map()["world"]["levels"]["0"].clone();
     map["world"]["levels"]["0"]["objects"] = vec![object(128, "20"), object(384, "21")].into();
     map["world"]["next_node_id"] = "22".into();
-    let workspace = workspace();
+    let workspace = Workspace::new(1 << 30, settings(folder.path()), || ());
     workspace.set_packs(vec![folder.path().to_owned()], Vec::new());
     let session = open(&workspace, &map);
     let picture = attach(&session);
@@ -2067,4 +2074,89 @@ fn objects_are_scattered_in_one_step() {
     assert!(session.undo());
     assert!(session.undo());
     assert_eq!(session.text().unwrap(), original);
+}
+
+#[test]
+fn prefabs_are_made_placed_and_separated() {
+    let (folder, workspace, session, _picture) =
+        editable_with(|folder| Settings::open(Some(folder.join("settings"))));
+    let objects = |session: &Session| {
+        let document: Value = serde_json::from_str(&session.text().unwrap()).unwrap();
+        document["world"]["levels"]["0"]["objects"].as_array().cloned().unwrap_or_default()
+    };
+    let group = |object: &Value| object["prefab_id"].as_str().map(str::to_owned);
+    assert_eq!(workspace.prefabs(), PrefabShelf::default());
+
+    // Made of the two objects, which become one group.
+    session.choose_all();
+    assert_eq!(session.make_prefab("Tavern", "a/b"), Err(PrefabProblem::BadName));
+    assert_eq!(session.make_prefab("Tavern", "Pair"), Ok(0));
+    assert_eq!(session.make_prefab("Tavern", "Pair"), Err(PrefabProblem::Exists));
+    let made = objects(&session);
+    assert!(group(&made[0]).is_some() && group(&made[0]) == group(&made[1]), "{made:?}");
+    assert!(session.chosen().grouped);
+    let shelf = workspace.prefabs();
+    assert_eq!(shelf.prefabs.len(), 1);
+    let entry = shelf.prefabs[0].clone();
+    assert_eq!((entry.set.as_str(), entry.name.as_str(), entry.is_own), ("Tavern", "Pair", true));
+    assert!(session.undo());
+    assert!(objects(&session).iter().all(|object| group(object).is_none()));
+
+    // Placed twice with its middle at the pointer, each copy a group of its own.
+    session.set_focus(Some(Kind::Prefabs));
+    let notes = session.choose_prefab(Some(entry.file.clone())).unwrap().unwrap();
+    assert_eq!((notes.elements, notes.doors, notes.issues.len()), (2, 0, 0));
+    assert_eq!(session.chosen_prefab(), Some(entry.file.clone()));
+    workspace.settings().set_snaps(false);
+    assert!(session.place_prefab(at(96.0, 64.0), false));
+    assert!(session.place_prefab(at(96.0, 96.0), false));
+    let placed = objects(&session);
+    assert_eq!(placed.len(), 6);
+    assert_eq!(placed[2]["position"], "Vector2( 256, 256 )");
+    assert_eq!(placed[3]["position"], "Vector2( 512, 256 )");
+    assert_eq!(placed[4]["position"], "Vector2( 256, 384 )");
+    assert!(group(&placed[2]).is_some() && group(&placed[2]) == group(&placed[3]));
+    assert!(group(&placed[4]).is_some() && group(&placed[4]) == group(&placed[5]));
+    assert_ne!(group(&placed[2]), group(&placed[4]));
+    session.cancel_editing();
+    assert_eq!(session.chosen_prefab(), None);
+
+    // A click chooses the whole group, which is separated again.
+    session.set_focus(None);
+    session.press(at(64.0, 64.0), false);
+    session.release();
+    let chosen = session.chosen();
+    assert_eq!((chosen.count, chosen.grouped), (2, true));
+    assert!(session.separate_chosen());
+    assert!(!session.chosen().grouped);
+    session.press(at(64.0, 64.0), false);
+    session.release();
+    assert_eq!(session.chosen().count, 1);
+
+    // Further folders are read; what cannot be read is reported.
+    let other = folder.path().join("other");
+    fs::create_dir_all(other.join("Ruins")).unwrap();
+    fs::write(other.join("Ruins/broken.dungeondraft_prefab"), "{").unwrap();
+    let missing = folder.path().join("missing");
+    workspace.settings().set_prefab_folders(vec![
+        PackFolder { path: other.to_string_lossy().into(), bookmark: None },
+        PackFolder { path: missing.to_string_lossy().into(), bookmark: None },
+    ]);
+    let shelf = workspace.prefabs();
+    assert_eq!(shelf.prefabs.len(), 2);
+    assert_eq!(shelf.problems.len(), 1, "{:?}", shelf.problems);
+    let broken = shelf.prefabs.iter().find(|entry| entry.set == "Ruins").unwrap();
+    assert!(!broken.is_own);
+    session.set_focus(Some(Kind::Prefabs));
+    assert!(matches!(
+        session.choose_prefab(Some(broken.file.clone())),
+        Err(PrefabProblem::File(_))
+    ));
+    assert!(workspace.forget_prefab(&broken.file).is_err(), "only those of macDraft");
+    assert!(broken.file.exists());
+
+    // Forgotten, the file is gone.
+    workspace.forget_prefab(&entry.file).unwrap();
+    assert!(!entry.file.exists());
+    assert_eq!(workspace.prefabs().prefabs.len(), 1);
 }

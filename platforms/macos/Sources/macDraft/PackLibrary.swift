@@ -106,11 +106,11 @@ final class PackLibrary: ObservableObject {
         settingsProblems = core.settingsProblems()
     }
 
-    private static func bookmark(of url: URL) -> String? {
+    static func bookmark(of url: URL) -> String? {
         try? url.bookmarkData().base64EncodedString()
     }
 
-    private static func located(_ folder: PackFolder) -> PackFolder {
+    static func located(_ folder: PackFolder) -> PackFolder {
         var isStale = false
         guard let bookmark = folder.bookmark.flatMap({ Data(base64Encoded: $0) }),
             let url = try? URL(

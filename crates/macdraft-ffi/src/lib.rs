@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use macdraft_app::{
     BuildingBrush, BuildingShape, ExportJob, ExportRequest, ExportState, Kind, LevelExport,
-    PatternShape, Phase, PortalStyle, RoofBrush, RoofMode, RoofType, ScatterBrush, Session,
-    Settings, WaterShape, Workspace,
+    PatternShape, Phase, PortalStyle, PrefabProblem, RoofBrush, RoofMode, RoofType, ScatterBrush,
+    Session, Settings, WaterShape, Workspace,
 };
 use macdraft_core::edit::{
     usual_box, LineStyle, Order, PortalProperty, Property, RoofShading, TextStyle, NO_TEXTURE,
@@ -55,6 +55,60 @@ pub enum SaveError {
     Map { reason: String },
 }
 
+/// Why a prefab cannot be made, read or forgotten (REQ-038).
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum PrefabError {
+    #[error("there is no folder for prefabs")]
+    NoFolder,
+    #[error("the name cannot be used")]
+    BadName,
+    #[error("a prefab of this name exists in the set")]
+    Exists,
+    #[error("nothing chosen can be part of a prefab")]
+    Nothing,
+    #[error("{reason}")]
+    File { reason: String },
+}
+
+impl From<PrefabProblem> for PrefabError {
+    fn from(problem: PrefabProblem) -> Self {
+        match problem {
+            PrefabProblem::NoFolder => Self::NoFolder,
+            PrefabProblem::BadName => Self::BadName,
+            PrefabProblem::Exists => Self::Exists,
+            PrefabProblem::Nothing => Self::Nothing,
+            PrefabProblem::File(reason) => Self::File { reason },
+        }
+    }
+}
+
+/// A prefab file, by set and name (REQ-038).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PrefabEntry {
+    pub set: String,
+    pub name: String,
+    pub file: String,
+    /// In macDraft's own folder: it can be forgotten.
+    pub is_own: bool,
+}
+
+/// All prefab files and the folders that cannot be read.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PrefabShelf {
+    pub prefabs: Vec<PrefabEntry>,
+    pub problems: Vec<String>,
+}
+
+/// What is known of the prefab at the pointer.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PrefabNotes {
+    pub elements: u64,
+    /// Free-standing doors, which are left out.
+    pub doors: u64,
+    /// What could not be understood.
+    pub issues: Vec<String>,
+}
+
 /// Copies a map before it is replaced (REQ-019). Nothing happens if there is no such file yet.
 #[uniffi::export]
 pub fn back_up_map(file: String) -> Result<(), SaveError> {
@@ -96,6 +150,8 @@ pub enum ElementKind {
     Patterns,
     /// Roofs are drawn along a ridge (REQ-036).
     Roofs,
+    /// Prefabs are files of their own (REQ-038).
+    Prefabs,
 }
 
 impl From<Kind> for ElementKind {
@@ -114,6 +170,7 @@ impl From<Kind> for ElementKind {
             Kind::Materials => Self::Materials,
             Kind::Patterns => Self::Patterns,
             Kind::Roofs => Self::Roofs,
+            Kind::Prefabs => Self::Prefabs,
         }
     }
 }
@@ -134,6 +191,7 @@ impl From<ElementKind> for Kind {
             ElementKind::Materials => Self::Materials,
             ElementKind::Patterns => Self::Patterns,
             ElementKind::Roofs => Self::Roofs,
+            ElementKind::Prefabs => Self::Prefabs,
         }
     }
 }
@@ -595,6 +653,8 @@ pub struct ChosenElements {
     pub roof_shape: Option<RoofShape>,
     /// In cells.
     pub roof_width: Option<f64>,
+    /// Whether one of them belongs to a group, as those of a placed prefab (REQ-038).
+    pub grouped: bool,
     /// The chosen door, if it is chosen. Nothing else is chosen then.
     pub portal: Option<ChosenPortal>,
 }
@@ -1238,6 +1298,36 @@ impl Core {
         self.workspace.settings().save();
     }
 
+    /// Folders with prefabs besides that of macDraft (REQ-038).
+    pub fn prefab_folders(&self) -> Vec<PackFolder> {
+        let folders = self.workspace.settings().prefab_folders().into_iter();
+        folders.map(|f| PackFolder { path: f.path, bookmark: f.bookmark }).collect()
+    }
+
+    pub fn set_prefab_folders(&self, folders: Vec<PackFolder>) {
+        let folders = folders.into_iter();
+        let folder =
+            |f: PackFolder| macdraft_app::PackFolder { path: f.path, bookmark: f.bookmark };
+        self.workspace.settings().set_prefab_folders(folders.map(folder).collect());
+    }
+
+    /// The prefabs of macDraft's folder and of the further folders, by set and name.
+    pub fn prefabs(&self) -> PrefabShelf {
+        let shelf = self.workspace.prefabs();
+        let prefabs = shelf.prefabs.into_iter().map(|entry| PrefabEntry {
+            set: entry.set,
+            name: entry.name,
+            file: entry.file.to_string_lossy().into_owned(),
+            is_own: entry.is_own,
+        });
+        PrefabShelf { prefabs: prefabs.collect(), problems: shelf.problems }
+    }
+
+    /// Deletes a prefab of macDraft's own folder.
+    pub fn forget_prefab(&self, file: String) -> Result<(), PrefabError> {
+        Ok(self.workspace.forget_prefab(Path::new(&file))?)
+    }
+
     pub fn pack_folders(&self) -> Vec<PackFolder> {
         let folders = self.workspace.settings().pack_folders().into_iter();
         folders.map(|f| PackFolder { path: f.path, bookmark: f.bookmark }).collect()
@@ -1835,6 +1925,7 @@ impl MapSession {
             roofs: chosen.roofs as u64,
             roof_shape: chosen.roof_kind.map(RoofShape::from),
             roof_width: chosen.roof_width,
+            grouped: chosen.grouped,
             portal: chosen.portal.map(|portal| ChosenPortal {
                 texture: portal.texture.map(|texture| texture.path().to_owned()),
                 closed: portal.closed,
@@ -2068,6 +2159,38 @@ impl MapSession {
     /// Puts the stroke into the map as one step. Returns whether the map has changed.
     pub fn release_scatter(&self) -> bool {
         self.session.release_scatter()
+    }
+
+    /// Makes a prefab of the chosen elements in a set of macDraft's folder, and makes them one
+    /// group. Returns how many were left out: walls and texts (REQ-038).
+    pub fn make_prefab(&self, set: String, name: String) -> Result<u64, PrefabError> {
+        Ok(self.session.make_prefab(&set, &name)? as u64)
+    }
+
+    /// Hangs a prefab at the pointer, or none.
+    pub fn choose_prefab(&self, file: Option<String>) -> Result<Option<PrefabNotes>, PrefabError> {
+        let notes = self.session.choose_prefab(file.map(PathBuf::from))?;
+        Ok(notes.map(|notes| PrefabNotes {
+            elements: notes.elements as u64,
+            doors: notes.doors as u64,
+            issues: notes.issues,
+        }))
+    }
+
+    /// The file of the prefab at the pointer.
+    pub fn chosen_prefab(&self) -> Option<String> {
+        self.session.chosen_prefab().map(|file| file.to_string_lossy().into_owned())
+    }
+
+    /// Puts the prefab at the pointer into the map as a group of its own. Returns whether the
+    /// map has changed.
+    pub fn place_prefab(&self, x: f64, y: f64, invert: bool) -> bool {
+        self.session.place_prefab(Vec2::new(x, y), invert)
+    }
+
+    /// Takes the chosen elements out of their groups. Returns whether the map has changed.
+    pub fn separate_chosen(&self) -> bool {
+        self.session.separate_chosen()
     }
 
     /// Begins a box of a roof. Returns whether the press was taken; otherwise it may be a point

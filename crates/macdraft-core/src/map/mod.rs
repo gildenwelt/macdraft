@@ -419,6 +419,16 @@ fn read_levels(r: &Reader, context: Context) -> Vec<Level> {
 }
 
 impl Level {
+    /// Reads lists kept outside a map, such as those of a prefab (REQ-038), like those of a level.
+    /// `value` has the keys of a level.
+    pub fn of_lists(value: &Value) -> Option<(Self, Vec<Issue>)> {
+        let issues = Issues::default();
+        let side = MAX_SIDE as u32;
+        let context = Context { width: side, height: side, format: FORMAT };
+        let level = read::root(value, &issues, |r| Some(Self::read(r, 0, context)))?;
+        Some((level, issues.into_inner()))
+    }
+
     fn read(r: &Reader, index: u32, context: Context) -> Self {
         let ambient_light = r.child("environment", |r| {
             r.known(&["baked_lighting"]);

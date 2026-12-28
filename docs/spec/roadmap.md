@@ -84,6 +84,7 @@ It is built in steps:
 - **M6h Patterns as elements:** choose patterns with the other elements, move, turn, mirror, copy, reorder and delete them, change them in the inspector: REQ-035.
 - **M6i Roofs:** draw roofs as boxes and along ridges, change their shading per level, choose and change them with the other elements: REQ-036.
 - **M6j Scatter:** scatter several objects in one stroke with random angle, size and colour: REQ-037.
+- **M6k Prefabs:** make prefabs of chosen elements, place them as groups, choose groups together and separate them: REQ-038.
 
 ## Feature coverage
 

@@ -308,6 +308,9 @@ impl Level {
         for pattern in self.patterns.iter_mut().filter(|e| can_move(Element::Pattern(e))) {
             *pattern = pattern.moved(motion);
         }
+        for roof in self.roofs.roofs.iter_mut().filter(|e| can_move(Element::Roof(e))) {
+            roof.placement = motion.placement(&roof.placement);
+        }
     }
 
     /// Like [`Self::show_moved`] for a single point.

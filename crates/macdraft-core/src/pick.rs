@@ -256,3 +256,32 @@ pub fn within(level: &Level, assets: &dyn Assets, a: Vec2, b: Vec2) -> Vec<Place
     });
     elements.map(|element| element.place()).collect()
 }
+
+/// The chosen elements with every element that shares a group with one of them (REQ-038), in
+/// the order of their places.
+pub fn with_groups(level: &Level, places: &[Place]) -> Vec<Place> {
+    let chosen: std::collections::BTreeSet<Place> = places.iter().copied().collect();
+    let groups: std::collections::BTreeSet<&str> = level
+        .elements()
+        .filter(|element| chosen.contains(&element.place()))
+        .filter_map(|element| element.common().prefab_id.as_deref())
+        .collect();
+    let mut all: Vec<Place> = choosable(level)
+        .filter(|element| {
+            let group = element.common().prefab_id.as_deref();
+            group.is_some_and(|group| groups.contains(group))
+        })
+        .map(|element| element.place())
+        .chain(chosen)
+        .collect();
+    all.sort();
+    all.dedup();
+    all
+}
+
+/// Whether one of the chosen elements belongs to a group.
+pub fn has_group(level: &Level, places: &[Place]) -> bool {
+    let chosen: std::collections::BTreeSet<Place> = places.iter().copied().collect();
+    let elements = level.elements().filter(|element| chosen.contains(&element.place()));
+    elements.into_iter().any(|element| element.common().prefab_id.is_some())
+}

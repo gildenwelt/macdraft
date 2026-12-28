@@ -2,12 +2,14 @@ import MacDraftCore
 import SwiftUI
 
 /// Shows and changes the chosen objects, paths, walls, doors, lights, texts, patterns and roofs
-/// (REQ-018, REQ-022, REQ-024, REQ-027, REQ-028, REQ-035, REQ-036).
+/// (REQ-018, REQ-022, REQ-024, REQ-027, REQ-028, REQ-035, REQ-036), and makes prefabs of them
+/// (REQ-038).
 @MainActor
 struct SelectionInspector: View {
     @ObservedObject var model: MapModel
 
     @State private var showsTextures = false
+    @State private var makesPrefab = false
 
     init(model: MapModel) {
         self.model = model
@@ -369,7 +371,23 @@ struct SelectionInspector: View {
                 Button("Duplicate") { model.edit { $0.duplicateChosen() } }
                 Button("Delete", role: .destructive) { model.edit { $0.deleteChosen() } }
             }
+            HStack {
+                // As in the original, elements of a group are not made into another prefab.
+                Button("Make Prefab…") { makesPrefab = true }
+                    .disabled(selection.grouped || !hasPrefabParts)
+                Button("Separate") { model.edit { $0.separateChosen() } }
+                    .disabled(!selection.grouped)
+                    .help("Takes the chosen elements out of their group.")
+            }
         }
+        .sheet(isPresented: $makesPrefab) {
+            MakePrefabSheet(model: model)
+        }
+    }
+
+    /// Walls and texts cannot be part of a prefab.
+    private var hasPrefabParts: Bool {
+        selection.count > selection.walls + selection.texts
     }
 
     private var layer: Binding<Int32?> {

@@ -491,6 +491,8 @@ pub enum Sidebar {
 #[derive(Default)]
 struct State {
     folders: Vec<PackFolder>,
+    /// Further folders with prefabs (REQ-038).
+    prefab_folders: Vec<PackFolder>,
     preferred: BTreeMap<String, String>,
     export: ExportDefaults,
     /// Newest first, as the next ones.
@@ -548,6 +550,8 @@ impl Settings {
                     let mut values = values.unwrap_or_default();
                     let mut wrong = Vec::new();
                     take(&mut values, "pack_folders", &mut state.folders, &mut wrong);
+                    let prefab_folders = &mut state.prefab_folders;
+                    take(&mut values, "prefab_folders", prefab_folders, &mut wrong);
                     take(&mut values, "preferred_packs", &mut state.preferred, &mut wrong);
                     take(&mut values, "export", &mut state.export, &mut wrong);
                     take(&mut values, "favorite_objects", &mut state.favorites, &mut wrong);
@@ -597,6 +601,23 @@ impl Settings {
     /// Files that cannot be read or written.
     pub fn problems(&self) -> Vec<String> {
         lock(&self.inner.state).problems.values().cloned().collect()
+    }
+
+    /// Where the settings are kept, if anywhere.
+    pub fn folder(&self) -> Option<&Path> {
+        self.inner.folder.as_deref()
+    }
+
+    /// Folders with prefabs besides that of macDraft (REQ-038).
+    pub fn prefab_folders(&self) -> Vec<PackFolder> {
+        lock(&self.inner.state).prefab_folders.clone()
+    }
+
+    pub fn set_prefab_folders(&self, folders: Vec<PackFolder>) {
+        self.change(|state| {
+            state.changed.insert("prefab_folders".into(), json!(folders));
+            state.prefab_folders = folders;
+        });
     }
 
     pub fn pack_folders(&self) -> Vec<PackFolder> {
@@ -999,6 +1020,8 @@ mod tests {
         assert!(!path.exists(), "nothing is written without a change");
         let folders = vec![PackFolder { path: "/a ü".into(), bookmark: Some("AA==".into()) }];
         settings.set_pack_folders(folders.clone());
+        let prefab_folders = vec![PackFolder { path: "/prefabs".into(), bookmark: None }];
+        settings.set_prefab_folders(prefab_folders.clone());
         settings.set_preferred_packs([("id".into(), "/file".into())].into());
         let export = ExportDefaults { format: "webp".into(), ppi: 70, quality: 5, lossless: true };
         settings.set_export(export.clone());
@@ -1083,6 +1106,7 @@ mod tests {
         let again = Settings::open(Some(path));
         assert!(!again.is_new() && again.problems().is_empty());
         assert_eq!(again.pack_folders(), folders);
+        assert_eq!(again.prefab_folders(), prefab_folders);
         assert_eq!(again.preferred_packs()["id"], "/file");
         assert_eq!(again.export(), export);
         let recent = again.recent_objects();

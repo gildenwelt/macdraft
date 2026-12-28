@@ -73,6 +73,8 @@ pub enum Kind {
     Patterns,
     /// Roofs are drawn along a ridge, by their style (REQ-036).
     Roofs,
+    /// Prefabs are files of their own, not textures (REQ-038).
+    Prefabs,
 }
 
 impl Kind {
@@ -112,6 +114,7 @@ impl Kind {
             Self::Materials => Some(Category::Materials),
             Self::Patterns => Some(Category::Patterns),
             Self::Roofs => Some(Category::Roofs),
+            Self::Prefabs => None,
         }
     }
 }
@@ -267,7 +270,8 @@ impl Brush {
             | Kind::Water
             | Kind::Materials
             | Kind::Patterns
-            | Kind::Roofs => return None,
+            | Kind::Roofs
+            | Kind::Prefabs => return None,
         };
         let style = LineStyle { layer: self.layer, ..self.line.clone() };
         Some(NewLine { list, texture: self.texture.clone()?, points, closed, style })
@@ -661,6 +665,10 @@ impl Session {
             self.hover_roof(at, invert);
             return;
         }
+        if self.places_prefabs() {
+            self.hover_prefab(at, invert);
+            return;
+        }
         let snaps = self.shared.workspace.settings().snaps() != invert;
         {
             let mut state = lock(&self.shared.state);
@@ -702,7 +710,8 @@ impl Session {
             | Kind::Water
             | Kind::Materials
             | Kind::Patterns
-            | Kind::Roofs => return false,
+            | Kind::Roofs
+            | Kind::Prefabs => return false,
             Kind::Buildings if self.brush().building.shape == BuildingShape::Polygon => {
                 return self.add_point(at)
             }

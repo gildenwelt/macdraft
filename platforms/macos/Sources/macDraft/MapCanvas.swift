@@ -185,6 +185,9 @@ final class CanvasView: NSView {
     /// Whether the pointer draws roofs (REQ-036).
     private var drawsRoofs: Bool { model.focus == .roofs }
 
+    /// Whether the pointer places prefabs (REQ-038).
+    private var placesPrefabs: Bool { model.focus == .prefabs && model.prefab != nil }
+
     /// The original refuses polygons that cross themselves; their points stay (REQ-034).
     private func warnOfRefusal() {
         guard session.takePatternRefusal(), let window else { return }
@@ -267,7 +270,7 @@ final class CanvasView: NSView {
             NSCursor.crosshair.set()
             return
         }
-        if model.isPlacing || model.isPainting {
+        if model.isPlacing || model.isPainting || placesPrefabs {
             NSCursor.crosshair.set()
             // The arrow comes back with the first movement afterwards.
             isOverGrip = true
@@ -344,7 +347,7 @@ final class CanvasView: NSView {
                 case .paths: brush.width = scaled(brush.width * 100) / 100
                 case .lights: brush.lightRange = scaled(brush.lightRange * 10) / 10
                 case .walls, .portals, .terrain, .texts, .buildings, .caves, .water, .materials,
-                    .patterns, .roofs:
+                    .patterns, .roofs, .prefabs:
                     break
                 }
             }
@@ -458,6 +461,10 @@ final class CanvasView: NSView {
                 model.edit { $0.addPatternPoint(x: at.x, y: at.y, invert: invert) }
                 warnOfRefusal()
             }
+        } else if placesPrefabs {
+            let at = pixel(event)
+            let invert = invertsSnapping(event)
+            model.edit { $0.placePrefab(x: at.x, y: at.y, invert: invert) }
         } else if drawsRoofs {
             let at = pixel(event)
             let invert = invertsSnapping(event)

@@ -377,3 +377,33 @@
 "Click an object to scatter it alone; its plus or Command-click adds or removes one. Hold and drag on the map: the objects of a stroke keep their distance, and a stroke is one step." = "Click an object to scatter it alone; its plus or Command-click adds or removes one. Hold and drag on the map: the objects of a stroke keep their distance, and a stroke is one step.";
 "Scatter Too" = "Scatter Too";
 "Do Not Scatter" = "Do Not Scatter";
+
+/* Prefabs (REQ-038) */
+"%lld free-standing doors of the prefab cannot be placed yet." = "%lld free-standing doors of the prefab cannot be placed yet.";
+"%lld parts of the prefab are not understood; they are kept as they are or left out:" = "%lld parts of the prefab are not understood; they are kept as they are or left out:";
+"%lld prefabs found" = "%lld prefabs found";
+"A prefab of this name exists in the set." = "A prefab of this name exists in the set.";
+"Choose a prefab. A click on an element of a group chooses the whole group; Separate in the inspector takes it apart." = "Choose a prefab. A click on an element of a group chooses the whole group; Separate in the inspector takes it apart.";
+"Choose elements on the map and click Make Prefab in the inspector. Further folders with prefabs can be added in the settings." = "Choose elements on the map and click Make Prefab in the inspector. Further folders with prefabs can be added in the settings.";
+"Click on the map to place the prefab; each copy is a group of its own. Escape stops." = "Click on the map to place the prefab; each copy is a group of its own. Escape stops.";
+"Copies placed in maps stay and can be separated." = "Copies placed in maps stay and can be separated.";
+"Default" = "Default";
+"Deletes the prefab; copies placed in maps stay." = "Deletes the prefab; copies placed in maps stay.";
+"Forget" = "Forget";
+"Forget this prefab forever?" = "Forget this prefab forever?";
+"Forget…" = "Forget…";
+"Further folders with prefabs" = "Further folders with prefabs";
+"Make Prefab" = "Make Prefab";
+"Make Prefab…" = "Make Prefab…";
+"New Set" = "New Set";
+"No Prefabs" = "No Prefabs";
+"Nothing chosen can be part of a prefab: walls and texts cannot." = "Nothing chosen can be part of a prefab: walls and texts cannot.";
+"Only macDraft's own folder" = "Only macDraft's own folder";
+"Prefabs" = "Prefabs";
+"Reload" = "Reload";
+"Separate" = "Separate";
+"Set" = "Set";
+"Takes the chosen elements out of their group." = "Takes the chosen elements out of their group.";
+"The name cannot be used: it must not be empty, begin with a dot or a space, or contain a slash, backslash or colon." = "The name cannot be used: it must not be empty, begin with a dot or a space, or contain a slash, backslash or colon.";
+"There is no folder for prefabs." = "There is no folder for prefabs.";
+"Walls and texts cannot be part of a prefab; they are left out." = "Walls and texts cannot be part of a prefab; they are left out.";

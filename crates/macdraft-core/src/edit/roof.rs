@@ -181,7 +181,7 @@ impl Editor<'_> {
 
     /// The settings of the roofs, or those the original writes for a new level. Nothing if they
     /// are not an object.
-    fn roof_settings(&self) -> Option<Map<String, Value>> {
+    pub(super) fn roof_settings(&self) -> Option<Map<String, Value>> {
         match self.document.get("roofs") {
             Some(Value::Object(settings)) => Some(settings.clone()),
             Some(_) => None,
@@ -197,7 +197,7 @@ impl Editor<'_> {
     }
 
     /// A change of the roof settings, or of a value below them.
-    fn roofs_change(&self, keys: &[&str], after: Option<Value>) -> Change {
+    pub(super) fn roofs_change(&self, keys: &[&str], after: Option<Value>) -> Change {
         let level = self.level.index.to_string();
         let mut path: Vec<String> =
             ["world", "levels", &level, "roofs"].iter().map(|key| (*key).to_owned()).collect();

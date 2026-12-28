@@ -7,6 +7,7 @@ mod light;
 mod material;
 mod pattern;
 mod portal;
+mod prefab;
 mod roof;
 mod shape;
 mod terrain;
@@ -40,6 +41,7 @@ pub use pattern::{
     pattern_style, PatternStyle, PATTERN_ROTATIONS,
 };
 pub use portal::{spot, NewPortal, PortalProperty, Spot, NO_TEXTURE, RADII};
+pub use prefab::{Prefab, PrefabError, MAX_PREFAB_BYTES, MAX_PREFAB_ELEMENTS, PREFAB_EXTENSION};
 pub use roof::{
     roof_box, roof_contains, roof_eave, roof_outline, roof_width, RoofShading, RoofStyle,
     ROOF_WIDTHS, SHADE_CONTRASTS, SUN_DIRECTIONS,
@@ -494,6 +496,15 @@ pub struct Editor<'a> {
     document: &'a Value,
 }
 
+/// Which group copies belong to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Grouping {
+    /// The copies of each group form a new group.
+    Copied,
+    /// All copies form one new group, as a placed prefab does.
+    One,
+}
+
 /// Order of elements within their layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Order {
@@ -515,10 +526,15 @@ impl<'a> Editor<'a> {
 
     /// Chosen elements that may be changed, in the order of their places.
     fn chosen(&self, places: &[Place]) -> impl Iterator<Item = (Element<'a>, &'a Value)> {
+        self.with_values(places).filter(|(e, _)| !e.common().locked)
+    }
+
+    /// Chosen elements, locked ones as well, with their fields.
+    fn with_values(&self, places: &[Place]) -> impl Iterator<Item = (Element<'a>, &'a Value)> {
         let places: BTreeSet<Place> = places.iter().copied().collect();
         let lists = List::ALL.map(|list| self.list(list));
         let elements = self.level.elements().filter(move |e| places.contains(&e.place()));
-        elements.filter(|e| !e.common().locked).filter_map(move |e| {
+        elements.filter_map(move |e| {
             let Place { list, at } = e.place();
             let list = List::ALL.iter().position(|known| *known == list)?;
             Some((e, lists[list].get(at)?))
@@ -909,31 +925,44 @@ impl<'a> Editor<'a> {
 
     /// Nothing if there are no free ids.
     fn copies(&self, places: &[Place], shift: Vec2) -> Option<(Edit, Places)> {
+        self.copy_in(self.movable(places), &Motion::shift(shift), Grouping::Copied)
+    }
+
+    /// Adds moved copies of elements, of this level or from elsewhere, on top of their layer.
+    /// Nothing if there are no free ids.
+    fn copy_in<'b>(
+        &self,
+        source: impl Iterator<Item = (Element<'b>, &'b Value)>,
+        motion: &Motion,
+        grouping: Grouping,
+    ) -> Option<(Edit, Places)> {
         let mut ids = Counter::new(self.map, "next_node_id", "node_id");
         let mut groups = Counter::new(self.map, "next_prefab_id", "prefab_id");
         let mut copied_groups: BTreeMap<String, Value> = BTreeMap::new();
-        let mut ends: BTreeMap<List, usize> = BTreeMap::new();
-        let (mut changes, mut copies) = (Vec::new(), Vec::new());
+        let mut added: BTreeMap<List, Vec<Value>> = BTreeMap::new();
         let mut patterns = Vec::new();
-        let motion = Motion::shift(shift);
-        for (element, value) in self.movable(places) {
+        let one_group = match grouping {
+            Grouping::Copied => None,
+            Grouping::One => Some(groups.next()?),
+        };
+        for (element, value) in source {
             let mut copy = value.clone();
-            let fields = copy.as_object_mut().expect("only objects can be read");
+            let Some(fields) = copy.as_object_mut() else { continue };
             let id = ids.next()?;
             fields.insert("node_id".into(), id.clone());
             match element {
-                Element::Path(path) => set_path(fields, path, &path.moved(&motion)),
+                Element::Path(path) => set_path(fields, path, &path.moved(motion)),
                 Element::Object(Object { placement, .. }) => {
                     set_placement(fields, placement, &motion.placement(placement));
                 }
-                Element::Light(light) => light::set_moved(fields, light, &motion),
-                Element::Text(text) => text::set_moved(fields, text, &motion),
-                Element::Pattern(pattern) => pattern::set_moved(fields, pattern, &motion),
+                Element::Light(light) => light::set_moved(fields, light, motion),
+                Element::Text(text) => text::set_moved(fields, text, motion),
+                Element::Pattern(pattern) => pattern::set_moved(fields, pattern, motion),
                 Element::Roof(Roof { placement, .. }) => {
                     set_placement(fields, placement, &motion.placement(placement));
                 }
                 Element::Wall(wall) => {
-                    set_wall(fields, wall, &wall.moved(&motion));
+                    set_wall(fields, wall, &wall.moved(motion));
                     let portals = fields.get_mut("portals").and_then(Value::as_array_mut);
                     for portal in portals.into_iter().flatten().filter_map(Value::as_object_mut) {
                         portal.insert("node_id".into(), ids.next()?);
@@ -945,8 +974,10 @@ impl<'a> Editor<'a> {
                     }
                 }
             }
-            // Copies of a group form a group of their own.
-            if let Some(group) = &element.common().prefab_id {
+            if let Some(group) = &one_group {
+                fields.insert("prefab_id".into(), group.clone());
+            } else if let Some(group) = &element.common().prefab_id {
+                // Copies of a group form a group of their own.
                 if !copied_groups.contains_key(group) {
                     copied_groups.insert(group.clone(), groups.next()?);
                 }
@@ -956,13 +987,16 @@ impl<'a> Editor<'a> {
             // They stay sorted by layer (DEC-046).
             if list == List::Patterns {
                 patterns.push(copy);
-                continue;
+            } else {
+                added.entry(list).or_default().push(copy);
             }
-            let end = ends.entry(list).or_insert_with(|| self.list(list).len());
-            let place = Place::new(list, *end);
-            *end += 1;
-            changes.push(self.insertion(place, copy));
-            copies.push(place);
+        }
+        let mut changes = Vec::new();
+        let mut copies = Vec::new();
+        for (list, values) in added {
+            let (change, places) = self.appended(list, values)?;
+            changes.extend(change);
+            copies.extend(places);
         }
         if !patterns.is_empty() {
             let (change, places) = self.add_patterns(patterns);
@@ -973,6 +1007,36 @@ impl<'a> Editor<'a> {
             changes.extend(ids.change().into_iter().chain(groups.change()));
         }
         Some((Edit { changes }, copies))
+    }
+
+    /// Adds elements at the end of their list, which is made if the level has none. Nothing if
+    /// the level has something else in its place.
+    fn appended(&self, list: List, values: Vec<Value>) -> Option<(Vec<Change>, Places)> {
+        let start = self.list(list).len();
+        let places: Places = (start..start + values.len()).map(|at| Place::new(list, at)).collect();
+        let exists = list.path().iter().try_fold(self.document, |value, key| value.get(*key));
+        match exists {
+            Some(Value::Array(_)) => {
+                let changes =
+                    places.iter().zip(values).map(|(place, value)| self.insertion(*place, value));
+                Some((changes.collect(), places))
+            }
+            Some(_) => None,
+            None if list == List::Roofs => {
+                // A level without roofs gets their settings as the original writes them.
+                let mut settings = self.roof_settings()?;
+                settings.insert("roofs".into(), Value::Array(values));
+                Some((vec![self.roofs_change(&[], Some(Value::Object(settings)))], places))
+            }
+            None => {
+                let level = self.level.index.to_string();
+                let start = ["world", "levels", level.as_str()];
+                let path = start.into_iter().chain(list.path().iter().copied());
+                let path = path.map(str::to_owned).collect();
+                let after = Some(Value::Array(values));
+                Some((vec![Change::Value { path, before: None, after }], places))
+            }
+        }
     }
 
     /// Moves elements above or below all others of their kind on their layer. Returns their new

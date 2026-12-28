@@ -173,6 +173,11 @@ final class MapModel: ObservableObject {
                 session.materialSmooth()
             }
         }
+        // Escape takes the prefab away without a new selection.
+        let prefab = session.chosenPrefab()
+        if prefab != self.prefab {
+            self.prefab = prefab
+        }
         if status.selection != before.selection {
             selection = Timing.measure("  chosen", least: 5) { session.chosen() }
             brush = Timing.measure("  brush", least: 5) { session.brush() }
@@ -255,6 +260,38 @@ final class MapModel: ObservableObject {
     func chooseScattered(_ texture: String, add: Bool) {
         session.chooseScattered(texture: texture, add: add)
         refresh()
+    }
+
+    /// The file of the prefab at the pointer, and what is known of it (REQ-038).
+    @Published private(set) var prefab: String?
+    @Published private(set) var prefabNotes: PrefabNotes?
+    /// Why the chosen prefab cannot be placed.
+    @Published private(set) var prefabProblem: String?
+
+    /// Hangs a prefab at the pointer, or none.
+    func choosePrefab(_ file: String?) {
+        guard !isChoosing else { return }
+        do {
+            prefabNotes = try session.choosePrefab(file: file)
+            prefabProblem = nil
+        } catch {
+            prefabNotes = nil
+            prefabProblem = prefabMessage(error)
+        }
+        refresh()
+        if file != nil {
+            focusMap?()
+        }
+    }
+
+    /// Makes a prefab of the chosen elements. Returns how many were left out.
+    func makePrefab(set: String, name: String) throws -> UInt64 {
+        let leftOut = try session.makePrefab(set: set, name: name)
+        document?.registerChange()
+        edits += 1
+        refresh()
+        PrefabLibrary.shared.reload()
+        return leftOut
     }
 
     /// Chooses the style of new roofs (REQ-036).

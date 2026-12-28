@@ -131,7 +131,7 @@ Default user layers: -400 Below Ground, -100 Below Water, 100 to 400 User Layer 
 | Field | Meaning |
 |---|---|
 | `node_id` | Hex id, unique in the map; missing or duplicate: assign a new one |
-| `prefab_id` | Optional; groups elements placed as one prefab |
+| `prefab_id` | Optional hex id; groups elements placed as one prefab, see section 10 |
 | `locked` | Optional bool; protects against editing |
 
 List order is drawing order within a layer: later entries are on top.
@@ -425,3 +425,21 @@ What the original writes into a new map, as macDraft writes it too ([REQ-026](..
 - `tiles` has `-1` in every cell, `ffffffff` as every colour and an empty `lookup` (D).
 - `cave` has empty `bitmap` and `entrance_bitmap`, ground and wall colour `ff7f7e71` and `res://textures/caves/colorable/floor.png` (C).
 - `terrain` is enabled with four slots, `res://textures/terrain/terrain_dirt.png`, `…_gravel.png`, `…_sand.png` and `…_snow.png`, and every sample belongs to slot 1 (D).
+
+## 10. Prefab files (`.dungeondraft_prefab`) (D)
+
+A prefab keeps chosen elements in a file of its own, outside of any map.
+The original keeps it as `prefabs/<set>/<name>.dungeondraft_prefab` in its user folder; a set is a folder, and a name is unique within its set.
+
+The file is a JSON object with up to six lists, each only if it is not empty, in this order: `objects`, `pattern_shapes`, `portals` (free-standing doors), `pathways`, `lights`, `roofs`.
+Each entry has the fields of the element in a map (sections 5.2, 5.4, 5.9 to 5.12), without `node_id`, at its position on the map it was made from.
+The original writes it with tabs; text copied to its clipboard has the same lists and the field `dungeondraft_clipboard`.
+Walls and texts cannot be part of a prefab.
+
+When a prefab is placed, all its elements get new ids and one new `prefab_id`, and the middle of the box around them lies at the pointer, snapped to the grid if snapping is on.
+In the map, elements with the same `prefab_id` form a group: choosing one chooses all of them, and they are moved together.
+Separating them removes their `prefab_id`.
+The original also groups the elements a prefab was made of, but only until the map is closed; macDraft writes that group into the map ([DEC-047](../decisions/047-made-prefabs-are-groups-in-the-map.md)).
+
+macDraft reads prefab files of at most 16 MiB with at most 10,000 elements.
+It cannot place free-standing doors yet; it reports them, and what it cannot read, when the prefab is chosen.

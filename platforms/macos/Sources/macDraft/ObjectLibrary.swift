@@ -36,6 +36,9 @@ struct ObjectLibrary: View {
                         "Paint water with the brush or draw it with a shape. Click a lake to choose it and change its look."
                     ))
                 Spacer()
+            } else if kind == .prefabs {
+                // Prefabs are files of their own, not textures (REQ-038).
+                PrefabList(model: model)
             } else {
                 TextureBrowser(model: model, kind: kind) {
                     if kind == .portals {
@@ -104,6 +107,7 @@ struct ObjectLibrary: View {
         (.materials, "Materials", "paintbrush"),
         (.patterns, "Patterns", "square.grid.3x3"),
         (.roofs, "Roofs", "house"),
+        (.prefabs, "Prefabs", "square.on.square.dashed"),
     ]
 
     /// Symbols only, so that every kind fits the sidebar; the shown kind is named below.
@@ -384,16 +388,19 @@ private struct BrushControls: View {
             case .materials: materialControls
             case .patterns: patternControls
             case .roofs: roofControls
+            case .prefabs: EmptyView()
             }
             if kind != .terrain && kind != .texts && kind != .caves && kind != .materials {
                 Toggle("Snap to Grid", isOn: $library.snaps)
             }
-            if model.isPlacing || [.buildings, .caves, .water, .patterns, .roofs].contains(kind) {
+            if model.isPlacing || [.buildings, .caves, .water, .patterns, .roofs, .prefabs].contains(kind) {
                 HStack {
                     hint.font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     if model.isPlacing {
                         Button("Stop Placing") { model.stopPlacing() }
+                    } else if kind == .prefabs && model.prefab != nil {
+                        Button("Stop Placing") { model.choosePrefab(nil) }
                     }
                 }
             }
@@ -974,6 +981,16 @@ private struct BrushControls: View {
             case .polygon:
                 Text(
                     "Each click adds a corner. Double-click or a click on the first corner finishes the water; hold Option to take it away. Delete removes the last corner. A click on a lake chooses it."
+                )
+            }
+        case .prefabs:
+            if model.prefab != nil {
+                Text(
+                    "Click on the map to place the prefab; each copy is a group of its own. Escape stops."
+                )
+            } else {
+                Text(
+                    "Choose a prefab. A click on an element of a group chooses the whole group; Separate in the inspector takes it apart."
                 )
             }
         case .paths, .walls, .terrain:
