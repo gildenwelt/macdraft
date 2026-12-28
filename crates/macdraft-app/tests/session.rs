@@ -73,6 +73,21 @@ fn wait(session: &Session, what: &str, is_reached: impl Fn(&Status) -> bool) -> 
     }
 }
 
+/// The pixels of a picture drawn after everything before has settled. Two pictures are waited
+/// for, because the first may have been begun earlier.
+fn fresh_pixels(session: &Session, picture: &Arc<Mutex<Picture>>) -> Vec<u8> {
+    for _ in 0..2 {
+        let count = picture.lock().unwrap().count;
+        session.redraw();
+        let start = Instant::now();
+        while picture.lock().unwrap().count == count {
+            assert!(start.elapsed() < Duration::from_secs(60), "no new picture");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    picture.lock().unwrap().pixels.clone()
+}
+
 fn is_settled(status: &Status) -> bool {
     status.phase == Phase::Ready && !status.is_loading
 }
@@ -342,10 +357,7 @@ fn each_level_has_its_own_level_below() {
     session.resize(300.0, 200.0, 1.0);
     let pixels = |what: &str, below: Option<u32>| {
         wait(&session, what, |s| is_settled(s) && s.below == below);
-        // The last picture may follow a moment later.
-        session.redraw();
-        std::thread::sleep(Duration::from_millis(100));
-        picture.lock().unwrap().pixels.clone()
+        fresh_pixels(&session, &picture)
     };
     session.select_level(1);
     let alone = pixels("the level alone", None);
@@ -502,9 +514,7 @@ fn a_part_of_the_map_is_chosen_with_the_pointer() {
     let pixels = || {
         std::thread::sleep(Duration::from_millis(50));
         wait(&session, "a picture", is_settled);
-        session.redraw();
-        std::thread::sleep(Duration::from_millis(100));
-        picture.lock().unwrap().pixels.clone()
+        fresh_pixels(&session, &picture)
     };
     let plain = pixels();
     let before = session.status();
