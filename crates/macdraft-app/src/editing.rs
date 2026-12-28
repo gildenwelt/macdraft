@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use macdraft_core::browse;
 use macdraft_core::edit::{
-    self, nearest, Edit, Editor, Motion, NewLine, NewPortal, Order, Places, PointChange,
-    PortalProperty, Property, Spot,
+    self, nearest, pattern_style, Edit, Editor, Motion, NewLine, NewPortal, Order, Places,
+    PointChange, PortalProperty, Property, Spot,
 };
 use macdraft_core::library::Library;
 use macdraft_core::map::{
@@ -140,7 +140,10 @@ impl Points {
             _ if element.is_fixed() || element.common().locked => return None,
             Element::Path(path) => (path.map_points(), path.closed),
             Element::Wall(wall) => (wall.points.clone(), wall.closed),
-            Element::Object(_) | Element::Light(_) | Element::Text(_) => return None,
+            // Corners of patterns are changed with the library (REQ-034).
+            Element::Object(_) | Element::Light(_) | Element::Text(_) | Element::Pattern(_) => {
+                return None
+            }
         };
         let place = element.place();
         Some(Self { place, points, is_closed, chosen: None, moved: None })
@@ -273,6 +276,12 @@ pub struct Chosen {
     pub font: Option<String>,
     pub font_size: Option<i32>,
     pub text_box: Option<Option<TextBox>>,
+    /// Of patterns: whether they have a plain colour, the outline and the rotation of the
+    /// texture in degrees.
+    pub patterns: usize,
+    pub plain: Option<bool>,
+    pub outline: Option<bool>,
+    pub texture_rotation: Option<f64>,
     /// The chosen door, if it is chosen. Nothing else is chosen then.
     pub portal: Option<ChosenPortal>,
 }
@@ -290,7 +299,7 @@ pub struct ChosenPortal {
 
 impl Chosen {
     pub fn objects(&self) -> usize {
-        self.count - self.paths - self.walls - self.lights - self.texts
+        self.count - self.paths - self.walls - self.lights - self.texts - self.patterns
     }
 }
 
@@ -413,7 +422,7 @@ impl Editing {
                 List::Walls => {
                     level.walls.extend(line.wall().map(|w| Wall { opacity: OPACITY, ..w }))
                 }
-                List::Objects | List::Lights | List::Texts => {}
+                List::Patterns | List::Objects | List::Lights | List::Texts => {}
             }
         }
         Arc::new(map)
@@ -821,6 +830,7 @@ impl Session {
             Element::Object(object) => Some(object.placement.position),
             Element::Light(light) => Some(light.position),
             Element::Text(text) => Some(text.position),
+            Element::Pattern(pattern) => Some(pattern.position),
             Element::Path(path) => nearest_point(&path.map_points(), start),
             Element::Wall(wall) => nearest_point(&wall.points, start),
         };
@@ -1176,9 +1186,10 @@ impl Session {
             places.iter().filter_map(|place| level.element(*place)).collect();
         let (mut objects, mut paths, mut walls) = (Vec::new(), Vec::new(), Vec::new());
         let motion = state.editing.motion.unwrap_or(Motion::NONE);
-        let (mut lights, mut texts) = (Vec::new(), Vec::new());
+        let (mut lights, mut texts, mut patterns) = (Vec::new(), Vec::new(), Vec::new());
         for element in &elements {
             match element {
+                Element::Pattern(pattern) => patterns.push(pattern.moved(&motion)),
                 Element::Object(object) => objects.push(*object),
                 Element::Path(path) => paths.push(*path),
                 Element::Wall(wall) => walls.push(*wall),
@@ -1192,6 +1203,7 @@ impl Session {
         let colors = colorable.map(|o| o.custom_color).chain(walls.iter().map(|w| Some(w.color)));
         let colors = colors.chain(lights.iter().map(|l| Some(l.color)));
         let colors = colors.chain(texts.iter().map(|t| Some(t.color)));
+        let colors = colors.chain(patterns.iter().map(|p| Some(p.color)));
         let colors: Vec<Option<Color>> = colors.collect();
         let closed = paths.iter().map(|p| p.closed).chain(walls.iter().map(|w| w.closed));
         let mut chosen = Chosen {
@@ -1222,6 +1234,10 @@ impl Session {
             font: common(texts.iter().map(|t| t.font_name.clone())),
             font_size: common(texts.iter().map(|t| t.font_size.round() as i32)),
             text_box: common(texts.iter().map(|t| t.text_box.clone())),
+            patterns: patterns.len(),
+            plain: common(patterns.iter().map(|p| pattern_style(p).texture.is_none())),
+            outline: common(patterns.iter().map(|p| p.outline)),
+            texture_rotation: common(patterns.iter().map(|p| pattern_style(p).rotation)),
             ..Default::default()
         };
         if let [Element::Object(object)] = elements[..] {
@@ -1236,6 +1252,10 @@ impl Session {
         }
         if let ([text], 1) = (&texts[..], elements.len()) {
             chosen.position = Some(text.position * (1.0 / CELL));
+        }
+        if let ([pattern], 1) = (&patterns[..], elements.len()) {
+            chosen.position = Some(pattern.position * (1.0 / CELL));
+            chosen.rotation = Some(pattern.shape_rotation.to_degrees());
         }
         chosen
     }
@@ -1303,6 +1323,12 @@ impl Session {
             Some(Element::Text(text)) => {
                 Placement { position: text.position, rotation: 0.0, scale: Vec2::new(0.0, 0.0) }
             }
+            // Their scale is not shown, because it may differ between width and height.
+            Some(Element::Pattern(pattern)) => Placement {
+                position: pattern.position,
+                rotation: pattern.shape_rotation,
+                scale: Vec2::new(0.0, 0.0),
+            },
             _ => return false,
         };
         let before = &before;
@@ -1357,7 +1383,7 @@ impl Session {
     }
 
     pub fn set_layer(&self, layer: i32) -> bool {
-        self.change_chosen(|e, chosen| e.set_layer(chosen, layer))
+        self.edit(|e, chosen| e.set_layer(chosen, layer))
     }
 
     pub fn set_shadow(&self, shadow: bool) -> bool {
@@ -1372,7 +1398,9 @@ impl Session {
         self.change_chosen(|e, chosen| {
             let can_change = |place: &&Place| match level.element(**place) {
                 Some(Element::Object(object)) => is_colorable(library.as_deref(), object),
-                Some(Element::Wall(_) | Element::Light(_) | Element::Text(_)) => true,
+                Some(
+                    Element::Wall(_) | Element::Light(_) | Element::Text(_) | Element::Pattern(_),
+                ) => true,
                 _ => false,
             };
             let chosen: Places = chosen.iter().filter(can_change).copied().collect();

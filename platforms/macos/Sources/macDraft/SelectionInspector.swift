@@ -1,8 +1,8 @@
 import MacDraftCore
 import SwiftUI
 
-/// Shows and changes the chosen objects, paths, walls, doors, lights and texts (REQ-018, REQ-022,
-/// REQ-024, REQ-027, REQ-028).
+/// Shows and changes the chosen objects, paths, walls, doors, lights, texts and patterns (REQ-018,
+/// REQ-022, REQ-024, REQ-027, REQ-028, REQ-035).
 @MainActor
 struct SelectionInspector: View {
     @ObservedObject var model: MapModel
@@ -18,13 +18,18 @@ struct SelectionInspector: View {
     private var hasWalls: Bool { selection.walls > 0 }
     private var hasLights: Bool { selection.lights > 0 }
     private var hasTexts: Bool { selection.texts > 0 }
+    private var hasPatterns: Bool { selection.patterns > 0 }
     private var hasObjects: Bool {
         selection.count > selection.paths + selection.walls + selection.lights + selection.texts
+            + selection.patterns
     }
     private var onlyLights: Bool { selection.count == selection.lights }
+    private var onlyPatterns: Bool { selection.count == selection.patterns }
 
     /// The kind of texture that all chosen elements can take.
-    private var textureKind: ElementKind? { onlyLights ? .lights : lineKind }
+    private var textureKind: ElementKind? {
+        onlyLights ? .lights : onlyPatterns ? .patterns : lineKind
+    }
 
     /// Only paths or only walls are chosen.
     private var lineKind: ElementKind? {
@@ -41,7 +46,7 @@ struct SelectionInspector: View {
             ContentUnavailableView(
                 "Nothing selected", systemImage: "cursorarrow",
                 description: Text(
-                    "Click an object, a path, a wall, a door or the middle of a light on the map, or drag a frame around several."))
+                    "Click an object, a path, a wall, a door, a pattern or the middle of a light on the map, or drag a frame around several."))
         } else {
             Form {
                 titleSection
@@ -60,6 +65,9 @@ struct SelectionInspector: View {
                 }
                 if hasTexts {
                     textSection
+                }
+                if hasPatterns {
+                    patternSection
                 }
                 if !selection.showsPoints && selection.count > selection.fixed {
                     actionSection
@@ -176,7 +184,7 @@ struct SelectionInspector: View {
 
     private var looksSection: some View {
         Section {
-            if hasObjects || hasPaths {
+            if hasObjects || hasPaths || hasPatterns {
                 Picker("Layer", selection: layer) {
                     if selection.layer == nil {
                         Text("Various").tag(Int32?.none)
@@ -281,6 +289,33 @@ struct SelectionInspector: View {
                 model.edit { $0.setText(change: change) }
             }
             Text("Double-click a text on the map to type in it.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// The colour is in the looks; the texture is chosen with "Other Texture…" when only patterns
+    /// are chosen.
+    private var patternSection: some View {
+        Section {
+            if onlyPatterns && selection.plain != true {
+                Button("No Texture") { model.edit { $0.setPattern(change: .plainColor) } }
+            }
+            if selection.plain == false {
+                // Several patterns with different values start from none.
+                NumberField(
+                    title: "Rotation", value: selection.textureRotation ?? 0, digits: 1, step: 5
+                ) { value in
+                    let degrees = max(-180, min(180, value))
+                    model.edit { $0.setPattern(change: .rotation(degrees: degrees)) }
+                }
+            }
+            Toggle(
+                "Outline",
+                isOn: Binding(
+                    get: { selection.outline ?? false },
+                    set: { on in model.edit { $0.setPattern(change: .outline(on: on)) } }))
+            Text("Choose Patterns in the library to change the corners.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

@@ -7,10 +7,14 @@ use std::ops::RangeInclusive;
 use serde_json::{Map, Value};
 
 use super::building::{bounds, is_inside, segments_cross};
-use super::{list_packs, number, vector, vectors, Change, Corner, Counter, Edit, Editor};
+use super::{
+    limited, list_packs, number, set, turn, vector, vectors, Change, Corner, Counter, Edit, Editor,
+    Motion, Order, Places,
+};
 use crate::geometry::Transform;
 use crate::library::Library;
-use crate::map::{Level, Pattern};
+use crate::map::{Level, List, Pattern, Place, Placement};
+use crate::pack::Category;
 use crate::texture::TextureRef;
 use crate::variant::{Color, Vec2};
 
@@ -81,15 +85,102 @@ pub fn pattern_outline(pattern: &Pattern) -> Vec<Vec2> {
     pattern.points.iter().map(|point| transform.apply(*point)).collect()
 }
 
+/// Whether a point of the map lies within a pattern.
+pub fn pattern_contains(pattern: &Pattern, point: Vec2) -> bool {
+    let outline = pattern_outline(pattern);
+    (3..=MAX_POINTS).contains(&outline.len()) && is_inside(&outline, point)
+}
+
+/// Whether a texture can fill a pattern: patterns, colourable patterns and simple tilesets.
+pub fn is_pattern_texture(texture: &TextureRef) -> bool {
+    let category = texture.inner().and_then(Category::of);
+    matches!(
+        category,
+        Some(Category::Patterns | Category::ColorablePatterns | Category::SimpleTilesets)
+    )
+}
+
+fn placement(pattern: &Pattern) -> Placement {
+    Placement { position: pattern.position, rotation: pattern.shape_rotation, scale: pattern.scale }
+}
+
+/// Moves, turns and scales the frame of a pattern; its points stay.
+pub(super) fn set_moved(fields: &mut Map<String, Value>, pattern: &Pattern, motion: &Motion) {
+    let (before, after) = (placement(pattern), motion.placement(&placement(pattern)));
+    set(fields, "position", vector(before.position), vector(after.position));
+    set(fields, "shape_rotation", number(before.rotation), number(after.rotation));
+    set(fields, "scale", vector(before.scale), vector(after.scale));
+}
+
+impl Pattern {
+    /// Its frame follows the motion, as an edit writes it.
+    pub fn moved(&self, motion: &Motion) -> Pattern {
+        let Placement { position, rotation, scale } = motion.placement(&placement(self));
+        Pattern { position, shape_rotation: rotation, scale, ..self.clone() }
+    }
+}
+
+/// Mirrors a pattern around a vertical line. Its points are mirrored in its own frame, so that
+/// the scale stays as it is; the texture keeps its rotation.
+pub(super) fn set_mirrored(fields: &mut Map<String, Value>, pattern: &Pattern, line: f64) {
+    let position = Vec2::new(2.0 * line - pattern.position.x, pattern.position.y);
+    let Some(position) = limited(position) else { return };
+    let points: Vec<Vec2> = pattern.points.iter().map(|p| Vec2::new(-p.x, p.y)).collect();
+    set(fields, "position", vector(pattern.position), vector(position));
+    let rotation = turn(-pattern.shape_rotation);
+    set(fields, "shape_rotation", number(pattern.shape_rotation), number(rotation));
+    set(fields, "points", vectors(&pattern.points), vectors(&points));
+}
+
+/// Writes the rotation of the texture, in degrees, if the pattern has a texture.
+pub(super) fn set_rotation(fields: &mut Map<String, Value>, pattern: &Pattern, degrees: f64) {
+    if !degrees.is_finite() {
+        return;
+    }
+    let mut style = pattern_style(pattern);
+    if style.texture.is_none() {
+        return;
+    }
+    style.rotation = (degrees * 10.0).round() / 10.0;
+    let before = fields.clone();
+    set_texture(fields, &style);
+    // The same angle may be written differently by others.
+    if pattern_style(pattern).rotation == style.rotation {
+        *fields = before;
+    }
+}
+
+/// Gives a pattern a texture with its rotation, or a plain colour.
+pub(super) fn set_pattern_texture(
+    fields: &mut Map<String, Value>,
+    pattern: &Pattern,
+    texture: Option<&TextureRef>,
+) {
+    let mut style = pattern_style(pattern);
+    if style.texture.as_ref() != texture {
+        style.texture = texture.cloned();
+        set_texture(fields, &style);
+    }
+}
+
+/// Where a pattern goes when the patterns are sorted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Rank {
+    /// Behind the others of its layer.
+    Back,
+    Stays,
+    /// In front of the others of its layer.
+    Front,
+}
+
 /// The number of the pattern at a point of the map: the topmost one that is not locked, in the
 /// highest layer and the latest of it.
 pub fn pattern_at(level: &Level, point: Vec2) -> Option<usize> {
-    let around = level.patterns.iter().enumerate().filter(|(_, pattern)| {
-        let outline = pattern_outline(pattern);
-        !pattern.common.locked
-            && (3..=MAX_POINTS).contains(&outline.len())
-            && is_inside(&outline, point)
-    });
+    let around = level
+        .patterns
+        .iter()
+        .enumerate()
+        .filter(|(_, pattern)| !pattern.common.locked && pattern_contains(pattern, point));
     around.max_by_key(|(number, pattern)| (pattern.layer, *number)).map(|(number, _)| number)
 }
 
@@ -198,6 +289,70 @@ impl Editor<'_> {
             changes.extend(list_packs(self.map, library, style.texture.as_ref()));
         }
         Edit { changes }
+    }
+
+    /// Gives the chosen patterns a layer, in front of the others of it (DEC-046). Returns their new
+    /// places.
+    pub(super) fn set_pattern_layer(
+        &self,
+        places: &[Place],
+        layer: i32,
+    ) -> (Option<Change>, Places) {
+        self.arrange(places, Vec::new(), |pattern, fields| {
+            if pattern.layer == layer {
+                return Rank::Stays;
+            }
+            fields.insert("layer".into(), layer.into());
+            Rank::Front
+        })
+    }
+
+    /// Moves the chosen patterns in front of or behind the others of their layer.
+    pub(super) fn reorder_patterns(
+        &self,
+        places: &[Place],
+        order: Order,
+    ) -> (Option<Change>, Places) {
+        self.arrange(places, Vec::new(), |_, _| match order {
+            Order::Front => Rank::Front,
+            Order::Back => Rank::Back,
+        })
+    }
+
+    /// Adds copies of patterns in front of the others of their layer. Returns their places.
+    pub(super) fn add_patterns(&self, copies: Vec<Value>) -> (Option<Change>, Places) {
+        self.arrange(&[], copies, |_, _| Rank::Stays)
+    }
+
+    /// Writes all patterns sorted by layer, stably, after the chosen ones were changed and new
+    /// ones were added in front of their layer. Returns the places of the chosen or new ones.
+    fn arrange(
+        &self,
+        places: &[Place],
+        added: Vec<Value>,
+        mut change: impl FnMut(&Pattern, &mut Map<String, Value>) -> Rank,
+    ) -> (Option<Change>, Places) {
+        let Some(patterns) = self.patterns() else { return (None, Vec::new()) };
+        let mut entries: Vec<(Value, Rank, bool)> =
+            patterns.into_iter().map(|value| (value, Rank::Stays, false)).collect();
+        for (element, _) in self.chosen(places) {
+            let (crate::map::Element::Pattern(pattern), Some(entry)) =
+                (element, entries.get_mut(element.place().at))
+            else {
+                continue;
+            };
+            if let Value::Object(fields) = &mut entry.0 {
+                entry.1 = change(pattern, fields);
+                entry.2 = true;
+            }
+        }
+        entries.extend(added.into_iter().map(|value| (value, Rank::Front, true)));
+        let layer = |value: &Value| value.get("layer").and_then(Value::as_i64).unwrap_or(0);
+        entries.sort_by_key(|(value, rank, _)| (layer(value), *rank));
+        let marked = entries.iter().enumerate().filter(|(_, entry)| entry.2);
+        let new = marked.map(|(at, _)| Place::new(List::Patterns, at)).collect();
+        let values = entries.into_iter().map(|(value, ..)| value).collect();
+        (self.patterns_change(values), new)
     }
 
     /// A pattern of the level that may be changed, its fields and all patterns of the document.

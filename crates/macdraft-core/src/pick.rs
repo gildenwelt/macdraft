@@ -1,5 +1,6 @@
 //! Finds elements below the pointer (REQ-018, REQ-022, REQ-024, REQ-027, REQ-028, REQ-030).
 
+use crate::edit::{pattern_contains, pattern_outline};
 use crate::geometry;
 use crate::map::{
     Element, Level, List, Object, Path, Place, Portal, PortalPlace, Text, Wall, WallKind,
@@ -16,8 +17,8 @@ pub fn choosable(level: &Level) -> impl DoubleEndedIterator<Item = Element<'_>> 
         let is_visible = match element {
             // Without a texture walls show a placeholder.
             Element::Wall(wall) => wall.texture.is_some(),
-            // Without one a light is soft.
-            Element::Light(_) | Element::Text(_) => true,
+            // Without one a light is soft, and a pattern has a plain colour.
+            Element::Light(_) | Element::Text(_) | Element::Pattern(_) => true,
             _ => element.texture().is_some_and(|texture| !texture.is_null()),
         };
         is_visible && !element.common().locked
@@ -32,6 +33,7 @@ pub fn outline(element: Element, assets: &dyn Assets) -> (Vec<Vec2>, bool) {
         Element::Wall(wall) => (wall.points.clone(), wall.closed),
         Element::Light(light) => (circle(light.position, LIGHT_MARK), true),
         Element::Text(text) => (text_corners(text, assets).to_vec(), true),
+        Element::Pattern(pattern) => (pattern_outline(pattern), true),
     }
 }
 
@@ -57,7 +59,7 @@ pub fn circle(middle: Vec2, radius: f64) -> Vec<Vec2> {
 pub fn bounds(element: Element, assets: &dyn Assets) -> Option<(Vec2, Vec2)> {
     let reach = match element {
         Element::Path(path) => path.width / 2.0,
-        Element::Object(_) | Element::Text(_) => 0.0,
+        Element::Object(_) | Element::Text(_) | Element::Pattern(_) => 0.0,
         // The frame of a light shows its range.
         Element::Light(light) => (light.range * scene::CELL - LIGHT_MARK).max(0.0),
         Element::Wall(wall) => wall_height(wall, assets) / 2.0,
@@ -184,6 +186,12 @@ pub fn at_in(
             let is_within =
                 |at: f64, low: f64, high: f64| at >= low - tolerance && at <= high + tolerance;
             is_within(point.x, low.x, high.x) && is_within(point.y, low.y, high.y)
+        }
+        Element::Pattern(pattern) => {
+            let outline = pattern_outline(pattern);
+            pattern_contains(pattern, point)
+                || (outline.len() >= 3
+                    && is_near(&outline, &vec![0.0; outline.len()], true, point, tolerance))
         }
     };
     elements.into_iter().rev().find(is_hit).map(|element| element.place())

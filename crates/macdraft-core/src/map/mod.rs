@@ -262,6 +262,7 @@ fn read_list(document: &Value, level: &mut Level, list: List, context: Context) 
         return;
     };
     match list {
+        List::Patterns => level.patterns = r.list("patterns", Pattern::read),
         List::Paths => level.paths = r.list("paths", Path::read),
         List::Objects => level.objects = r.list("objects", Object::read),
         List::Walls => level.walls = r.list("walls", |r| Wall::read(r, context)),

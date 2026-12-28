@@ -194,6 +194,12 @@ How the original draws and changes patterns (D unless marked):
 - Corners are grabbed within 16 points; dragging an edge adds a corner there.
   Deleting a corner of a pattern with three removes the pattern.
 
+How macDraft changes chosen patterns (REQ-035, C):
+
+- Moving, turning and scaling change `position`, `shape_rotation` and `scale`; `points` stay.
+- Mirroring mirrors `points` in the frame of the pattern, mirrors `position` and negates `shape_rotation`, so that `scale` stays positive; the texture keeps its `rotation`.
+- A new layer, front and back, and copies keep the patterns sorted by layer (DEC-046).
+
 ### 5.3 `walls`
 
 | Field | Meaning |

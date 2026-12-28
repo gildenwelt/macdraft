@@ -176,7 +176,7 @@ fn objects_change_their_order_and_layer() {
     assert_eq!(ids(&map), ["20", "23", "21", "22", "24", "25", "26"]);
     assert!(editor(&map).reorder(&places, Order::Back).0.is_empty());
 
-    let edit = editor(&map).set_layer(&objects([0, 5]), 700);
+    let (edit, _) = editor(&map).set_layer(&objects([0, 5]), 700);
     let (_, added) = apply(&mut map, &edit);
     assert_eq!((added.len(), find(&map, 0).layer), (0, 700), "the line exists elsewhere");
     let edit = editor(&map).set_shadow(&objects([0]), false);
@@ -627,7 +627,8 @@ enum Step {
 }
 
 fn step() -> impl Strategy<Value = Step> {
-    let place = || (0..3usize, 0..8usize).prop_map(|(list, at)| Place::new(List::ALL[list], at));
+    let place =
+        || (0..List::ALL.len(), 0..8usize).prop_map(|(list, at)| Place::new(List::ALL[list], at));
     let places = move || prop::collection::vec(place(), 0..5);
     prop_oneof![
         (places(), -1e4..1e4, -1e4..1e4, -7.0..7.0, 0.1..5.0)
@@ -664,7 +665,7 @@ proptest! {
                 Step::Mirror(p, x) => editor.mirror(&p, x),
                 Step::Duplicate(p) => editor.duplicate(&p, Vec2::new(3.0, 4.0)).0,
                 Step::Delete(p) => editor.delete(&p),
-                Step::Layer(p, layer) => editor.set_layer(&p, layer),
+                Step::Layer(p, layer) => editor.set_layer(&p, layer).0,
                 Step::Shadow(p, shadow) => editor.set_shadow(&p, shadow),
                 Step::Color(p, color) => {
                     let [a, r, g, b] = color.to_be_bytes();

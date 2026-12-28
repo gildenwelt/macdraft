@@ -1,12 +1,13 @@
 //! Elements that can be edited, whatever their kind.
 
-use super::{Common, Level, Light, Object, Path, Portal, Text, Wall, WallKind};
+use super::{Common, Level, Light, Object, Path, Pattern, Portal, Text, Wall, WallKind};
 use crate::pack::Category;
 use crate::texture::TextureRef;
 
-/// Lists of a level whose elements can be edited.
+/// Lists of a level whose elements can be edited. Patterns lie below everything else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum List {
+    Patterns,
     Paths,
     Objects,
     Walls,
@@ -15,11 +16,13 @@ pub enum List {
 }
 
 impl List {
-    pub const ALL: [Self; 5] = [Self::Paths, Self::Objects, Self::Walls, Self::Lights, Self::Texts];
+    pub const ALL: [Self; 6] =
+        [Self::Patterns, Self::Paths, Self::Objects, Self::Walls, Self::Lights, Self::Texts];
 
     /// Name in the file.
     pub fn key(self) -> &'static str {
         match self {
+            Self::Patterns => "patterns",
             Self::Paths => "paths",
             Self::Objects => "objects",
             Self::Walls => "walls",
@@ -28,9 +31,11 @@ impl List {
         }
     }
 
-    /// Textures for these elements. Texts have none.
+    /// Textures for these elements. Texts have none. Patterns also take colourable patterns and
+    /// simple tilesets.
     pub fn category(self) -> Option<Category> {
         match self {
+            Self::Patterns => Some(Category::Patterns),
             Self::Paths => Some(Category::Paths),
             Self::Objects => Some(Category::Objects),
             Self::Walls => Some(Category::Walls),
@@ -74,6 +79,7 @@ pub fn is_portal(texture: &TextureRef) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Element<'a> {
+    Pattern(&'a Pattern),
     Path(&'a Path),
     Object(&'a Object),
     Wall(&'a Wall),
@@ -84,6 +90,7 @@ pub enum Element<'a> {
 impl<'a> Element<'a> {
     pub fn place(&self) -> Place {
         match self {
+            Self::Pattern(pattern) => Place::new(List::Patterns, pattern.at),
             Self::Path(path) => Place::new(List::Paths, path.at),
             Self::Object(object) => Place::new(List::Objects, object.at),
             Self::Wall(wall) => Place::new(List::Walls, wall.at),
@@ -94,6 +101,7 @@ impl<'a> Element<'a> {
 
     pub fn common(&self) -> &'a Common {
         match self {
+            Self::Pattern(pattern) => &pattern.common,
             Self::Path(path) => &path.common,
             Self::Object(object) => &object.common,
             Self::Wall(wall) => &wall.common,
@@ -104,6 +112,7 @@ impl<'a> Element<'a> {
 
     pub fn texture(&self) -> Option<&'a TextureRef> {
         match self {
+            Self::Pattern(pattern) => pattern.texture.as_ref(),
             Self::Path(path) => path.texture.as_ref(),
             Self::Object(object) => object.texture.as_ref(),
             Self::Wall(wall) => wall.texture.as_ref(),
@@ -115,6 +124,7 @@ impl<'a> Element<'a> {
     /// Walls have none of their own.
     pub fn layer(&self) -> Option<i32> {
         match self {
+            Self::Pattern(pattern) => Some(pattern.layer),
             Self::Path(path) => Some(path.layer),
             Self::Object(object) => Some(object.layer),
             Self::Wall(_) | Self::Light(_) | Self::Text(_) => None,
@@ -130,11 +140,17 @@ impl<'a> Element<'a> {
 impl Level {
     /// Everything that can be edited, in the order of the places.
     pub fn elements(&self) -> impl DoubleEndedIterator<Item = Element<'_>> {
+        let patterns = self.patterns.iter().map(Element::Pattern);
         let paths = self.paths.iter().map(Element::Path);
         let objects = self.objects.iter().map(Element::Object);
         let walls = self.walls.iter().map(Element::Wall);
         let lights = self.lights.iter().map(Element::Light);
-        paths.chain(objects).chain(walls).chain(lights).chain(self.texts.iter().map(Element::Text))
+        patterns
+            .chain(paths)
+            .chain(objects)
+            .chain(walls)
+            .chain(lights)
+            .chain(self.texts.iter().map(Element::Text))
     }
 
     pub fn wall(&self, at: usize) -> Option<&Wall> {
@@ -149,6 +165,7 @@ impl Level {
     pub fn element(&self, place: Place) -> Option<Element<'_>> {
         let at = place.at;
         match place.list {
+            List::Patterns => self.patterns.iter().find(|e| e.at == at).map(Element::Pattern),
             List::Paths => self.paths.iter().find(|e| e.at == at).map(Element::Path),
             List::Objects => self.objects.iter().find(|e| e.at == at).map(Element::Object),
             List::Walls => self.walls.iter().find(|e| e.at == at).map(Element::Wall),

@@ -552,6 +552,41 @@ fn a_drawn_pattern_appears() {
 }
 
 #[test]
+fn a_mirrored_and_moved_pattern_appears_where_it_went() {
+    let fixture = Fixture::new();
+    let mut map = MapFile::from_bytes(map("patterns", json!([])).to_string().as_bytes()).unwrap();
+    let style = edit::PatternStyle {
+        texture: None,
+        color: macdraft_core::variant::Color { a: 255, r: 16, g: 32, b: 48 },
+        rotation: 0.0,
+        outline: false,
+        layer: 100,
+    };
+    // A triangle in the upper right of a square around the middle.
+    let points = [Vec2::new(256.0, 128.0), Vec2::new(512.0, 128.0), Vec2::new(512.0, 384.0)];
+    let drawn = Editor::new(&map, 0).unwrap().insert_pattern(&Library::default(), &points, &style);
+    assert!(map.apply(&drawn));
+    let image = fixture.draw(&serde_json::from_str(&map.to_text()).unwrap());
+    assert_pixel(&image, (120, 40), [16, 32, 48, 255]);
+    assert_pixel(&image, (68, 56), GROUND);
+
+    // Mirrored, it lies in the upper left.
+    let place = macdraft_core::map::Place::new(macdraft_core::map::List::Patterns, 0);
+    let mirrored = Editor::new(&map, 0).unwrap().mirror(&[place], 384.0);
+    assert!(map.apply(&mirrored));
+    let image = fixture.draw(&serde_json::from_str(&map.to_text()).unwrap());
+    assert_pixel(&image, (68, 56), [16, 32, 48, 255]);
+    assert_pixel(&image, (124, 56), GROUND);
+
+    let shift = edit::Motion::shift(Vec2::new(256.0, 0.0));
+    let moved = Editor::new(&map, 0).unwrap().transform(&[place], &shift);
+    assert!(map.apply(&moved));
+    let image = fixture.draw(&serde_json::from_str(&map.to_text()).unwrap());
+    assert_pixel(&image, (132, 56), [16, 32, 48, 255]);
+    assert_pixel(&image, (68, 56), GROUND);
+}
+
+#[test]
 fn roofs_are_shaded_by_the_sun() {
     let image = Fixture::new().draw(&map(
         "roofs",

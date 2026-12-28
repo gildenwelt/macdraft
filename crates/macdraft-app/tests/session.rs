@@ -1860,7 +1860,29 @@ fn patterns_are_drawn_and_changed() {
 
     let kept = workspace.settings().pattern();
     assert_eq!((kept.shape, kept.layer, kept.outline), (PatternShape::Polygon, -100, true));
-    for _ in 0..7 {
+
+    // Without a kind in the library they are chosen, copied and moved like other elements.
+    session.set_focus(None);
+    session.press(at(4.0, 4.0), false);
+    assert!(!session.release());
+    let chosen = session.chosen();
+    assert_eq!((chosen.count, chosen.patterns, chosen.layer), (1, 1, Some(100)));
+    assert_eq!((chosen.outline, chosen.plain), (Some(true), Some(false)));
+    assert!(session.duplicate_chosen());
+    assert_eq!(patterns(&session).len(), 3);
+    assert_eq!(patterns(&session)[2]["position"], "Vector2( 128, 128 )", "in front of its layer");
+    workspace.settings().set_snaps(false);
+    // Only the copy reaches below the original.
+    session.press(at(50.0, 80.0), false);
+    session.drag(at(58.0, 80.0), false, false);
+    assert!(session.release());
+    assert_eq!(patterns(&session)[2]["position"], "Vector2( 160, 128 )");
+    assert!(session.set_layer(-100));
+    assert_eq!(patterns(&session)[1]["position"], "Vector2( 160, 128 )", "behind the other layer");
+    assert_eq!(session.chosen().layer, Some(-100), "still chosen");
+    assert!(session.set_property(&Property::Outline(false)));
+    assert_eq!(session.chosen().outline, Some(false));
+    for _ in 0..11 {
         assert!(session.undo());
     }
     assert_eq!(session.text().unwrap(), original);

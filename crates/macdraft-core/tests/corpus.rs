@@ -116,7 +116,10 @@ fn every_element_can_be_edited() {
                 let count = match level.element(place).unwrap() {
                     Element::Path(path) => path.edit_points.len(),
                     Element::Wall(wall) => wall.points.len(),
-                    Element::Object(_) | Element::Light(_) | Element::Text(_) => 0,
+                    Element::Object(_)
+                    | Element::Light(_)
+                    | Element::Text(_)
+                    | Element::Pattern(_) => 0,
                 };
                 let to = Vec2::new(1234.5, 678.9);
                 for change in [
@@ -136,7 +139,7 @@ fn every_element_can_be_edited() {
                     0 => editor.transform(&places, &motion),
                     1 => editor.mirror(&places, 500.0),
                     2 => editor.duplicate(half, Vec2::new(128.0, 128.0)).0,
-                    3 => editor.set_layer(&places, 700),
+                    3 => editor.set_layer(&places, 700).0,
                     4 => editor.set_shadow(half, false),
                     5 => editor.reorder(half, Order::Front).0,
                     6 => editor.reorder(half, Order::Back).0,

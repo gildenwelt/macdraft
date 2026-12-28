@@ -35,7 +35,8 @@ pub use material::{
     material_brush_radius, material_smooth, used_materials, MaterialStroke, MATERIAL_SIZES,
 };
 pub use pattern::{
-    crosses_itself, pattern_at, pattern_outline, pattern_style, PatternStyle, PATTERN_ROTATIONS,
+    crosses_itself, is_pattern_texture, pattern_at, pattern_contains, pattern_outline,
+    pattern_style, PatternStyle, PATTERN_ROTATIONS,
 };
 pub use portal::{spot, NewPortal, PortalProperty, Spot, NO_TEXTURE, RADII};
 pub use shape::{least, nearest, PointChange, WIDTHS};
@@ -453,6 +454,11 @@ pub enum Property {
     Font(String),
     FontSize(i32),
     TextBox(Option<TextBox>),
+    /// Of patterns: the outline, the rotation of the texture in degrees, and a plain colour
+    /// instead of the texture.
+    Outline(bool),
+    TextureRotation(f64),
+    PlainColor,
 }
 
 fn joint_number(joint: Joint) -> i32 {
@@ -539,6 +545,7 @@ impl<'a> Editor<'a> {
             Element::Wall(wall) => set_wall(fields, wall, &wall.moved(motion)),
             Element::Light(light) => light::set_moved(fields, light, motion),
             Element::Text(text) => text::set_moved(fields, text, motion),
+            Element::Pattern(pattern) => pattern::set_moved(fields, pattern, motion),
         })
     }
 
@@ -551,6 +558,7 @@ impl<'a> Editor<'a> {
             Element::Light(light) => light::set_mirrored(fields, light, line),
             // Letters are never mirrored.
             Element::Text(_) => {}
+            Element::Pattern(pattern) => pattern::set_mirrored(fields, pattern, line),
             Element::Object(object) => {
                 let before = &object.placement;
                 let mirror = !object.mirror;
@@ -581,7 +589,8 @@ impl<'a> Editor<'a> {
                     set_wall(fields, wall, &after);
                 }
             }
-            Element::Object(_) | Element::Light(_) | Element::Text(_) => {}
+            // Corners of patterns are changed with the library (REQ-034).
+            Element::Object(_) | Element::Light(_) | Element::Text(_) | Element::Pattern(_) => {}
         })
     }
 
@@ -647,6 +656,15 @@ impl<'a> Editor<'a> {
                 {
                     text::set_box(fields, text_box.as_ref());
                 }
+                (Element::Pattern(pattern), Property::Outline(on)) => {
+                    set(fields, "outline", pattern.outline.into(), (*on).into());
+                }
+                (Element::Pattern(pattern), Property::TextureRotation(degrees)) => {
+                    pattern::set_rotation(fields, pattern, *degrees);
+                }
+                (Element::Pattern(pattern), Property::PlainColor) => {
+                    pattern::set_pattern_texture(fields, pattern, None);
+                }
                 _ => {}
             }
         })
@@ -657,7 +675,11 @@ impl<'a> Editor<'a> {
     pub fn set_texture(&self, library: &Library, places: &[Place], texture: &TextureRef) -> Edit {
         let mut edit = self.each(places, |element, fields| {
             let list = element.place().list;
-            if list != List::Objects && List::of(texture) == Some(list) {
+            if let Element::Pattern(pattern) = element {
+                if is_pattern_texture(texture) {
+                    pattern::set_pattern_texture(fields, pattern, Some(texture));
+                }
+            } else if list != List::Objects && List::of(texture) == Some(list) {
                 fields.insert("texture".into(), texture.path().into());
             }
         });
@@ -667,18 +689,28 @@ impl<'a> Editor<'a> {
         edit
     }
 
-    pub fn set_layer(&self, places: &[Place], layer: i32) -> Edit {
-        self.each(places, |element, fields| {
+    /// Returns the places afterwards: patterns stay sorted by layer (DEC-046).
+    pub fn set_layer(&self, places: &[Place], layer: i32) -> (Edit, Places) {
+        let (patterns, mut others): (Places, Places) =
+            places.iter().partition(|place| place.list == List::Patterns);
+        let mut edit = self.each(&others, |element, fields| {
             if element.layer().is_some_and(|known| known != layer) {
                 fields.insert("layer".into(), layer.into());
             }
-        })
+        });
+        if patterns.is_empty() {
+            return (edit, others);
+        }
+        let (change, new) = self.set_pattern_layer(&patterns, layer);
+        edit.changes.extend(change);
+        others.extend(new);
+        (edit, others)
     }
 
     pub fn set_shadow(&self, places: &[Place], shadow: bool) -> Edit {
         self.each(places, |element, fields| {
             let (known, key) = match element {
-                Element::Path(_) => return,
+                Element::Path(_) | Element::Pattern(_) => return,
                 Element::Object(object) => (object.shadow, "shadow"),
                 Element::Wall(wall) => (wall.shadow, "shadow"),
                 Element::Light(light) => (light.shadows, "shadows"),
@@ -693,6 +725,9 @@ impl<'a> Editor<'a> {
     pub fn set_color(&self, places: &[Place], color: Color) -> Edit {
         self.each(places, |element, fields| match element {
             Element::Path(_) => {}
+            Element::Pattern(pattern) => {
+                set(fields, "color", pattern.color.to_text().into(), color.to_text().into());
+            }
             Element::Wall(wall) => {
                 set(fields, "color", wall.color.to_text().into(), color.to_text().into());
             }
@@ -749,7 +784,7 @@ impl<'a> Editor<'a> {
         let mut fields = Map::new();
         let mut set = |key: &str, value: Value| _ = fields.insert(key.to_owned(), value);
         match line.list {
-            List::Objects | List::Lights | List::Texts => return nothing,
+            List::Patterns | List::Objects | List::Lights | List::Texts => return nothing,
             List::Paths => {
                 let Some(path) = line.path() else { return nothing };
                 set("position", vector(path.placement.position));
@@ -820,6 +855,7 @@ impl<'a> Editor<'a> {
         let mut copied_groups: BTreeMap<String, Value> = BTreeMap::new();
         let mut ends: BTreeMap<List, usize> = BTreeMap::new();
         let (mut changes, mut copies) = (Vec::new(), Vec::new());
+        let mut patterns = Vec::new();
         let motion = Motion::shift(shift);
         for (element, value) in self.movable(places) {
             let mut copy = value.clone();
@@ -833,6 +869,7 @@ impl<'a> Editor<'a> {
                 }
                 Element::Light(light) => light::set_moved(fields, light, &motion),
                 Element::Text(text) => text::set_moved(fields, text, &motion),
+                Element::Pattern(pattern) => pattern::set_moved(fields, pattern, &motion),
                 Element::Wall(wall) => {
                     set_wall(fields, wall, &wall.moved(&motion));
                     let portals = fields.get_mut("portals").and_then(Value::as_array_mut);
@@ -854,11 +891,21 @@ impl<'a> Editor<'a> {
                 fields.insert("prefab_id".into(), copied_groups[group].clone());
             }
             let list = element.place().list;
+            // They stay sorted by layer (DEC-046).
+            if list == List::Patterns {
+                patterns.push(copy);
+                continue;
+            }
             let end = ends.entry(list).or_insert_with(|| self.list(list).len());
             let place = Place::new(list, *end);
             *end += 1;
             changes.push(self.insertion(place, copy));
             copies.push(place);
+        }
+        if !patterns.is_empty() {
+            let (change, places) = self.add_patterns(patterns);
+            changes.extend(change);
+            copies.extend(places);
         }
         if !changes.is_empty() {
             changes.extend(ids.change().into_iter().chain(groups.change()));
@@ -870,7 +917,15 @@ impl<'a> Editor<'a> {
     /// places as well.
     pub fn reorder(&self, places: &[Place], order: Order) -> (Edit, Places) {
         let (mut changes, mut new) = (Vec::new(), Vec::new());
-        for list in List::ALL {
+        // Patterns only within their layer (DEC-046).
+        let patterns: Places =
+            places.iter().copied().filter(|place| place.list == List::Patterns).collect();
+        if !patterns.is_empty() {
+            let (change, places) = self.reorder_patterns(&patterns, order);
+            changes.extend(change);
+            new.extend(places);
+        }
+        for list in List::ALL.into_iter().filter(|list| *list != List::Patterns) {
             let chosen = self.movable(places).map(|(element, value)| (element.place(), value));
             let chosen: Vec<(Place, &Value)> =
                 chosen.filter(|(place, _)| place.list == list).collect();

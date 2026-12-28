@@ -23,7 +23,7 @@ Pattern shapes are drawn as rectangles, ellipses and polygons, and a pattern is 
 - A click beside it, Escape, another kind or another level lets go of the chosen pattern.
 - Patterns that are turned, moved or scaled are found and changed correctly; their points stay in their own frame.
 - While the library shows patterns, nothing else is chosen ([REQ-030](030-the-library-chooses-only-its-kind.md)).
-- Choosing patterns with the other elements, moving, copying and changing them in the inspector come later.
+- Choosing patterns with the other elements, moving, copying and changing them in the inspector is [REQ-035](035-patterns-as-elements.md).
 
 ## Notes
 

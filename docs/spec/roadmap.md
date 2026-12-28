@@ -81,7 +81,7 @@ It is built in steps:
 - **M6e Water:** paint water with the brush and with shapes, take it away, choose a lake and change its look, turn the border off: REQ-032.
 - **M6f Materials:** paint materials into a layer and erase them, make them smooth: REQ-033.
 - **M6g Patterns:** draw patterns as rectangles, ellipses and polygons, choose one by a click, change its look and corners: REQ-034.
-- **M6h Patterns as elements:** choose patterns with the other elements, move, turn, copy and delete them, change them in the inspector (planned).
+- **M6h Patterns as elements:** choose patterns with the other elements, move, turn, mirror, copy, reorder and delete them, change them in the inspector: REQ-035.
 
 ## Feature coverage
 

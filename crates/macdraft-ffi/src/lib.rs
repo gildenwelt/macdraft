@@ -172,6 +172,30 @@ impl From<LightChange> for Property {
     }
 }
 
+/// A value of the chosen patterns (REQ-035).
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum PatternChange {
+    Outline {
+        on: bool,
+    },
+    /// Of the texture.
+    Rotation {
+        degrees: f64,
+    },
+    /// No texture.
+    PlainColor,
+}
+
+impl From<PatternChange> for Property {
+    fn from(change: PatternChange) -> Self {
+        match change {
+            PatternChange::Outline { on } => Self::Outline(on),
+            PatternChange::Rotation { degrees } => Self::TextureRotation(degrees),
+            PatternChange::PlainColor => Self::PlainColor,
+        }
+    }
+}
+
 /// A value of the chosen texts (REQ-028).
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum TextChange {
@@ -416,7 +440,8 @@ impl From<LineProperty> for Property {
 }
 
 /// The chosen elements. Values that differ between them are missing. Position, rotation and scale
-/// are only known for a single object.
+/// are only known for a single object; the position also for a single light or text, position
+/// and rotation for a single pattern.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ChosenElements {
     /// Of every kind.
@@ -470,6 +495,12 @@ pub struct ChosenElements {
     /// As AARRGGBB.
     pub box_background: Option<u32>,
     pub box_border: Option<u32>,
+    pub patterns: u64,
+    /// Of patterns: whether they have a plain colour instead of a texture, the outline, and the
+    /// rotation of the texture in degrees.
+    pub plain: Option<bool>,
+    pub outline: Option<bool>,
+    pub texture_rotation: Option<f64>,
     /// The chosen door, if it is chosen. Nothing else is chosen then.
     pub portal: Option<ChosenPortal>,
 }
@@ -1681,6 +1712,10 @@ impl MapSession {
             box_width: same_box.map(|b| b.border_width.round() as i32),
             box_background: same_box.map(|b| number_of(b.background)),
             box_border: same_box.map(|b| number_of(b.border)),
+            patterns: chosen.patterns as u64,
+            plain: chosen.plain,
+            outline: chosen.outline,
+            texture_rotation: chosen.texture_rotation,
             portal: chosen.portal.map(|portal| ChosenPortal {
                 texture: portal.texture.map(|texture| texture.path().to_owned()),
                 closed: portal.closed,
@@ -1739,6 +1774,11 @@ impl MapSession {
 
     /// Changes the chosen lights.
     pub fn set_light(&self, change: LightChange) -> bool {
+        self.session.set_property(&change.into())
+    }
+
+    /// Changes the chosen patterns.
+    pub fn set_pattern(&self, change: PatternChange) -> bool {
         self.session.set_property(&change.into())
     }
 

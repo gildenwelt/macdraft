@@ -113,6 +113,7 @@ impl Kind {
 impl From<List> for Kind {
     fn from(list: List) -> Self {
         match list {
+            List::Patterns => Self::Patterns,
             List::Objects => Self::Objects,
             List::Paths => Self::Paths,
             List::Walls => Self::Walls,
