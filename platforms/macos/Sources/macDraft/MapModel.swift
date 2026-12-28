@@ -244,6 +244,19 @@ final class MapModel: ObservableObject {
     /// The shading of the roofs of the shown level (REQ-036).
     @Published private(set) var roofLook: RoofLook?
 
+    /// Turns scattering of objects on or off (REQ-037).
+    func setScattering(_ on: Bool) {
+        session.setScattering(on: on)
+        refresh()
+    }
+
+    /// Chooses an object to scatter, alone or with `add` in addition; `add` takes a chosen one
+    /// away.
+    func chooseScattered(_ texture: String, add: Bool) {
+        session.chooseScattered(texture: texture, add: add)
+        refresh()
+    }
+
     /// Chooses the style of new roofs (REQ-036).
     func setRoofTexture(_ texture: String?) {
         session.setRoofTexture(texture: texture)

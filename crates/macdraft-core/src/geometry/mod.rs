@@ -12,6 +12,7 @@ mod wall;
 
 pub use floor::{fill, floor_pieces, FloorPiece};
 pub use outline::{corners, cut_lines, cut_outlines, Bitmap, Fill, Offsets};
+pub use random::Random;
 pub use roof::{roof_shape, RoofFace, RoofShape};
 pub use shore::{shore_distance, ShoreDistance, MAX_DISTANCE};
 pub use strip::{strip, Crowded, Strip, StripVertex};

@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use macdraft_app::{
     BuildingBrush, BuildingShape, ExportJob, ExportRequest, ExportState, Kind, LevelExport,
-    PatternShape, Phase, PortalStyle, RoofBrush, RoofMode, RoofType, Session, Settings, WaterShape,
-    Workspace,
+    PatternShape, Phase, PortalStyle, RoofBrush, RoofMode, RoofType, ScatterBrush, Session,
+    Settings, WaterShape, Workspace,
 };
 use macdraft_core::edit::{
     usual_box, LineStyle, Order, PortalProperty, Property, RoofShading, TextStyle, NO_TEXTURE,
@@ -704,6 +704,20 @@ pub struct Brush {
     pub roof_width: f64,
     /// The style of new roofs. Changed with `set_roof_texture`.
     pub roof_texture: Option<String>,
+    /// Whether the library scatters objects (REQ-037). Changed with `set_scattering`.
+    pub scattering: bool,
+    /// The objects to scatter. Changed with `choose_scattered`.
+    pub scatter_textures: Vec<String>,
+    /// From and to, in degrees.
+    pub scatter_rotation_from: f64,
+    pub scatter_rotation_to: f64,
+    pub scatter_scale_from: f64,
+    pub scatter_scale_to: f64,
+    /// In cells.
+    pub scatter_spread: f64,
+    /// As AARRGGBB; none keeps the colour of the brush.
+    pub scatter_colors: Vec<u32>,
+    pub scatter_under: bool,
 }
 
 /// The water of the shown level (REQ-032).
@@ -2032,6 +2046,30 @@ impl MapSession {
         self.session.set_material_smooth(on)
     }
 
+    /// Turns scattering on or off (REQ-037).
+    pub fn set_scattering(&self, on: bool) {
+        self.session.set_scattering(on);
+    }
+
+    /// Chooses an object to scatter alone, or with `add` in addition, or takes it away.
+    pub fn choose_scattered(&self, texture: String, add: bool) {
+        self.session.choose_scattered(TextureRef::new(texture), add);
+    }
+
+    /// Begins a stroke of scattered objects. Returns whether the pointer scatters.
+    pub fn press_scatter(&self, x: f64, y: f64, invert: bool) -> bool {
+        self.session.press_scatter(Vec2::new(x, y), invert)
+    }
+
+    pub fn drag_scatter(&self, x: f64, y: f64, invert: bool) {
+        self.session.drag_scatter(Vec2::new(x, y), invert);
+    }
+
+    /// Puts the stroke into the map as one step. Returns whether the map has changed.
+    pub fn release_scatter(&self) -> bool {
+        self.session.release_scatter()
+    }
+
     /// Begins a box of a roof. Returns whether the press was taken; otherwise it may be a point
     /// of a ridge (REQ-036).
     pub fn press_roof(&self, x: f64, y: f64, invert: bool) -> bool {
@@ -2365,6 +2403,15 @@ impl MapSession {
             roof_shape: brush.roof.kind.into(),
             roof_width: brush.roof.width,
             roof_texture: brush.roof.texture.as_ref().map(|t| t.path().to_owned()),
+            scattering: brush.scatter.on,
+            scatter_textures: brush.scatter.textures.iter().map(|t| t.path().to_owned()).collect(),
+            scatter_rotation_from: brush.scatter.rotation.0,
+            scatter_rotation_to: brush.scatter.rotation.1,
+            scatter_scale_from: brush.scatter.scale.0,
+            scatter_scale_to: brush.scatter.scale.1,
+            scatter_spread: brush.scatter.spread,
+            scatter_colors: brush.scatter.colors.iter().map(|c| number_of(*c)).collect(),
+            scatter_under: brush.scatter.under,
         }
     }
 
@@ -2456,6 +2503,16 @@ impl MapSession {
                 width: brush.roof_width,
                 texture: self.session.brush().roof.texture,
             },
+            scatter: ScatterBrush {
+                on: brush.scattering,
+                textures: Vec::new(),
+                rotation: (brush.scatter_rotation_from, brush.scatter_rotation_to),
+                scale: (brush.scatter_scale_from, brush.scatter_scale_to),
+                spread: brush.scatter_spread,
+                colors: brush.scatter_colors.into_iter().map(color_of).collect(),
+                under: brush.scatter_under,
+            },
+            scattered: None,
         });
     }
 

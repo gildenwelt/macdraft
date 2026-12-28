@@ -41,6 +41,8 @@ final class CanvasView: NSView {
     private var isPatterning = false
     /// The box of a roof is being dragged (REQ-036).
     private var isRoofing = false
+    /// Objects are being scattered (REQ-037).
+    private var isScattering = false
     private var sizeLabel: NSTextField?
     private var isOverGrip = false
     /// Where the pointer is, while it is above the map.
@@ -487,6 +489,9 @@ final class CanvasView: NSView {
             // Rectangles and ellipses are dragged, corners are grabbed, buildings are chosen
             // (REQ-029).
             isShaping = true
+        } else if model.isPlacing && model.brush.scattering && model.brush.kind == .objects {
+            let at = pixel(event)
+            isScattering = session.pressScatter(x: at.x, y: at.y, invert: invertsSnapping(event))
         } else if model.isPlacing {
             let at = pixel(event)
             if drawsFloors {
@@ -519,6 +524,10 @@ final class CanvasView: NSView {
         if isMaterializing {
             let at = pixel(event)
             session.dragMaterial(x: at.x, y: at.y)
+            updatePointer(event)
+        } else if isScattering {
+            let at = pixel(event)
+            session.dragScatter(x: at.x, y: at.y, invert: invertsSnapping(event))
             updatePointer(event)
         } else if isRoofing {
             let at = pixel(event)
@@ -573,6 +582,11 @@ final class CanvasView: NSView {
         if isMaterializing {
             isMaterializing = false
             model.edit { $0.releaseMaterial() }
+            return
+        }
+        if isScattering {
+            isScattering = false
+            model.edit { $0.releaseScatter() }
             return
         }
         if isRoofing {

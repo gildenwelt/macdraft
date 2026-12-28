@@ -365,3 +365,15 @@
 "Choose a style; each click adds a point of the ridge. Double-click or Return finishes the roof. Delete removes the last point." = "Wähle einen Stil; jeder Klick setzt einen Punkt des Firsts. Ein Doppelklick oder Return schließt das Dach ab. Löschen entfernt den letzten Punkt.";
 "Choose Roofs in the library to change the shading of the level." = "Wähle Dächer in der Bibliothek, um die Schattierung der Ebene zu ändern.";
 "Click an object, a path, a wall, a door, a pattern, a roof or the middle of a light on the map, or drag a frame around several." = "Klicke ein Objekt, einen Pfad, eine Wand, eine Tür, ein Muster, ein Dach oder die Mitte eines Lichts auf der Karte an oder ziehe einen Rahmen um mehrere.";
+"Place" = "Platzieren";
+"Scatter" = "Streuen";
+"Angle" = "Winkel";
+"From" = "Von";
+"To" = "Bis";
+"Spread" = "Abstand";
+"Add or Remove a Color" = "Farbe hinzufügen oder entfernen";
+"Clear Colors" = "Farben leeren";
+"%lld objects chosen" = "%lld Objekte gewählt";
+"Click an object to scatter it alone; its plus or Command-click adds or removes one. Hold and drag on the map: the objects of a stroke keep their distance, and a stroke is one step." = "Klicke ein Objekt an, um nur dieses zu streuen; sein Plus oder Befehl-Klick fügt eins hinzu oder entfernt es. Halte die Maustaste und ziehe auf der Karte: Die Objekte eines Zugs halten Abstand, und ein Zug ist ein Schritt.";
+"Scatter Too" = "Auch streuen";
+"Do Not Scatter" = "Nicht streuen";

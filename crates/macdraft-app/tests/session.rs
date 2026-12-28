@@ -1972,3 +1972,89 @@ fn roofs_are_drawn_and_changed() {
     }
     assert_eq!(session.text().unwrap(), original);
 }
+
+#[test]
+fn objects_are_scattered_in_one_step() {
+    let (folder, workspace, session, _picture) = editable();
+    let red = image([250, 0, 0]);
+    let files = [
+        ("textures/objects/stone.png", red.as_slice()),
+        ("textures/objects/bush.png", red.as_slice()),
+    ];
+    fs::write(folder.path().join("s.dungeondraft_pack"), fixtures::pack("Scatter", "1", &files))
+        .unwrap();
+    workspace.set_packs(vec![folder.path().to_owned()], Vec::new());
+    let start = Instant::now();
+    while session.textures(Kind::Objects, Scope::All, "", Some("Scatter"), None).textures.len() < 2
+    {
+        assert!(start.elapsed() < Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    wait(&session, "a picture", is_settled);
+    let original = session.text().unwrap();
+    let objects = |session: &Session| {
+        let document: Value = serde_json::from_str(&session.text().unwrap()).unwrap();
+        document["world"]["levels"]["0"]["objects"].as_array().cloned().unwrap_or_default()
+    };
+    let stone = TextureRef::new("res://packs/Scatter/textures/objects/stone.png");
+    let bush = TextureRef::new("res://packs/Scatter/textures/objects/bush.png");
+    assert!(!session.press_scatter(at(8.0, 96.0), false), "only while scattering");
+
+    session.set_scattering(true);
+    assert!(session.brush().texture.is_none(), "nothing is chosen yet");
+    session.choose_scattered(stone.clone(), false);
+    session.choose_scattered(bush.clone(), true);
+    session.choose_scattered(stone.clone(), true);
+    session.choose_scattered(stone.clone(), true);
+    assert_eq!(session.brush().scatter.textures, [bush.clone(), stone.clone()]);
+    assert!(session.brush().texture.is_some());
+    let mut brush = session.brush();
+    brush.scatter.rotation = (0.0, 0.0);
+    brush.scatter.scale = (9.0, 1.0);
+    brush.scatter.spread = 0.0;
+    session.set_brush(brush);
+    let scatter = session.brush().scatter;
+    assert_eq!((scatter.scale, scatter.spread), ((1.0, 4.0), 0.0), "in range, lower end first");
+    let mut brush = session.brush();
+    brush.scatter.scale = (1.0, 1.0);
+    session.set_brush(brush);
+
+    // Objects 64 wide keep their distance within the stroke, which is one step.
+    workspace.settings().set_snaps(false);
+    assert!(session.press_scatter(at(8.0, 96.0), false));
+    let mut x = 8.0;
+    while x < 190.0 {
+        x += 4.0;
+        session.drag_scatter(at(x, 96.0), false);
+    }
+    assert_eq!(objects(&session).len(), 2, "only shown while the pointer is held");
+    assert!(session.release_scatter());
+    let all = objects(&session);
+    assert_eq!(all.len(), 2 + 12);
+    let xs: Vec<f64> = all[2..]
+        .iter()
+        .map(|o| {
+            let text = o["position"].as_str().unwrap();
+            text.trim_start_matches("Vector2( ").split(',').next().unwrap().parse().unwrap()
+        })
+        .collect();
+    assert!(xs.windows(2).all(|pair| pair[1] - pair[0] >= 64.0), "{xs:?}");
+    assert!(all[2..].iter().all(|o| o["texture"] == stone.path() || o["texture"] == bush.path()));
+    assert_eq!(workspace.settings().scatter().textures, [bush, stone]);
+
+    // Under puts the stroke below the others; Escape discards a stroke.
+    let mut brush = session.brush();
+    brush.scatter.under = true;
+    session.set_brush(brush);
+    assert!(session.press_scatter(at(32.0, 112.0), false));
+    assert!(session.release_scatter());
+    assert_eq!(objects(&session)[0]["position"], "Vector2( 128, 448 )");
+    assert!(session.press_scatter(at(64.0, 112.0), false));
+    session.cancel_editing();
+    assert!(!session.release_scatter());
+    session.set_scattering(false);
+    assert!(session.brush().texture.is_none());
+    assert!(session.undo());
+    assert!(session.undo());
+    assert_eq!(session.text().unwrap(), original);
+}

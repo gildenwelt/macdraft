@@ -365,3 +365,15 @@
 "Choose a style; each click adds a point of the ridge. Double-click or Return finishes the roof. Delete removes the last point." = "Choose a style; each click adds a point of the ridge. Double-click or Return finishes the roof. Delete removes the last point.";
 "Choose Roofs in the library to change the shading of the level." = "Choose Roofs in the library to change the shading of the level.";
 "Click an object, a path, a wall, a door, a pattern, a roof or the middle of a light on the map, or drag a frame around several." = "Click an object, a path, a wall, a door, a pattern, a roof or the middle of a light on the map, or drag a frame around several.";
+"Place" = "Place";
+"Scatter" = "Scatter";
+"Angle" = "Angle";
+"From" = "From";
+"To" = "To";
+"Spread" = "Spread";
+"Add or Remove a Color" = "Add or Remove a Colour";
+"Clear Colors" = "Clear Colours";
+"%lld objects chosen" = "%lld objects chosen";
+"Click an object to scatter it alone; its plus or Command-click adds or removes one. Hold and drag on the map: the objects of a stroke keep their distance, and a stroke is one step." = "Click an object to scatter it alone; its plus or Command-click adds or removes one. Hold and drag on the map: the objects of a stroke keep their distance, and a stroke is one step.";
+"Scatter Too" = "Scatter Too";
+"Do Not Scatter" = "Do Not Scatter";

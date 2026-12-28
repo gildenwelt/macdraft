@@ -203,6 +203,9 @@ private struct ObjectTile: View {
         kind == .materials && model.usedMaterials.contains(choice.path)
     }
 
+    /// Objects are scattered (REQ-037).
+    private var scatters: Bool { kind == .objects && model.brush.scattering && !forFloors }
+
     /// Terrain: the texture of the slot being painted.
     private var isChosen: Bool {
         if forFloors {
@@ -216,6 +219,9 @@ private struct ObjectTile: View {
         }
         if kind == .roofs {
             return choice.path == model.brush.roofTexture
+        }
+        if kind == .objects && model.brush.scattering {
+            return model.brush.scatterTextures.contains(choice.path)
         }
         guard kind == .terrain else { return choice.path == model.brush.texture }
         guard let terrain = model.terrain, let slot = terrain.painting.map(Int.init) else {
@@ -240,6 +246,9 @@ private struct ObjectTile: View {
             } else if kind == .roofs {
                 // Roofs are drawn with the chosen style (REQ-036).
                 model.setRoofTexture(choice.path)
+            } else if kind == .objects && model.brush.scattering {
+                // A click scatters this object alone (REQ-037).
+                model.chooseScattered(choice.path, add: false)
             } else if kind == .terrain {
                 let path = choice.path
                 model.edit { $0.paintWith(texture: path) }
@@ -261,6 +270,27 @@ private struct ObjectTile: View {
             .foregroundStyle(isFavorite ? Color.yellow : Color.secondary)
             .padding(4)
             .opacity(isFavorite || isHovered ? 1 : 0)
+        }
+        .overlay(alignment: .topLeading) {
+            if scatters {
+                // Adds the object to those scattered, or takes it away (REQ-037).
+                Button(
+                    isChosen ? "Do Not Scatter" : "Scatter Too",
+                    systemImage: isChosen ? "checkmark.circle.fill" : "plus.circle"
+                ) {
+                    model.chooseScattered(choice.path, add: true)
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .foregroundStyle(isChosen ? Color.accentColor : Color.secondary)
+                .padding(4)
+            }
+        }
+        .overlay {
+            if scatters {
+                let (model, path) = (model, choice.path)
+                CommandClick { model.chooseScattered(path, add: true) }
+            }
         }
         .onHover { isHovered = $0 }
         .contextMenu {
@@ -382,6 +412,88 @@ private struct BrushControls: View {
     }
 
     @ViewBuilder private var objectControls: some View {
+        Picker(
+            "Mode",
+            selection: Binding(get: { brush.scattering }, set: { on in model.setScattering(on) })
+        ) {
+            Text("Place").tag(false)
+            Text("Scatter").tag(true)
+        }
+        .pickerStyle(.segmented)
+        if brush.scattering {
+            scatterControls
+        } else {
+            placeControls
+        }
+    }
+
+    /// Ranges, spread and colours are kept; layer and shadow are those of placed objects
+    /// (REQ-037).
+    @ViewBuilder private var scatterControls: some View {
+        let count = brush.scatterTextures.count
+        Text("\(count) objects chosen")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        Picker("Sorting", selection: value(\.scatterUnder)) {
+            Text("Over").tag(false)
+            Text("Under").tag(true)
+        }
+        .pickerStyle(.segmented)
+        rangeField("Angle", from: \.scatterRotationFrom, to: \.scatterRotationTo, in: -180...180)
+        rangeField("Size", from: \.scatterScaleFrom, to: \.scatterScaleTo, in: 0.1...4)
+        LabeledContent("Spread") {
+            let spread = Binding(
+                get: { brush.scatterSpread },
+                set: { new in model.changeBrush { $0.scatterSpread = (new * 100).rounded() / 100 } })
+            // No step: a step becomes a tick mark each (DEC-045).
+            Slider(value: spread, in: -1...4)
+            Text(verbatim: String(format: "%.2f", brush.scatterSpread))
+                .monospacedDigit()
+        }
+        layerPicker
+        Toggle("Shadow", isOn: value(\.shadow))
+        ColorField("Add or Remove a Color", palette: model.palette, color: nil) { color in
+            model.changeBrush { brush in
+                if let at = brush.scatterColors.firstIndex(of: color) {
+                    brush.scatterColors.remove(at: at)
+                } else {
+                    brush.scatterColors.append(color)
+                }
+            }
+        }
+        if !brush.scatterColors.isEmpty {
+            HStack(spacing: 4) {
+                ForEach(Array(brush.scatterColors.enumerated()), id: \.offset) { _, color in
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(ColorField.color(color))
+                        .frame(width: 18, height: 18)
+                }
+                Spacer()
+                Button("Clear Colors") { model.changeBrush { $0.scatterColors = [] } }
+            }
+        }
+    }
+
+    /// Two numbers that a random value lies between.
+    private func rangeField(
+        _ title: LocalizedStringKey, from: WritableKeyPath<Brush, Double>,
+        to: WritableKeyPath<Brush, Double>, in range: ClosedRange<Double>
+    ) -> some View {
+        LabeledContent(title) {
+            HStack {
+                NumberField(title: "From", value: brush[keyPath: from], digits: 2, step: 0.1) {
+                    value in
+                    model.changeBrush { $0[keyPath: from] = min(max(value, range.lowerBound), range.upperBound) }
+                }
+                NumberField(title: "To", value: brush[keyPath: to], digits: 2, step: 0.1) {
+                    value in
+                    model.changeBrush { $0[keyPath: to] = min(max(value, range.lowerBound), range.upperBound) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var placeControls: some View {
         NumberField(title: "Angle in degrees", value: brush.rotation, digits: 1, step: 5) { value in
             model.changeBrush { $0.rotation = value }
         }
@@ -791,9 +903,15 @@ private struct BrushControls: View {
     private var hint: Text {
         switch kind {
         case .objects:
-            Text(
-                "Click to place. Control and the mouse wheel change the size, Option and the wheel the angle."
-            )
+            if brush.scattering {
+                Text(
+                    "Click an object to scatter it alone; its plus or Command-click adds or removes one. Hold and drag on the map: the objects of a stroke keep their distance, and a stroke is one step."
+                )
+            } else {
+                Text(
+                    "Click to place. Control and the mouse wheel change the size, Option and the wheel the angle."
+                )
+            }
         case .portals:
             Text("Point at a wall and click to place. F turns it around.")
         case .texts:

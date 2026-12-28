@@ -26,6 +26,7 @@ use crate::editing::NEAR_HANDLE;
 use crate::material::MaterialStyle;
 use crate::pattern::{PatternBrush, PATTERN_CATEGORIES};
 use crate::roof::RoofBrush;
+use crate::scatter::{ScatterBrush, Scattered};
 use crate::session::Session;
 use crate::settings::CaveStyle;
 use crate::terrain::TerrainStyle;
@@ -202,6 +203,10 @@ pub struct Brush {
     pub pattern: PatternBrush,
     /// Kept in the settings.
     pub roof: RoofBrush,
+    /// Kept in the settings.
+    pub scatter: ScatterBrush,
+    /// The look of the next scattered object; nothing while placing one at a time.
+    pub scattered: Option<Scattered>,
 }
 
 impl Brush {
@@ -237,6 +242,8 @@ impl Brush {
             material: MaterialStyle::default(),
             pattern: PatternBrush::default(),
             roof: RoofBrush::default(),
+            scatter: ScatterBrush::default(),
+            scattered: None,
         }
     }
 
@@ -267,21 +274,25 @@ impl Brush {
     }
 
     /// The object that appears at a position of the map.
-    fn object(&self, position: Vec2) -> Option<NewObject> {
+    pub(crate) fn object(&self, position: Vec2) -> Option<NewObject> {
         if self.kind() != Kind::Objects {
             return None;
         }
+        let scattered = self.scattered.filter(|_| self.scatter.on);
+        let rotation = scattered.map_or(self.rotation, |s| s.rotation);
+        let scale = scattered.map_or(self.scale, |s| s.scale);
+        let color = scattered.and_then(|s| s.color).unwrap_or(self.color);
         Some(NewObject {
             texture: self.texture.clone()?,
             placement: Placement {
                 position,
-                rotation: self.rotation.to_radians(),
-                scale: Vec2::new(self.scale, self.scale),
+                rotation: rotation.to_radians(),
+                scale: Vec2::new(scale, scale),
             },
             mirror: self.mirror,
             layer: self.layer,
             shadow: self.shadow,
-            color: self.is_colorable.then_some(self.color),
+            color: self.is_colorable.then_some(color),
         })
     }
 
@@ -454,6 +465,7 @@ impl Session {
         Brush {
             pattern,
             roof: settings.roof(),
+            scatter: settings.scatter(),
             text: settings.text(),
             building: settings.building(),
             cave,
@@ -497,6 +509,11 @@ impl Session {
         self.shared.workspace.settings().set_material(brush.material);
         self.shared.workspace.settings().set_pattern(&brush.pattern.clone().clamped());
         self.shared.workspace.settings().set_roof(&brush.roof);
+        self.shared.workspace.settings().set_scatter(&ScatterBrush {
+            on: before.scatter.on,
+            textures: before.scatter.textures.clone(),
+            ..brush.scatter.clone().clamped()
+        });
         let light = LightStyle {
             range: brush.light.range.clamp(*LIGHT_RANGES.start(), *LIGHT_RANGES.end()),
             intensity: brush
@@ -505,6 +522,13 @@ impl Session {
                 .clamp(*LIGHT_INTENSITIES.start(), *LIGHT_INTENSITIES.end()),
             ..brush.light
         };
+        // The mode and the objects to scatter have their own methods.
+        let scatter = ScatterBrush {
+            on: before.scatter.on,
+            textures: before.scatter.textures.clone(),
+            ..brush.scatter.clone().clamped()
+        };
+        let scatters_otherwise = scatter.on && scatter != before.scatter;
         self.change_brush(Brush {
             texture,
             is_colorable,
@@ -514,9 +538,14 @@ impl Session {
             portal,
             terrain,
             light,
+            scatter,
+            scattered: before.scattered,
             ..brush
         });
         self.follow_blasted();
+        if scatters_otherwise {
+            self.next_scattered();
+        }
     }
 
     pub(crate) fn change_brush(&self, brush: Brush) {

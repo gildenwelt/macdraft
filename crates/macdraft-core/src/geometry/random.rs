@@ -2,6 +2,7 @@
 
 const RANGE: i32 = i32::MAX;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Random {
     state: [i32; 56],
     next: usize,
@@ -47,6 +48,26 @@ impl Random {
         }
         self.state[self.next] = value;
         value
+    }
+
+    /// From 0 up to, but not including, 1.
+    pub fn share(&mut self) -> f64 {
+        f64::from(self.integer()) / f64::from(RANGE)
+    }
+
+    /// From `low` to `high`; `low` if they are not finite.
+    pub fn float(&mut self, low: f64, high: f64) -> f64 {
+        let value = low + self.share() * (high - low);
+        if value.is_finite() {
+            value
+        } else {
+            low
+        }
+    }
+
+    /// One of `0..count`; 0 for no count.
+    pub fn index(&mut self, count: usize) -> usize {
+        ((self.share() * count as f64) as usize).min(count.saturating_sub(1))
     }
 
     /// From `-limit` to `limit`, in single precision like the original.

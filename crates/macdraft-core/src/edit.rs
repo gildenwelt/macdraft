@@ -796,28 +796,41 @@ impl<'a> Editor<'a> {
     /// its place as well.
     pub fn insert(&self, library: &Library, object: &NewObject) -> (Edit, Places) {
         let mut ids = Counter::new(self.map, "next_node_id", "node_id");
-        // Limits apply to new objects as well.
-        let Placement { position, rotation, scale } = Motion::NONE.placement(&object.placement);
-        let numbers = [position.x, position.y, rotation, scale.x, scale.y];
-        let Some(id) = ids.next().filter(|_| numbers.iter().all(|n| n.is_finite())) else {
+        let Some(fields) = object_fields(object, &mut ids) else {
             return (Edit::default(), Vec::new());
         };
-        let width = scale.x.abs() * if object.mirror { -1.0 } else { 1.0 };
-        let mut fields = Map::new();
-        let mut set = |key: &str, value: Value| _ = fields.insert(key.to_owned(), value);
-        set("position", vector(position));
-        set("rotation", number(rotation));
-        set("scale", vector(Vec2::new(width, scale.y)));
-        set("mirror", object.mirror.into());
-        set("texture", object.texture.path().into());
-        set("layer", object.layer.into());
-        set("shadow", object.shadow.into());
-        set("block_light", false.into());
-        if let Some(color) = object.color {
-            set("custom_color", color.to_text().into());
-        }
-        set("node_id", id);
         self.append(library, List::Objects, fields, ids, &object.texture)
+    }
+
+    /// Adds several objects at once, above all others or with `under` below them, in this order
+    /// (REQ-037). Returns their places. Objects with values out of range are left out.
+    pub fn insert_objects(
+        &self,
+        library: &Library,
+        objects: &[NewObject],
+        under: bool,
+    ) -> (Edit, Places) {
+        let mut ids = Counter::new(self.map, "next_node_id", "node_id");
+        let fields: Vec<_> = objects
+            .iter()
+            .take(MAX_SCATTERED)
+            .filter_map(|object| Some((object_fields(object, &mut ids)?, &object.texture)))
+            .collect();
+        if fields.is_empty() {
+            return (Edit::default(), Vec::new());
+        }
+        let start = if under { 0 } else { self.list(List::Objects).len() };
+        let mut changes = Vec::new();
+        let mut places = Vec::new();
+        for (number, (fields, _)) in fields.iter().enumerate() {
+            let place = Place::new(List::Objects, start + number);
+            changes.push(self.insertion(place, Value::Object(fields.clone())));
+            places.push(place);
+        }
+        changes.extend(ids.change());
+        let textures = fields.iter().map(|(_, texture)| *texture);
+        changes.extend(list_packs(self.map, library, textures));
+        (Edit { changes }, places)
     }
 
     /// Like [`Self::insert`] for a path or wall.
@@ -1139,4 +1152,35 @@ fn find_textures(value: &Value, path: Vec<String>, replaced: &[Replaced], out: &
         }
         _ => {}
     }
+}
+
+/// Most objects of one stroke of the scatter brush.
+const MAX_SCATTERED: usize = 10_000;
+
+/// The fields of a new object in the order of the original, with a new id. Nothing for values out
+/// of range or without a free id.
+fn object_fields(object: &NewObject, ids: &mut Counter) -> Option<Map<String, Value>> {
+    // Limits apply to new objects as well.
+    let Placement { position, rotation, scale } = Motion::NONE.placement(&object.placement);
+    let numbers = [position.x, position.y, rotation, scale.x, scale.y];
+    if !numbers.iter().all(|n| n.is_finite()) {
+        return None;
+    }
+    let id = ids.next()?;
+    let width = scale.x.abs() * if object.mirror { -1.0 } else { 1.0 };
+    let mut fields = Map::new();
+    let mut set = |key: &str, value: Value| _ = fields.insert(key.to_owned(), value);
+    set("position", vector(position));
+    set("rotation", number(rotation));
+    set("scale", vector(Vec2::new(width, scale.y)));
+    set("mirror", object.mirror.into());
+    set("texture", object.texture.path().into());
+    set("layer", object.layer.into());
+    set("shadow", object.shadow.into());
+    set("block_light", false.into());
+    if let Some(color) = object.color {
+        set("custom_color", color.to_text().into());
+    }
+    set("node_id", id);
+    Some(fields)
 }

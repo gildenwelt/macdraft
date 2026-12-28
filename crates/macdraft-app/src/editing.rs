@@ -28,6 +28,7 @@ use crate::material::Materializing;
 use crate::pattern::Patterning;
 use crate::placing::{find_spot, portal_radius, snapped, Brush, Kind, NEAR_WALL, OPACITY};
 use crate::roof::{RoofType, Roofing};
+use crate::scatter::Scattering;
 use crate::session::{Session, Shared};
 use crate::terrain::{self, Painting};
 use crate::water::{WaterShape, Watering};
@@ -220,6 +221,8 @@ pub(crate) struct Editing {
     pub(crate) patterning: Patterning,
     /// Roofs being drawn (REQ-036).
     pub(crate) roofing: Roofing,
+    /// Objects being scattered (REQ-037).
+    pub(crate) scattering: Scattering,
     undo: Vec<Step>,
     redo: Vec<Step>,
 }
@@ -354,6 +357,7 @@ impl Editing {
         self.materializing = Materializing::default();
         self.patterning = Patterning::default();
         self.roofing = Roofing::default();
+        self.scattering.stroke.clear();
         // Painting goes on, on another level as well.
         if let Some(painting) = &mut self.painting {
             (painting.pointer, painting.stroke) = (None, None);
@@ -404,6 +408,11 @@ impl Editing {
             self.points.as_ref().and_then(|p| Some((p.place, p.change()?)))
         {
             level.show_changed(place, &change);
+        }
+        if self.brush.as_ref().is_some_and(|brush| brush.scatter.under) {
+            level.objects.splice(0..0, self.scattering.objects());
+        } else {
+            level.objects.extend(self.scattering.objects());
         }
         level.objects.extend(self.pointer.and_then(|at| self.brush.as_ref()?.ghost(at)));
         level.lights.extend(self.pointer.and_then(|at| self.brush.as_ref()?.ghost_light(at)));
@@ -1116,6 +1125,7 @@ impl Session {
     /// changing points. Otherwise chooses nothing.
     pub fn cancel_editing(&self) {
         let is_done = self.stop_drag()
+            || self.discard_stroke()
             || self.discard_line()
             || self.stop_placing()
             || self.forget_building()

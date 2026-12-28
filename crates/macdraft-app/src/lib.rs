@@ -10,6 +10,7 @@ mod pattern;
 mod placing;
 mod roof;
 mod save;
+mod scatter;
 mod session;
 mod settings;
 mod terrain;
@@ -28,6 +29,7 @@ pub use pattern::{PatternBrush, PatternShape};
 pub use placing::{Brush, Kind, LightStyle, PortalStyle, Scope};
 pub use roof::{RoofBrush, RoofLook, RoofMode, RoofType};
 pub use save::{back_up, backup_file};
+pub use scatter::{ScatterBrush, Scattered, SCATTER_ROTATIONS, SCATTER_SCALES, SCATTER_SPREADS};
 pub use session::{LevelName, MapInfo, Output, Performance, Phase, Session, Status};
 pub use settings::{
     CaveStyle, ExportDefaults, MapState, NewMapDefaults, PackFolder, Place, Settings, Sidebar,

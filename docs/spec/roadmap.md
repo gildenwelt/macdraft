@@ -83,6 +83,7 @@ It is built in steps:
 - **M6g Patterns:** draw patterns as rectangles, ellipses and polygons, choose one by a click, change its look and corners: REQ-034.
 - **M6h Patterns as elements:** choose patterns with the other elements, move, turn, mirror, copy, reorder and delete them, change them in the inspector: REQ-035.
 - **M6i Roofs:** draw roofs as boxes and along ridges, change their shading per level, choose and change them with the other elements: REQ-036.
+- **M6j Scatter:** scatter several objects in one stroke with random angle, size and colour: REQ-037.
 
 ## Feature coverage
 

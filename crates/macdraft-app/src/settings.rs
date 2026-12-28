@@ -22,6 +22,7 @@ use crate::building::{BuildingBrush, BuildingShape};
 use crate::material::MaterialStyle;
 use crate::pattern::{PatternBrush, PatternShape};
 use crate::roof::{RoofBrush, RoofMode, RoofType};
+use crate::scatter::ScatterBrush;
 use crate::water::{WaterBrush, WaterShape};
 use crate::workspace::lock;
 
@@ -269,6 +270,55 @@ impl WaterDefaults {
     }
 }
 
+/// How objects are scattered: the last choice (REQ-037). Colours are AARRGGBB texts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScatterDefaults {
+    pub on: bool,
+    pub textures: Vec<String>,
+    pub rotation: (f64, f64),
+    pub scale: (f64, f64),
+    pub spread: f64,
+    pub colors: Vec<String>,
+    pub under: bool,
+}
+
+impl Default for ScatterDefaults {
+    fn default() -> Self {
+        Self::from(&ScatterBrush::default())
+    }
+}
+
+impl From<&ScatterBrush> for ScatterDefaults {
+    fn from(brush: &ScatterBrush) -> Self {
+        Self {
+            on: brush.on,
+            textures: brush.textures.iter().map(|texture| texture.path().to_owned()).collect(),
+            rotation: brush.rotation,
+            scale: brush.scale,
+            spread: brush.spread,
+            colors: brush.colors.iter().map(|color| color.to_text()).collect(),
+            under: brush.under,
+        }
+    }
+}
+
+impl ScatterDefaults {
+    /// Colours that cannot be read are left out.
+    pub fn brush(&self) -> ScatterBrush {
+        ScatterBrush {
+            on: self.on,
+            textures: self.textures.iter().cloned().map(TextureRef::new).collect(),
+            rotation: self.rotation,
+            scale: self.scale,
+            spread: self.spread,
+            colors: self.colors.iter().filter_map(|text| Color::parse(text)).collect(),
+            under: self.under,
+        }
+        .clamped()
+    }
+}
+
 /// How roofs are drawn and what they look like: the last choice (REQ-036).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -456,6 +506,7 @@ struct State {
     material: MaterialStyle,
     pattern: PatternDefaults,
     roof: RoofDefaults,
+    scatter: ScatterDefaults,
     maps: HashMap<String, MapState>,
     /// Values that the files do not have yet, by key.
     changed: Map<String, Value>,
@@ -511,6 +562,7 @@ impl Settings {
                     take(&mut values, "material", &mut state.material, &mut wrong);
                     take(&mut values, "pattern", &mut state.pattern, &mut wrong);
                     take(&mut values, "roof", &mut state.roof, &mut wrong);
+                    take(&mut values, "scatter", &mut state.scatter, &mut wrong);
                     if !wrong.is_empty() {
                         let text = format!("{SETTINGS}: {} cannot be used", wrong.join(", "));
                         state.problems.insert(SETTINGS, text);
@@ -643,6 +695,20 @@ impl Settings {
             self.change(|state| {
                 state.changed.insert("roof".into(), json!(roof));
                 state.roof = roof;
+            });
+        }
+    }
+
+    pub fn scatter(&self) -> ScatterBrush {
+        lock(&self.inner.state).scatter.brush()
+    }
+
+    pub fn set_scatter(&self, brush: &ScatterBrush) {
+        let scatter = ScatterDefaults::from(&brush.clone().clamped());
+        if lock(&self.inner.state).scatter != scatter {
+            self.change(|state| {
+                state.changed.insert("scatter".into(), json!(scatter));
+                state.scatter = scatter;
             });
         }
     }
@@ -1001,6 +1067,16 @@ mod tests {
             texture: Some(object(8)),
         };
         settings.set_roof(&roof);
+        let scatter = ScatterBrush {
+            on: true,
+            textures: vec![object(5), object(6)],
+            rotation: (-90.0, 45.0),
+            scale: (0.5, 2.0),
+            spread: 1.5,
+            colors: vec![Color { a: 255, r: 1, g: 2, b: 3 }],
+            under: true,
+        };
+        settings.set_scatter(&scatter);
         settings.set_map("/map", state(3));
         settings.save();
 
@@ -1021,6 +1097,7 @@ mod tests {
         assert_eq!(again.material(), material);
         assert_eq!(again.pattern(), pattern);
         assert_eq!(again.roof(), roof);
+        assert_eq!(again.scatter(), scatter);
         assert_eq!(again.map("/map"), Some(state(3)));
         assert_eq!(again.map("/other"), None);
     }
