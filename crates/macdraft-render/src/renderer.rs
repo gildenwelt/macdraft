@@ -18,6 +18,7 @@ use crate::images::{Images, Pixels};
 use crate::marks::{MarkPainter, Marks};
 use crate::selection::{Selection, SelectionPainter};
 use crate::textures::{Decoded, Key, Request, Textures};
+use crate::trace::{Trace, TracePainter};
 
 /// Stored colours around the map and below transparent parts of it.
 const BACKGROUND: f64 = 0.16;
@@ -227,6 +228,8 @@ pub struct Renderer {
     selection: Option<SelectionPainter>,
     marks: Marks,
     mark_painter: Option<MarkPainter>,
+    trace: Option<Trace>,
+    trace_painter: Option<TracePainter>,
     layers: Option<Layers>,
     view: wgpu::Buffer,
     view_groups: ViewGroups,
@@ -274,6 +277,8 @@ impl Renderer {
             selection: None,
             marks: Marks::default(),
             mark_painter: None,
+            trace: None,
+            trace_painter: None,
             layers: None,
             view,
             target: None,
@@ -313,6 +318,11 @@ impl Renderer {
     /// Sets what `show` draws above the picture.
     pub fn set_marks(&mut self, marks: Marks) {
         self.marks = marks;
+    }
+
+    /// Sets the picture that `show` draws above the map, below the marks (REQ-040).
+    pub fn set_trace(&mut self, trace: Option<Trace>) {
+        self.trace = trace;
     }
 
     pub fn set_composition(&mut self, composition: Composition) {
@@ -694,6 +704,11 @@ impl Renderer {
                 surroundings: Some((BACKGROUND as f32, PAPER)),
             };
             self.compose(has_overlay, &place);
+        }
+        if let Some(trace) = &self.trace {
+            let painter = self.trace_painter.get_or_insert_with(|| TracePainter::new(&self.gpu));
+            let target = self.target.as_ref().expect("resize creates it");
+            painter.draw(&self.gpu, trace, origin, scale, &target.resolved);
         }
         if !(self.marks.lines.is_empty() && self.marks.handles.is_empty()) {
             let painter = self.mark_painter.get_or_insert_with(|| MarkPainter::new(&self.gpu));

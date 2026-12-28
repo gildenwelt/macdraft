@@ -337,7 +337,8 @@ pub(crate) fn keeps(focus: Option<Kind>, list: List) -> bool {
             | Kind::Water
             | Kind::Materials
             | Kind::Patterns
-            | Kind::Roofs,
+            | Kind::Roofs
+            | Kind::Trace,
         ) => false,
         // Groups are of several kinds.
         Some(Kind::Prefabs) => true,

@@ -407,3 +407,38 @@
 "The name cannot be used: it must not be empty, begin with a dot or a space, or contain a slash, backslash or colon." = "Der Name ist nicht verwendbar: Er darf nicht leer sein, nicht mit einem Punkt oder Leerzeichen beginnen und keinen Schrägstrich, Backslash oder Doppelpunkt enthalten.";
 "There is no folder for prefabs." = "Es gibt keinen Ordner für Prefabs.";
 "Walls and texts cannot be part of a prefab; they are left out." = "Wände und Texte können nicht Teil eines Prefabs sein; sie werden weggelassen.";
+
+/* Tags (REQ-039) */
+"%lld tags chosen" = "%lld Schlagwörter gewählt";
+"Add" = "Hinzufügen";
+"Choose a Tag" = "Wähle ein Schlagwort";
+"Choose a Tag Set" = "Wähle eine Schlagwortgruppe";
+"Clear" = "Leeren";
+"Copy the tags of the packs?" = "Die Schlagwörter der Pakete kopieren?";
+"Edit Tags…" = "Schlagwörter bearbeiten …";
+"Import…" = "Importieren …";
+"Its objects are marked; a click on an object gives it the tag or takes it away." = "Seine Objekte sind markiert; ein Klick auf ein Objekt gibt ihm das Schlagwort oder nimmt es ihm.";
+"New Tag" = "Neues Schlagwort";
+"Only Tagged" = "Nur markierte";
+"Own Tags" = "Eigene Schlagwörter";
+"Own tags take the place of those of the packs. A copy keeps the tags you know." = "Eigene Schlagwörter treten an die Stelle derer der Pakete. Eine Kopie behält die Schlagwörter, die du kennst.";
+"Showing %lld of %lld objects; search to narrow them down." = "%lld von %lld Objekten werden gezeigt; eine Suche grenzt sie ein.";
+"Start Empty" = "Leer beginnen";
+"Tag Set" = "Schlagwortgruppe";
+"Tag Sets" = "Schlagwortgruppen";
+"Tags" = "Schlagwörter";
+"Tags of the Packs" = "Schlagwörter der Pakete";
+"The library shows the objects of all its tags." = "Die Bibliothek zeigt die Objekte all ihrer Schlagwörter.";
+"The tags of the file take the place of your own tags." = "Die Schlagwörter der Datei treten an die Stelle deiner eigenen.";
+"The tags of the packs cannot be changed. Choose Own Tags to change a copy of them, which takes their place." = "Die Schlagwörter der Pakete lassen sich nicht ändern. Wähle Eigene Schlagwörter, um eine Kopie zu ändern, die an ihre Stelle tritt.";
+
+/* Trace image (REQ-040) */
+"Center" = "Zentrieren";
+"Choose Image…" = "Bild wählen …";
+"Drag the image on the map to move it; Control and the mouse wheel change its size." = "Ziehe das Bild auf der Karte, um es zu verschieben; Control und das Mausrad ändern seine Größe.";
+"Drag the image on the map to move it; Control and the mouse wheel change its size. T shows or hides it. It is kept with this map in macDraft, never written into the map and never exported." = "Ziehe das Bild auf der Karte, um es zu verschieben; Control und das Mausrad ändern seine Größe. T blendet es ein und aus. macDraft merkt es sich zu dieser Karte, schreibt es nie in die Karte und exportiert es nie.";
+"Image" = "Bild";
+"Opacity" = "Deckkraft";
+"Scale" = "Maßstab";
+"Show Trace Image" = "Trace-Bild zeigen";
+"Trace Image" = "Trace-Bild";

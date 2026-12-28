@@ -71,6 +71,10 @@ The overrides apply only if `enabled` is true.
   Paths are relative to the pack.
   The tag `Colorable` marks recolourable objects.
   Some packs have surplus commas before closing brackets, see [DEC-032](../decisions/032-read-tags-leniently.md).
+  The original keeps tags of the user in a file of the same format outside of packs, with full `res://packs/<id>/` paths; when used, it takes the place of the tags of all packs.
+  Its lists are sorted and indented with tabs.
+  Evidence level D (see [map-format.md](map-format.md)).
+  macDraft keeps its own tags in such a file, `tags.dungeondraft_tags` next to its settings (REQ-039).
 - `data/default.dungeondraft_biomes`: name → list of four terrain paths.
 
 A broken metadata file disables only itself and is reported with the pack name.

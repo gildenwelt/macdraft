@@ -15,6 +15,8 @@ final class MapModel: ObservableObject {
     @Published private(set) var terrain: TerrainInfo?
     /// Grows with every change of the map.
     @Published private(set) var edits = 0
+    /// The picture over the map to draw after (REQ-040).
+    @Published private(set) var trace: TraceInfo
     /// Colours that the map offers for objects.
     let palette: [UInt32]
     /// Colours that the map offers for lights (REQ-027).
@@ -106,6 +108,7 @@ final class MapModel: ObservableObject {
         materialSmooth = session.materialSmooth()
         palette = session.palette()
         lightPalette = session.lightPalette()
+        trace = session.trace()
         let (info, status) = (session.info(), session.status())
         self.info = info
         self.status = status
@@ -172,6 +175,9 @@ final class MapModel: ObservableObject {
             materialSmooth = Timing.measure("  materialSmooth", least: 5) {
                 session.materialSmooth()
             }
+        }
+        if status.trace != before.trace {
+            trace = session.trace()
         }
         // Escape takes the prefab away without a new selection.
         let prefab = session.chosenPrefab()

@@ -64,12 +64,15 @@ The manifest lists enabled packs, not used packs: it can be much longer than wha
 
 - `camera_zoom` is units per screen pixel: larger values show more of the map.
 - `trace_image` is `null` or holds `image` (path), `scale`, `opacity`, `position` (D).
-  It is never exported.
+  `image` is a file path of the computer that wrote the map; `position` is the middle of the image in map units, and its size is its pixels times `scale`.
+  The original offers scales from 0.1 to 10 and opacities from 0.01 to 1; a new image starts in the middle of the map with opacity 0.5 (D).
+  It is drawn above the map in the editor and never exported.
+  macDraft reads it but does not write it ([DEC-049](../decisions/049-trace-image-in-the-settings.md)).
 - `color_palettes` holds lists of colours: `object_custom_colors`, `scatter_custom_colors`, `light_colors`, `grid_colors`, `deep_water_colors`, `shallow_water_colors`, `cave_ground_colors`, `cave_wall_colors`.
 - `object_tags_memory` and `scatter_tags_memory` hold `set` and `tags`.
 - The library memories hold `mode`, `scroll`, `selected`, `search_strictness`.
 
-macDraft uses only `current_level` and the camera, and preserves the rest.
+macDraft uses only `current_level`, the camera, the two palettes and `trace_image`, and preserves the rest.
 
 ## 3. `world`
 
@@ -84,7 +87,7 @@ macDraft uses only `current_level` and the camera, and preserves the rest.
 | `building_wear` | C | built-in wear | Texture multiplied onto floors, walls and caves; `null` means none |
 | `wall_shadow` | C | `true` | Shadow default for new walls; cave walls never have a shadow |
 | `object_shadow` | C | `true` | Shadow default for new objects |
-| `trace_image_visible` | C | `true` | Editor only |
+| `trace_image_visible` | C | `true` | Whether the trace image is shown; editor only |
 | `embedded` | C | empty | Embedded images by name |
 | `levels` | C | – | Levels by index `"0"`, `"1"`, …; index 0 is the topmost list entry |
 

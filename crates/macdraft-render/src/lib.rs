@@ -9,14 +9,16 @@ mod marks;
 mod renderer;
 mod selection;
 mod textures;
+mod trace;
 mod window;
 
 pub use compose::{Composition, Filter};
 pub use export::{export, Area, ExportError, ExportOptions, Format, Progress};
 pub use fonts::{FontFace, Fonts};
 pub use gpu::{Gpu, GpuError};
-pub use images::{light_preview, thumbnail, ImageError, Images};
+pub use images::{decode_picture, light_preview, thumbnail, ImageError, Images, Pixels};
 pub use marks::Marks;
 pub use renderer::{Frame, RenderError, Renderer, RendererOptions, Viewport};
 pub use selection::Selection;
+pub use trace::Trace;
 pub use window::{Presented, Window};

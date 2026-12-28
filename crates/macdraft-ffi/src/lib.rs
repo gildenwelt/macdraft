@@ -55,6 +55,110 @@ pub enum SaveError {
     Map { reason: String },
 }
 
+/// Whose tags the library uses (REQ-039).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TagsMode {
+    /// Those of the packs, read only.
+    Packs,
+    /// The own ones, which take their place.
+    Own,
+}
+
+impl From<macdraft_app::TagsMode> for TagsMode {
+    fn from(mode: macdraft_app::TagsMode) -> Self {
+        match mode {
+            macdraft_app::TagsMode::Packs => Self::Packs,
+            macdraft_app::TagsMode::Own => Self::Own,
+        }
+    }
+}
+
+impl From<TagsMode> for macdraft_app::TagsMode {
+    fn from(mode: TagsMode) -> Self {
+        match mode {
+            TagsMode::Packs => Self::Packs,
+            TagsMode::Own => Self::Own,
+        }
+    }
+}
+
+/// The tags by which the library filters objects: those of a set and further ones.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TagFilter {
+    pub set: Option<String>,
+    pub tags: Vec<String>,
+}
+
+/// A tag with the texture paths of its objects.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TagEntry {
+    pub name: String,
+    pub textures: Vec<String>,
+}
+
+/// A set with its tags.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TagSetEntry {
+    pub name: String,
+    pub tags: Vec<String>,
+}
+
+/// Tags and sets, by name.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TagBookInfo {
+    pub tags: Vec<TagEntry>,
+    pub sets: Vec<TagSetEntry>,
+}
+
+impl From<&macdraft_core::tags::TagBook> for TagBookInfo {
+    fn from(book: &macdraft_core::tags::TagBook) -> Self {
+        let tags = book.tags.iter().map(|(name, files)| TagEntry {
+            name: name.clone(),
+            textures: files.iter().cloned().collect(),
+        });
+        let sets = book.sets.iter().map(|(name, tags)| TagSetEntry {
+            name: name.clone(),
+            tags: tags.iter().cloned().collect(),
+        });
+        Self { tags: tags.collect(), sets: sets.collect() }
+    }
+}
+
+/// A change of the own tags.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum TagChange {
+    AddTag {
+        name: String,
+    },
+    RemoveTag {
+        name: String,
+    },
+    /// Gives an object the tag or takes it away.
+    Tag {
+        tag: String,
+        texture: String,
+        on: bool,
+    },
+    AddSet {
+        name: String,
+    },
+    RemoveSet {
+        name: String,
+    },
+    /// Puts a tag into a set or takes it out.
+    InSet {
+        set: String,
+        tag: String,
+        on: bool,
+    },
+}
+
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum TagsError {
+    #[error("{reason}")]
+    File { reason: String },
+}
+
 /// Why a prefab cannot be made, read or forgotten (REQ-038).
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum PrefabError {
@@ -152,6 +256,21 @@ pub enum ElementKind {
     Roofs,
     /// Prefabs are files of their own (REQ-038).
     Prefabs,
+    /// A picture over the map to draw after (REQ-040).
+    Trace,
+}
+
+/// The picture over the map to draw after (REQ-040).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct TraceInfo {
+    /// Nothing without a trace image.
+    pub file: Option<String>,
+    pub scale: f64,
+    pub opacity: f64,
+    pub visible: bool,
+    pub is_loading: bool,
+    /// Why the image cannot be shown.
+    pub problem: Option<String>,
 }
 
 impl From<Kind> for ElementKind {
@@ -171,6 +290,7 @@ impl From<Kind> for ElementKind {
             Kind::Patterns => Self::Patterns,
             Kind::Roofs => Self::Roofs,
             Kind::Prefabs => Self::Prefabs,
+            Kind::Trace => Self::Trace,
         }
     }
 }
@@ -192,6 +312,7 @@ impl From<ElementKind> for Kind {
             ElementKind::Patterns => Self::Patterns,
             ElementKind::Roofs => Self::Roofs,
             ElementKind::Prefabs => Self::Prefabs,
+            ElementKind::Trace => Self::Trace,
         }
     }
 }
@@ -1179,6 +1300,8 @@ pub struct SessionStatus {
     pub revision: u64,
     /// Grows when `chosen` may have changed.
     pub selection: u64,
+    /// Grows when `trace` may have changed.
+    pub trace: u64,
     pub level: Option<u32>,
     /// The level that is visible below it.
     pub below: Option<u32>,
@@ -1448,11 +1571,79 @@ impl Core {
         Some(file.to_vec())
     }
 
-    /// Tags of objects, optionally of one pack only. Takes a moment with many packs.
+    /// Tags of objects of the book the library uses, optionally of one pack only. Takes a moment
+    /// with many packs.
     pub fn object_tags(&self, pack: Option<String>) -> Vec<ObjectTag> {
-        let Some(library) = self.workspace.library() else { return Vec::new() };
-        let tags = macdraft_core::browse::tags(&library, pack.as_deref()).into_iter();
+        let tags = self.workspace.tag_counts(pack.as_deref()).into_iter();
         tags.map(|(name, count)| ObjectTag { name, count: count as u64 }).collect()
+    }
+
+    /// The book the library uses: the own tags or those of the packs (REQ-039).
+    pub fn tag_book(&self) -> TagBookInfo {
+        TagBookInfo::from(&*self.workspace.tag_book())
+    }
+
+    /// The own tags, if there are any yet.
+    pub fn own_tags(&self) -> Option<TagBookInfo> {
+        self.workspace.own_tags().map(|book| TagBookInfo::from(&*book))
+    }
+
+    pub fn tags_mode(&self) -> TagsMode {
+        self.workspace.settings().tags_mode().into()
+    }
+
+    pub fn set_tags_mode(&self, mode: TagsMode) {
+        self.workspace.settings().set_tags_mode(mode.into());
+    }
+
+    /// The filter of the library, kept in the settings.
+    pub fn tag_filter(&self) -> TagFilter {
+        let filter = self.workspace.settings().tag_filter();
+        TagFilter { set: filter.set, tags: filter.tags }
+    }
+
+    pub fn set_tag_filter(&self, filter: TagFilter) {
+        let filter = macdraft_app::TagFilter { set: filter.set, tags: filter.tags };
+        self.workspace.settings().set_tag_filter(filter);
+    }
+
+    /// What could not be read or written of the own tags.
+    pub fn tag_problems(&self) -> Vec<String> {
+        self.workspace.tag_problems()
+    }
+
+    /// Changes the own tags and writes them. Returns whether they have changed.
+    pub fn change_own_tags(&self, change: TagChange) -> Result<bool, TagsError> {
+        let changed = self.workspace.change_own_tags(|book| match &change {
+            TagChange::AddTag { name } => book.add_tag(name),
+            TagChange::RemoveTag { name } => book.remove_tag(name),
+            TagChange::Tag { tag, texture, on } => book.set_tagged(tag, texture, *on),
+            TagChange::AddSet { name } => book.add_set(name),
+            TagChange::RemoveSet { name } => book.remove_set(name),
+            TagChange::InSet { set, tag, on } => book.set_in_set(set, tag, *on),
+        });
+        changed.map_err(|reason| TagsError::File { reason })
+    }
+
+    /// All objects of the packs that fit a search, for giving them tags.
+    pub fn objects(&self, search: String, pack: Option<String>) -> Arc<TextureChoices> {
+        Arc::new(TextureChoices(self.workspace.objects(&search, pack.as_deref())))
+    }
+
+    /// Makes the tags of the packs the own ones.
+    pub fn copy_pack_tags(&self) -> Result<(), TagsError> {
+        self.workspace.copy_pack_tags().map_err(|reason| TagsError::File { reason })
+    }
+
+    /// Makes the tags of a file the own ones. Returns what could not be used.
+    pub fn import_tags(&self, file: String) -> Result<Vec<String>, TagsError> {
+        let imported = self.workspace.import_tags(Path::new(&file));
+        imported.map_err(|reason| TagsError::File { reason })
+    }
+
+    /// Writes the own tags into a file.
+    pub fn export_tags(&self, file: String) -> Result<(), TagsError> {
+        self.workspace.export_tags(Path::new(&file)).map_err(|reason| TagsError::File { reason })
     }
 
     pub fn favorite_objects(&self) -> Vec<String> {
@@ -1597,6 +1788,7 @@ impl MapSession {
             },
             revision: status.revision,
             selection: status.selection,
+            trace: status.trace,
             level: status.level,
             below: status.below,
             composition: status.composition.into(),
@@ -2193,6 +2385,69 @@ impl MapSession {
         self.session.separate_chosen()
     }
 
+    /// The picture over the map to draw after (REQ-040).
+    pub fn trace(&self) -> TraceInfo {
+        let trace = self.session.trace();
+        TraceInfo {
+            file: trace.file,
+            scale: trace.scale,
+            opacity: trace.opacity,
+            visible: trace.visible,
+            is_loading: trace.is_loading,
+            problem: trace.problem,
+        }
+    }
+
+    /// Shows a picture over the map, in its middle. It is read in the background.
+    pub fn set_trace_file(&self, file: String) {
+        self.session.set_trace_file(&file);
+    }
+
+    /// Between 0.1 and 10 map units per pixel of the image.
+    pub fn set_trace_scale(&self, scale: f64) {
+        self.session.set_trace_scale(scale);
+    }
+
+    /// Changes the scale by a factor.
+    pub fn scale_trace(&self, factor: f64) {
+        self.session.scale_trace(factor);
+    }
+
+    /// Between 0.01 and 1.
+    pub fn set_trace_opacity(&self, opacity: f64) {
+        self.session.set_trace_opacity(opacity);
+    }
+
+    pub fn center_trace(&self) {
+        self.session.center_trace();
+    }
+
+    pub fn set_trace_visible(&self, visible: bool) {
+        self.session.set_trace_visible(visible);
+    }
+
+    /// Shows or hides the trace image. Returns whether there is one.
+    pub fn toggle_trace(&self) -> bool {
+        self.session.toggle_trace()
+    }
+
+    pub fn remove_trace(&self) {
+        self.session.remove_trace();
+    }
+
+    /// Takes hold of the trace image at a point of the window. Returns whether it is shown.
+    pub fn grab_trace(&self, x: f64, y: f64) -> bool {
+        self.session.grab_trace(Vec2::new(x, y))
+    }
+
+    pub fn drag_trace(&self, x: f64, y: f64) {
+        self.session.drag_trace(Vec2::new(x, y));
+    }
+
+    pub fn release_trace(&self) {
+        self.session.release_trace();
+    }
+
     /// Begins a box of a roof. Returns whether the press was taken; otherwise it may be a point
     /// of a ridge (REQ-036).
     pub fn press_roof(&self, x: f64, y: f64, invert: bool) -> bool {
@@ -2437,7 +2692,7 @@ impl MapSession {
         scope: ObjectScope,
         search: String,
         pack: Option<String>,
-        tag: Option<String>,
+        tags: Option<TagFilter>,
     ) -> Arc<TextureChoices> {
         let scope = match scope {
             ObjectScope::All => macdraft_app::Scope::All,
@@ -2445,8 +2700,10 @@ impl MapSession {
             ObjectScope::Recent => macdraft_app::Scope::Recent,
             ObjectScope::Favorites => macdraft_app::Scope::Favorites,
         };
+        let tags =
+            tags.map(|filter| macdraft_app::TagFilter { set: filter.set, tags: filter.tags });
         let found =
-            self.session.textures(kind.into(), scope, &search, pack.as_deref(), tag.as_deref());
+            self.session.textures(kind.into(), scope, &search, pack.as_deref(), tags.as_ref());
         Arc::new(TextureChoices(found))
     }
 

@@ -85,6 +85,8 @@ It is built in steps:
 - **M6i Roofs:** draw roofs as boxes and along ridges, change their shading per level, choose and change them with the other elements: REQ-036.
 - **M6j Scatter:** scatter several objects in one stroke with random angle, size and colour: REQ-037.
 - **M6k Prefabs:** make prefabs of chosen elements, place them as groups, choose groups together and separate them: REQ-038.
+- **M6l Tags:** filter objects by several tags and by tag sets, keep own tags in place of those of the packs, import and export them: REQ-039.
+- **M6m Trace image:** lay a picture over the map, move, scale, fade and hide it, never export it: REQ-040.
 
 ## Feature coverage
 

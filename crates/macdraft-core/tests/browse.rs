@@ -1,12 +1,14 @@
 //! Finding objects in packs (REQ-020).
 
 use std::fs;
+use std::sync::Arc;
 
 use macdraft_core::browse::{self, Query};
 use macdraft_core::library::Library;
 use macdraft_core::map::MapFile;
 use macdraft_core::pack::Category;
 use macdraft_core::replace::Choices;
+use macdraft_core::tags::TagBook;
 use macdraft_core::texture::TextureRef;
 use macdraft_fixtures as fixtures;
 
@@ -60,16 +62,24 @@ fn objects_are_found_by_every_property() {
     assert_eq!(names(&search("pack oak new")), ["oak 2.png"]);
     let pack = find(Query { pack: Some("Stones".into()), ..Query::default() });
     assert_eq!((names(&pack), pack.packs.len()), (vec!["rock.png"], 2));
-    let tag = |tag: &str| find(Query { tag: Some(tag.into()), ..Query::default() });
+    let book = TagBook::of_packs(&library);
+    let tagged = |tags: &[&str]| {
+        let tags: Vec<String> = tags.iter().map(|tag| (*tag).to_owned()).collect();
+        Some(Arc::new(book.files(None, &tags)))
+    };
+    let tag = |tag: &str| find(Query { tagged: tagged(&[tag]), ..Query::default() });
     assert_eq!(names(&tag("Trees, big")), ["Oak.png"]);
     assert_eq!(names(&tag("Colorable")), ["pine \",].png"], "walls are no objects");
     assert!(names(&tag("Unknown")).is_empty());
+    let both = find(Query { tagged: tagged(&["Trees, big", "Colorable"]), ..Query::default() });
+    assert_eq!(names(&both), ["Oak.png", "pine \",].png"], "one of the tags is enough");
 
     let only =
         vec![object("Stones", "rock.png"), object("Lost", "x.png"), object("Wood", "Oak.png")];
     let list = |search: &str, tag: Option<&str>| {
-        let (search, tag) = (search.to_owned(), tag.map(str::to_owned));
-        find(Query { search, tag, only: Some(only.clone()), pack: None })
+        let search = search.to_owned();
+        let tagged = tag.and_then(|tag| tagged(&[tag]));
+        find(Query { search, tagged, only: Some(only.clone()), pack: None })
     };
     assert_eq!(names(&list("", None)), ["rock.png", "Oak.png"], "in the order of the list");
     assert_eq!(list("", None).unavailable, 1);
@@ -81,9 +91,10 @@ fn objects_are_found_by_every_property() {
 fn tags_are_counted_once_for_several_versions() {
     let (_folder, library) = library();
     let expected = [("Colorable".to_owned(), 1), ("Trees, big".to_owned(), 1)];
-    assert_eq!(browse::tags(&library, None), expected);
-    assert_eq!(browse::tags(&library, Some("Wood")), expected);
-    assert!(browse::tags(&library, Some("Stones")).is_empty());
+    let book = TagBook::of_packs(&library);
+    assert_eq!(browse::tags(&library, &book, None), expected);
+    assert_eq!(browse::tags(&library, &book, Some("Wood")), expected);
+    assert!(browse::tags(&library, &book, Some("Stones")).is_empty());
     let is_colorable = |name: &str| browse::is_colorable(&library, &object("Wood", name));
     assert!(is_colorable("new/colorable/oak 2.png") && is_colorable("pine \",].png"));
     assert!(!is_colorable("Oak.png") && !is_colorable("gone.png"));

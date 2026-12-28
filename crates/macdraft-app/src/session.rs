@@ -22,6 +22,7 @@ use macdraft_render::{
 use crate::editing::Editing;
 use crate::export_job::{ExportJob, ExportRequest, Material};
 use crate::settings::{MapState, Place};
+use crate::trace::{self, TraceState};
 use crate::view::View;
 use crate::workspace::{lock, Observer, Workspace};
 
@@ -83,6 +84,8 @@ pub struct Status {
     pub revision: u64,
     /// Grows when `Session::chosen` may have changed.
     pub selection: u64,
+    /// Grows when `Session::trace` may have changed.
+    pub trace: u64,
     pub level: Option<u32>,
     /// The level that is visible below it.
     pub below: Option<u32>,
@@ -178,6 +181,8 @@ pub(crate) struct State {
     is_finished: bool,
     /// Lights are being placed: the window shows them, whatever the composition says (REQ-027).
     is_lighting_forced: bool,
+    /// The picture over the map to draw after (REQ-040).
+    pub(crate) trace: TraceState,
 }
 
 pub(crate) struct Shared {
@@ -221,11 +226,16 @@ impl Session {
             .filter(|(level, below)| level != below && exists(level) && exists(below))
             .collect();
         let replacements = start.as_ref().map(|s| s.replacements.clone()).unwrap_or_default();
+        let trace = match &start {
+            Some(start) => start.trace.clone(),
+            None => trace::of_map(&map),
+        };
         let state = State {
             status: Status {
                 phase: Phase::WaitingForPacks,
                 revision: 0,
                 selection: 0,
+                trace: 0,
                 level,
                 below: level.and_then(|level| below.get(&level).copied()),
                 composition: start.clone().map(|s| s.composition.into()).unwrap_or_default(),
@@ -267,6 +277,7 @@ impl Session {
             redraw: false,
             close: false,
             is_finished: false,
+            trace: TraceState::new(trace),
         };
         let shared = Arc::new(Shared {
             workspace: workspace.clone(),
@@ -291,6 +302,7 @@ impl Session {
             state.status.phase = Phase::Failed("the system refuses to start a thread".into());
         }
         shared.use_library();
+        shared.load_trace();
         Self { shared, thread }
     }
 
@@ -714,6 +726,7 @@ impl Shared {
                 below: state.below.iter().map(|(level, below)| (*level, *below)).collect(),
                 composition: state.status.composition.into(),
                 replacements: state.replacements.clone(),
+                trace: state.trace.stored(),
             }
         };
         self.workspace.settings().set_map(&file, map);
@@ -927,7 +940,7 @@ impl Shared {
         let mut renderer: Option<(Arc<Images>, Renderer)> = None;
         let mut retry = false;
         loop {
-            let (prepared, viewport, composition, is_measuring, marks) = {
+            let (prepared, viewport, composition, is_measuring, marks, trace) = {
                 let mut state = lock(&self.state);
                 while !(state.close || state.detach || state.attach.is_some() || state.redraw) {
                     if retry {
@@ -960,7 +973,8 @@ impl Shared {
                 composition.light |= state.is_lighting_forced;
                 let marks = state.editing.marks(state.view.scale(), state.density.unwrap_or(1.0));
                 let (prepared, viewport) = (state.prepared.take(), state.viewport());
-                (prepared, viewport, composition, state.is_measuring, marks)
+                let trace = state.trace.shown();
+                (prepared, viewport, composition, state.is_measuring, marks, trace)
             };
             if let Some(Prepared { scene, below, images }) = prepared {
                 match &mut renderer {
@@ -985,6 +999,7 @@ impl Shared {
             if let Some((_, renderer)) = &mut renderer {
                 renderer.set_composition(composition);
                 renderer.set_marks(marks);
+                renderer.set_trace(trace);
             }
             let (Some(output), Some((_, renderer)), Some(viewport)) =
                 (&mut output, &mut renderer, viewport)

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use macdraft_app::{
     ExportRequest, ExportState, Kind, LevelExport, Output, Phase, Scope, Session, Settings,
-    Workspace,
+    TagFilter, Workspace,
 };
 use macdraft_core::map::MapFile;
 use macdraft_core::variant::Vec2;
@@ -208,14 +208,15 @@ fn objects_are_found_quickly() {
     let damaged: Vec<_> = damaged.filter(|problem| problem.contains("tags")).collect();
     assert!(damaged.is_empty(), "{damaged:?}");
     let start = Instant::now();
-    let tags = macdraft_core::browse::tags(&library, None);
+    let tags = workspace.tag_counts(None);
     eprintln!("{} tags in {:?}", tags.len(), start.elapsed());
-    let tag = tags.iter().max_by_key(|(_, count)| *count).unwrap().0.as_str();
+    let tag = tags.iter().max_by_key(|(_, count)| *count).unwrap().0.clone();
+    let tag = TagFilter { set: None, tags: vec![tag] };
     let map = Arc::new(
         MapFile::from_bytes(macdraft_fixtures::empty_map().to_string().as_bytes()).unwrap(),
     );
     let session = Session::new(&workspace, map, None, || ());
-    for (search, tag) in [("", None), ("tree", None), ("chair wood", None), ("", Some(tag))] {
+    for (search, tag) in [("", None), ("tree", None), ("chair wood", None), ("", Some(&tag))] {
         let start = Instant::now();
         let count = session.textures(Kind::Objects, Scope::All, search, None, tag).textures.len();
         let time = start.elapsed();

@@ -1,12 +1,13 @@
 //! Finds objects, paths, walls and lights in the packs (REQ-020, REQ-023, REQ-027).
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use crate::edit::LIGHT_SHAPES;
 use crate::library::Library;
 use crate::pack::{Category, Pack};
 use crate::replace::{Choice, Choices};
+use crate::tags::TagBook;
 use crate::texture::{Source, TextureRef};
 
 /// What the shapes of lights that macDraft draws itself show as their pack.
@@ -18,7 +19,8 @@ pub struct Query {
     /// Words from the path or from the name of the pack.
     pub search: String,
     pub pack: Option<String>,
-    pub tag: Option<String>,
+    /// Only objects with these texture paths: those of the chosen tags (REQ-039).
+    pub tagged: Option<Arc<BTreeSet<String>>>,
     /// Only these, in this order.
     pub only: Option<Vec<TextureRef>>,
 }
@@ -74,7 +76,7 @@ pub fn textures(library: &Library, kind: Category, query: &Query) -> Choices {
     // The shapes of lights need no pack, and come first.
     let built_in = |texture: &TextureRef| {
         let is_shape = kind == Category::Lights && LIGHT_SHAPES.contains(&texture.path());
-        let fits = query.pack.is_none() && query.tag.is_none();
+        let fits = query.pack.is_none() && query.tagged.is_none();
         (is_shape && fits && words.fit(texture, &BUILT_IN.to_lowercase()))
             .then(|| Choice { texture: texture.clone(), pack: BUILT_IN.into() })
     };
@@ -91,9 +93,7 @@ pub fn textures(library: &Library, kind: Category, query: &Query) -> Choices {
                 continue;
             };
             let name = &pack.description.name;
-            let has_tag = query.tag.as_ref().is_none_or(|tag| {
-                pack.tags.get(tag).is_some_and(|files| files.iter().any(|f| f == texture.path()))
-            });
+            let has_tag = query.tagged.as_ref().is_none_or(|files| files.contains(texture.path()));
             if is_wanted(pack) && has_tag && words.fit(texture, &name.to_lowercase()) {
                 let choice = Choice { texture: texture.clone(), pack: name.as_str().into() };
                 choices.textures.push(choice);
@@ -112,10 +112,11 @@ pub fn textures(library: &Library, kind: Category, query: &Query) -> Choices {
                 choices.textures.push(Choice { texture, pack: name.clone() });
             }
         };
-        match &query.tag {
-            Some(tag) => {
-                let files: BTreeSet<&String> = pack.tags.get(tag).into_iter().flatten().collect();
-                files.into_iter().filter_map(|file| tagged(pack, file, kind)).for_each(&mut add);
+        match &query.tagged {
+            Some(files) => {
+                let root = pack_root(pack.id());
+                let files = files.range(root.clone()..).take_while(|f| f.starts_with(&root));
+                files.filter_map(|file| tagged(pack, file, kind)).for_each(&mut add);
             }
             None => {
                 // Ends belong to their wall and are no walls themselves.
@@ -139,18 +140,24 @@ fn tagged(pack: &Pack, file: &str, kind: Category) -> Option<TextureRef> {
     (is_of_kind && pack.contains(file)).then_some(texture)
 }
 
-/// All tags of objects with the number of these, by name. Optionally of one pack only.
-pub fn tags(library: &Library, pack: Option<&str>) -> Vec<(String, usize)> {
-    let mut tags: BTreeMap<&str, HashSet<&str>> = BTreeMap::new();
-    for file in library.packs().iter().filter(|p| pack.is_none_or(|id| id == p.id())) {
-        for (tag, files) in &file.tags {
-            let objects =
-                files.iter().filter(|path| tagged(file, path, Category::Objects).is_some());
-            tags.entry(tag).or_default().extend(objects.map(String::as_str));
-        }
-    }
-    let used = tags.into_iter().filter(|(_, files)| !files.is_empty());
-    let mut tags: Vec<_> = used.map(|(tag, files)| (tag.to_owned(), files.len())).collect();
+fn pack_root(id: &str) -> String {
+    format!("res://packs/{id}/")
+}
+
+/// The tags of a book with the number of objects of the packs that have them, by name. Optionally
+/// of one pack only. Tags without such objects are left out.
+pub fn tags(library: &Library, book: &TagBook, pack: Option<&str>) -> Vec<(String, usize)> {
+    let exists = |path: &String| {
+        let id = path.strip_prefix("res://packs/").and_then(|rest| rest.split_once('/'));
+        let Some((id, _)) = id.filter(|(id, _)| pack.is_none_or(|wanted| wanted == *id)) else {
+            return false;
+        };
+        library.pack(id).is_some_and(|file| tagged(file, path, Category::Objects).is_some())
+    };
+    let counted =
+        book.tags.iter().map(|(tag, files)| (tag, files.iter().filter(|f| exists(f)).count()));
+    let used = counted.filter(|(_, count)| *count > 0);
+    let mut tags: Vec<_> = used.map(|(tag, count)| (tag.clone(), count)).collect();
     tags.sort_by_cached_key(|(tag, _)| tag.to_lowercase());
     tags
 }

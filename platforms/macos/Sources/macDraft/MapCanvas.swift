@@ -49,6 +49,8 @@ final class CanvasView: NSView {
     private var lastPoint: CGPoint?
     /// The current scrolling changes the new object, not the view.
     private var scrollsBrush = false
+    /// Control and the wheel scale the trace image (REQ-040).
+    private var scrollsTrace = false
     /// Movement on a trackpad that was too short for a step so far.
     private var scrolled: CGFloat = 0
     /// Paints where the pointer stays while it is pressed (REQ-025).
@@ -187,6 +189,9 @@ final class CanvasView: NSView {
 
     /// Whether the pointer places prefabs (REQ-038).
     private var placesPrefabs: Bool { model.focus == .prefabs && model.prefab != nil }
+    /// Whether the pointer moves the trace image (REQ-040).
+    private var movesTrace: Bool { model.focus == .trace && model.trace.file != nil }
+    private var isTracing = false
 
     /// The original refuses polygons that cross themselves; their points stay (REQ-034).
     private func warnOfRefusal() {
@@ -276,6 +281,11 @@ final class CanvasView: NSView {
             isOverGrip = true
             return
         }
+        if movesTrace && model.trace.visible {
+            NSCursor.openHand.set()
+            isOverGrip = true
+            return
+        }
         let at = pixel(event)
         let isOver = session.grip(x: at.x, y: at.y) != .nothing
         if isOver {
@@ -347,7 +357,7 @@ final class CanvasView: NSView {
                 case .paths: brush.width = scaled(brush.width * 100) / 100
                 case .lights: brush.lightRange = scaled(brush.lightRange * 10) / 10
                 case .walls, .portals, .terrain, .texts, .buildings, .caves, .water, .materials,
-                    .patterns, .roofs, .prefabs:
+                    .patterns, .roofs, .prefabs, .trace:
                     break
                 }
             }
@@ -364,6 +374,14 @@ final class CanvasView: NSView {
             let paints =
                 (model.isPainting || paintsCaves || drawsWater) && modifiers.contains(.control)
             scrollsBrush = (model.isPlacing && !modifiers.isEmpty) || paints
+            scrollsTrace = movesTrace && modifiers.contains(.control)
+        }
+        if scrollsTrace {
+            if !isMomentum {
+                let factor = exp(event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 0.01 : 0.1))
+                session.scaleTrace(factor: factor)
+            }
+            return
         }
         if scrollsBrush {
             if !isMomentum {
@@ -465,6 +483,12 @@ final class CanvasView: NSView {
             let at = pixel(event)
             let invert = invertsSnapping(event)
             model.edit { $0.placePrefab(x: at.x, y: at.y, invert: invert) }
+        } else if movesTrace {
+            let at = pixel(event)
+            isTracing = session.grabTrace(x: at.x, y: at.y)
+            if isTracing {
+                NSCursor.closedHand.set()
+            }
         } else if drawsRoofs {
             let at = pixel(event)
             let invert = invertsSnapping(event)
@@ -528,7 +552,11 @@ final class CanvasView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        if isMaterializing {
+        if isTracing {
+            let at = pixel(event)
+            session.dragTrace(x: at.x, y: at.y)
+            updatePointer(event)
+        } else if isMaterializing {
             let at = pixel(event)
             session.dragMaterial(x: at.x, y: at.y)
             updatePointer(event)
@@ -580,6 +608,12 @@ final class CanvasView: NSView {
     override func mouseUp(with event: NSEvent) {
         if isSpaceDown {
             NSCursor.openHand.set()
+        }
+        if isTracing {
+            isTracing = false
+            session.releaseTrace()
+            NSCursor.openHand.set()
+            return
         }
         if isCaving {
             isCaving = false

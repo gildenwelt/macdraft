@@ -11,5 +11,6 @@ pub mod pick;
 pub mod replace;
 pub mod report;
 pub mod scene;
+pub mod tags;
 pub mod texture;
 pub mod variant;

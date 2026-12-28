@@ -407,3 +407,38 @@
 "The name cannot be used: it must not be empty, begin with a dot or a space, or contain a slash, backslash or colon." = "The name cannot be used: it must not be empty, begin with a dot or a space, or contain a slash, backslash or colon.";
 "There is no folder for prefabs." = "There is no folder for prefabs.";
 "Walls and texts cannot be part of a prefab; they are left out." = "Walls and texts cannot be part of a prefab; they are left out.";
+
+/* Tags (REQ-039) */
+"%lld tags chosen" = "%lld tags chosen";
+"Add" = "Add";
+"Choose a Tag" = "Choose a Tag";
+"Choose a Tag Set" = "Choose a Tag Set";
+"Clear" = "Clear";
+"Copy the tags of the packs?" = "Copy the tags of the packs?";
+"Edit Tags…" = "Edit Tags…";
+"Import…" = "Import…";
+"Its objects are marked; a click on an object gives it the tag or takes it away." = "Its objects are marked; a click on an object gives it the tag or takes it away.";
+"New Tag" = "New Tag";
+"Only Tagged" = "Only Tagged";
+"Own Tags" = "Own Tags";
+"Own tags take the place of those of the packs. A copy keeps the tags you know." = "Own tags take the place of those of the packs. A copy keeps the tags you know.";
+"Showing %lld of %lld objects; search to narrow them down." = "Showing %lld of %lld objects; search to narrow them down.";
+"Start Empty" = "Start Empty";
+"Tag Set" = "Tag Set";
+"Tag Sets" = "Tag Sets";
+"Tags" = "Tags";
+"Tags of the Packs" = "Tags of the Packs";
+"The library shows the objects of all its tags." = "The library shows the objects of all its tags.";
+"The tags of the file take the place of your own tags." = "The tags of the file take the place of your own tags.";
+"The tags of the packs cannot be changed. Choose Own Tags to change a copy of them, which takes their place." = "The tags of the packs cannot be changed. Choose Own Tags to change a copy of them, which takes their place.";
+
+/* Trace image (REQ-040) */
+"Center" = "Center";
+"Choose Image…" = "Choose Image…";
+"Drag the image on the map to move it; Control and the mouse wheel change its size." = "Drag the image on the map to move it; Control and the mouse wheel change its size.";
+"Drag the image on the map to move it; Control and the mouse wheel change its size. T shows or hides it. It is kept with this map in macDraft, never written into the map and never exported." = "Drag the image on the map to move it; Control and the mouse wheel change its size. T shows or hides it. It is kept with this map in macDraft, never written into the map and never exported.";
+"Image" = "Image";
+"Opacity" = "Opacity";
+"Scale" = "Scale";
+"Show Trace Image" = "Show Trace Image";
+"Trace Image" = "Trace Image";

@@ -139,6 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
     @objc func showPacks(_ sender: Any?) { AppWindows.showPacks() }
+    @objc func showTags(_ sender: Any?) { AppWindows.showTags() }
     @objc func showSettings(_ sender: Any?) { AppWindows.showSettings() }
     @objc func newMap(_ sender: Any?) { NewMapWindow.show() }
 

@@ -435,6 +435,21 @@ pub struct MapState {
     pub composition: StoredComposition,
     /// Missing textures and those that are drawn instead (REQ-017).
     pub replacements: Replacements,
+    /// The picture over the map to draw after (REQ-040).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trace: Option<StoredTrace>,
+}
+
+/// A trace image as it is kept: the file, and where and how it is shown.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StoredTrace {
+    pub file: String,
+    pub scale: f64,
+    pub opacity: f64,
+    /// The middle of the image in map units.
+    pub x: f64,
+    pub y: f64,
+    pub visible: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -488,6 +503,32 @@ pub enum Sidebar {
     None,
 }
 
+/// Whose tags the library uses (REQ-039).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TagsMode {
+    /// Those of the packs.
+    #[default]
+    Packs,
+    /// The user's own book, which takes their place.
+    Own,
+}
+
+/// The tags by which the library filters objects: those of a set and further ones (REQ-039).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TagFilter {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+impl TagFilter {
+    pub fn is_empty(&self) -> bool {
+        self.set.is_none() && self.tags.is_empty()
+    }
+}
+
 #[derive(Default)]
 struct State {
     folders: Vec<PackFolder>,
@@ -500,6 +541,8 @@ struct State {
     recent: Vec<TextureRef>,
     snaps: bool,
     sidebar: Sidebar,
+    tags_mode: TagsMode,
+    tag_filter: TagFilter,
     new_map: NewMapDefaults,
     text: TextDefaults,
     building: BuildingDefaults,
@@ -558,6 +601,8 @@ impl Settings {
                     take(&mut values, "recent_objects", &mut state.recent, &mut wrong);
                     take(&mut values, "snap", &mut state.snaps, &mut wrong);
                     take(&mut values, "sidebar", &mut state.sidebar, &mut wrong);
+                    take(&mut values, "tags_mode", &mut state.tags_mode, &mut wrong);
+                    take(&mut values, "tag_filter", &mut state.tag_filter, &mut wrong);
                     take(&mut values, "new_map", &mut state.new_map, &mut wrong);
                     take(&mut values, "text", &mut state.text, &mut wrong);
                     take(&mut values, "building", &mut state.building, &mut wrong);
@@ -831,6 +876,32 @@ impl Settings {
     }
 
     /// What is shown next to a map that is opened.
+    pub fn tags_mode(&self) -> TagsMode {
+        lock(&self.inner.state).tags_mode
+    }
+
+    pub fn set_tags_mode(&self, mode: TagsMode) {
+        if self.tags_mode() != mode {
+            self.change(|state| {
+                state.tags_mode = mode;
+                state.changed.insert("tags_mode".into(), json!(mode));
+            });
+        }
+    }
+
+    pub fn tag_filter(&self) -> TagFilter {
+        lock(&self.inner.state).tag_filter.clone()
+    }
+
+    pub fn set_tag_filter(&self, filter: TagFilter) {
+        if self.tag_filter() != filter {
+            self.change(|state| {
+                state.changed.insert("tag_filter".into(), json!(filter));
+                state.tag_filter = filter;
+            });
+        }
+    }
+
     pub fn sidebar(&self) -> Sidebar {
         lock(&self.inner.state).sidebar
     }
@@ -1009,7 +1080,15 @@ mod tests {
         let path = |name: &str| TextureRef::new(format!("res://{name}"));
         let replacements = [(path("old.png"), path("new.png"))].into();
         let (level, composition) = (Some(level), composition.into());
-        MapState { level, place, grid: true, below, composition, replacements }
+        let trace = Some(StoredTrace {
+            file: "/sketch.png".into(),
+            scale: 2.0,
+            opacity: 0.25,
+            x: 10.0,
+            y: -3.5,
+            visible: false,
+        });
+        MapState { level, place, grid: true, below, composition, replacements, trace }
     }
 
     #[test]
@@ -1022,6 +1101,9 @@ mod tests {
         settings.set_pack_folders(folders.clone());
         let prefab_folders = vec![PackFolder { path: "/prefabs".into(), bookmark: None }];
         settings.set_prefab_folders(prefab_folders.clone());
+        settings.set_tags_mode(TagsMode::Own);
+        let filter = TagFilter { set: Some("Forest".into()), tags: vec!["Trees".into()] };
+        settings.set_tag_filter(filter.clone());
         settings.set_preferred_packs([("id".into(), "/file".into())].into());
         let export = ExportDefaults { format: "webp".into(), ppi: 70, quality: 5, lossless: true };
         settings.set_export(export.clone());
@@ -1107,6 +1189,8 @@ mod tests {
         assert!(!again.is_new() && again.problems().is_empty());
         assert_eq!(again.pack_folders(), folders);
         assert_eq!(again.prefab_folders(), prefab_folders);
+        assert_eq!(again.tags_mode(), TagsMode::Own);
+        assert_eq!(again.tag_filter(), filter);
         assert_eq!(again.preferred_packs()["id"], "/file");
         assert_eq!(again.export(), export);
         let recent = again.recent_objects();

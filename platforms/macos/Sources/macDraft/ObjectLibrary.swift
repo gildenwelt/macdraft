@@ -39,6 +39,9 @@ struct ObjectLibrary: View {
             } else if kind == .prefabs {
                 // Prefabs are files of their own, not textures (REQ-038).
                 PrefabList(model: model)
+            } else if kind == .trace {
+                // A picture from anywhere, not part of the map (REQ-040).
+                TraceControls(model: model)
             } else {
                 TextureBrowser(model: model, kind: kind) {
                     if kind == .portals {
@@ -67,8 +70,10 @@ struct ObjectLibrary: View {
                     }
                 }
             }
-            Divider()
-            BrushControls(model: model, kind: model.isPlacing ? model.brush.kind : kind)
+            if kind != .trace {
+                Divider()
+                BrushControls(model: model, kind: model.isPlacing ? model.brush.kind : kind)
+            }
         }
         .onChange(of: kind) {
             Timing.mark("switch to \(kind)")
@@ -108,6 +113,7 @@ struct ObjectLibrary: View {
         (.patterns, "Patterns", "square.grid.3x3"),
         (.roofs, "Roofs", "house"),
         (.prefabs, "Prefabs", "square.on.square.dashed"),
+        (.trace, "Trace Image", "photo.on.rectangle"),
     ]
 
     /// Symbols only, so that every kind fits the sidebar; the shown kind is named below.
@@ -305,57 +311,6 @@ private struct ObjectTile: View {
     }
 }
 
-/// There are too many tags for a menu.
-@MainActor
-struct TagList: View {
-    let pack: String?
-    @Binding var tag: String?
-
-    @State private var search = ""
-    @State private var tags: [ObjectTag]?
-    @Environment(\.dismiss) private var dismiss
-
-    private var fitting: [ObjectTag] {
-        let tags = tags ?? []
-        return search.isEmpty
-            ? tags : tags.filter { $0.name.localizedCaseInsensitiveContains(search) }
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            TextField("Search Tags", text: $search)
-                .textFieldStyle(.roundedBorder)
-                .padding(8)
-            if tags == nil {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List(fitting, id: \.name) { entry in
-                    Button {
-                        tag = entry.name
-                        dismiss()
-                    } label: {
-                        HStack {
-                            Text(verbatim: entry.name)
-                            Spacer()
-                            Text(verbatim: "\(entry.count)").foregroundStyle(.secondary)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-        .frame(width: 280, height: 360)
-        .task(id: pack) {
-            let (core, id) = (PackLibrary.shared.core, pack)
-            let found = await Task.detached { core.objectTags(pack: id) }.value
-            if !Task.isCancelled {
-                tags = found
-            }
-        }
-    }
-}
-
 /// What the next objects, paths or walls look like.
 @MainActor
 private struct BrushControls: View {
@@ -388,9 +343,9 @@ private struct BrushControls: View {
             case .materials: materialControls
             case .patterns: patternControls
             case .roofs: roofControls
-            case .prefabs: EmptyView()
+            case .prefabs, .trace: EmptyView()
             }
-            if kind != .terrain && kind != .texts && kind != .caves && kind != .materials {
+            if ![.terrain, .texts, .caves, .materials, .trace].contains(kind) {
                 Toggle("Snap to Grid", isOn: $library.snaps)
             }
             if model.isPlacing || [.buildings, .caves, .water, .patterns, .roofs, .prefabs].contains(kind) {
@@ -993,6 +948,8 @@ private struct BrushControls: View {
                     "Choose a prefab. A click on an element of a group chooses the whole group; Separate in the inspector takes it apart."
                 )
             }
+        case .trace:
+            Text("Drag the image on the map to move it; Control and the mouse wheel change its size.")
         case .paths, .walls, .terrain:
             Text(
                 "Each click adds a point. Double-click or Return finishes, a click on the first point closes, Delete removes the last point."

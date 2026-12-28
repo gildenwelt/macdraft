@@ -484,7 +484,7 @@ private struct LineTextures: View {
         guard !Task.isCancelled else { return }
         let (session, kind, words) = (model.session, self.kind, search)
         let result = await Task.detached {
-            session.textures(kind: kind, scope: .all, search: words, pack: nil, tag: nil)
+            session.textures(kind: kind, scope: .all, search: words, pack: nil, tags: nil)
         }.value
         guard !Task.isCancelled else { return }
         found = result

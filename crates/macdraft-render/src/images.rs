@@ -47,6 +47,17 @@ pub struct Pixels {
     pub data: Vec<u8>,
 }
 
+/// Decodes a picture from anywhere, such as a trace image (REQ-040). A defect in a decoder does
+/// not take the whole program down.
+pub fn decode_picture(bytes: &[u8]) -> Result<Pixels, ImageError> {
+    let decode = || {
+        check(reader(bytes)?.into_dimensions()?)?;
+        let image = reader(bytes)?.decode()?.into_rgba8();
+        Ok(Pixels { width: image.width(), height: image.height(), data: image.into_raw() })
+    };
+    catch_unwind(decode).unwrap_or(Err(ImageError::Panic))
+}
+
 /// Decodes a picture that only describes something, at most `side` pixels wide and high. Returns a
 /// PNG file. Opaque pictures ignore the transparency, which means height in terrain.
 pub fn thumbnail(bytes: &[u8], side: u32, is_opaque: bool) -> Result<Vec<u8>, ImageError> {

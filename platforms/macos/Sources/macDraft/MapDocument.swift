@@ -161,6 +161,7 @@ final class MapDocument: NSDocument {
     @objc func toggleGrid(_ sender: Any?) { model?.grid.toggle() }
     @objc func toggleLight(_ sender: Any?) { model?.light.toggle() }
     @objc func toggleBelow(_ sender: Any?) { model?.showsBelow.toggle() }
+    @objc func toggleTrace(_ sender: Any?) { _ = model?.session.toggleTrace() }
     @objc func levelAbove(_ sender: Any?) { model?.session.stepLevel(by: -1) }
     @objc func levelBelow(_ sender: Any?) { model?.session.stepLevel(by: 1) }
     @objc func togglePerformance(_ sender: Any?) { model?.showsPerformance.toggle() }
@@ -193,6 +194,9 @@ final class MapDocument: NSDocument {
         case #selector(toggleBelow(_:)):
             mark(model.showsBelow)
             return model.info.levels.count > 1
+        case #selector(toggleTrace(_:)):
+            mark(model.trace.file != nil && model.trace.visible)
+            return model.trace.file != nil
         case #selector(togglePerformance(_:)):
             mark(model.showsPerformance)
         default:

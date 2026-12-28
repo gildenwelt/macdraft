@@ -28,7 +28,7 @@ use crate::pattern::{PatternBrush, PATTERN_CATEGORIES};
 use crate::roof::RoofBrush;
 use crate::scatter::{ScatterBrush, Scattered};
 use crate::session::Session;
-use crate::settings::CaveStyle;
+use crate::settings::{CaveStyle, TagFilter};
 use crate::terrain::TerrainStyle;
 use crate::water::WaterBrush;
 use crate::workspace::lock;
@@ -75,6 +75,8 @@ pub enum Kind {
     Roofs,
     /// Prefabs are files of their own, not textures (REQ-038).
     Prefabs,
+    /// The trace image is a picture from anywhere, not part of the map (REQ-040).
+    Trace,
 }
 
 impl Kind {
@@ -114,7 +116,7 @@ impl Kind {
             Self::Materials => Some(Category::Materials),
             Self::Patterns => Some(Category::Patterns),
             Self::Roofs => Some(Category::Roofs),
-            Self::Prefabs => None,
+            Self::Prefabs | Self::Trace => None,
         }
     }
 }
@@ -271,7 +273,8 @@ impl Brush {
             | Kind::Materials
             | Kind::Patterns
             | Kind::Roofs
-            | Kind::Prefabs => return None,
+            | Kind::Prefabs
+            | Kind::Trace => return None,
         };
         let style = LineStyle { layer: self.layer, ..self.line.clone() };
         Some(NewLine { list, texture: self.texture.clone()?, points, closed, style })
@@ -386,7 +389,7 @@ impl Session {
         scope: Scope,
         search: &str,
         pack: Option<&str>,
-        tag: Option<&str>,
+        tags: Option<&TagFilter>,
     ) -> Choices {
         let Some(library) = self.shared.workspace.library() else { return Choices::default() };
         let Some(category) = kind.category() else { return Choices::default() };
@@ -397,8 +400,9 @@ impl Session {
             Scope::Recent => Some(settings.recent_objects()),
             Scope::Favorites => Some(settings.favorite_objects()),
         };
-        let (pack, tag) = (pack.map(str::to_owned), tag.map(str::to_owned));
-        let query = Query { search: search.to_owned(), pack, tag, only };
+        let pack = pack.map(str::to_owned);
+        let tagged = tags.and_then(|filter| self.shared.workspace.tagged(filter));
+        let query = Query { search: search.to_owned(), pack, tagged, only };
         let categories = match kind {
             Kind::Buildings => TILESETS,
             Kind::Patterns => PATTERN_CATEGORIES,
@@ -711,7 +715,8 @@ impl Session {
             | Kind::Materials
             | Kind::Patterns
             | Kind::Roofs
-            | Kind::Prefabs => return false,
+            | Kind::Prefabs
+            | Kind::Trace => return false,
             Kind::Buildings if self.brush().building.shape == BuildingShape::Polygon => {
                 return self.add_point(at)
             }

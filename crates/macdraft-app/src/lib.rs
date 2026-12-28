@@ -14,7 +14,9 @@ mod save;
 mod scatter;
 mod session;
 mod settings;
+mod tags;
 mod terrain;
+mod trace;
 mod view;
 mod water;
 mod workspace;
@@ -35,9 +37,10 @@ pub use scatter::{ScatterBrush, Scattered, SCATTER_ROTATIONS, SCATTER_SCALES, SC
 pub use session::{LevelName, MapInfo, Output, Performance, Phase, Session, Status};
 pub use settings::{
     CaveStyle, ExportDefaults, MapState, NewMapDefaults, PackFolder, Place, Settings, Sidebar,
-    SizeTemplate, WaterDefaults,
+    SizeTemplate, StoredTrace, TagFilter, TagsMode, WaterDefaults,
 };
 pub use terrain::{TerrainInfo, TerrainSlotInfo, TerrainStyle};
+pub use trace::TraceInfo;
 pub use view::View;
 pub use water::{WaterBrush, WaterInfo, WaterShape};
 pub use workspace::{PackInfo, PackStatus, Workspace};

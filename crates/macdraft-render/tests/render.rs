@@ -15,8 +15,8 @@ use macdraft_core::texture::TextureRef;
 use macdraft_core::variant::Vec2;
 use macdraft_fixtures::{self as fixtures, texture, PACK};
 use macdraft_render::{
-    export, Area, Composition, ExportError, ExportOptions, Filter, Fonts, Format, Gpu, Images,
-    Marks, Renderer, RendererOptions, Selection, Viewport,
+    decode_picture, export, Area, Composition, ExportError, ExportOptions, Filter, Fonts, Format,
+    Gpu, Images, Marks, Renderer, RendererOptions, Selection, Trace, Viewport,
 };
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -1619,6 +1619,34 @@ fn selected_elements_are_marked() {
         }
         // An export never shows them.
         assert_eq!(whole(renderer), expected);
+    });
+}
+
+#[test]
+fn a_trace_image_is_only_shown_in_windows() {
+    let fixture = Fixture::new();
+    fixture.with(&map("objects", json!([])), false, Default::default(), |renderer, _| {
+        let expected = whole(renderer);
+        let plain = settled(renderer, &WINDOW);
+        let picture = decode_picture(&solid(4, 4, RED)).unwrap();
+        // 4 pixels of 64 units: a square of 256 units, 64 pixels in the window.
+        let trace = Trace {
+            pixels: Arc::new(picture),
+            center: Vec2::new(256.0, 256.0),
+            scale: 64.0,
+            opacity: 0.5,
+        };
+        renderer.set_trace(Some(trace));
+        let image = settled(renderer, &WINDOW);
+        let mixed = image.get_pixel(64, 64);
+        assert!((95..=105).contains(&mixed[0]) && (59..=69).contains(&mixed[1]), "{mixed:?}");
+        for at in [(20, 64), (100, 64), (64, 20), (64, 100)] {
+            assert_eq!(image.get_pixel(at.0, at.1), plain.get_pixel(at.0, at.1), "{at:?}");
+        }
+        // An export never shows it.
+        assert_eq!(whole(renderer), expected);
+        renderer.set_trace(None);
+        assert_eq!(settled(renderer, &WINDOW), plain);
     });
 }
 

@@ -65,7 +65,26 @@ pub struct Header {
     pub object_colors: Vec<Color>,
     /// Palette for lights.
     pub light_colors: Vec<Color>,
+    /// A picture over the map to draw after, only in the editor (REQ-040).
+    pub trace_image: Option<TraceImage>,
 }
+
+/// A picture over the map to draw after. The file is anywhere on the computer that wrote the map.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TraceImage {
+    pub image: String,
+    /// Map units per pixel of the image, between `TRACE_SCALES`.
+    pub scale: f64,
+    /// Between `TRACE_OPACITIES`.
+    pub opacity: f64,
+    /// Where the middle of the image is, in map units.
+    pub position: Vec2,
+}
+
+/// The scales of a trace image the original offers.
+pub const TRACE_SCALES: (f64, f64) = (0.1, 10.0);
+/// The opacities of a trace image the original offers.
+pub const TRACE_OPACITIES: (f64, f64) = (0.01, 1.0);
 
 /// A pack that was enabled for the map. It is not necessarily used.
 #[derive(Debug, Clone, PartialEq)]
@@ -86,6 +105,8 @@ pub struct World {
     pub grid_texture: Option<TextureRef>,
     pub building_wear: Option<TextureRef>,
     pub embedded: BTreeMap<String, EmbeddedImage>,
+    /// Whether the trace image is shown, only in the editor (REQ-040).
+    pub trace_image_visible: bool,
     /// Whether new objects have a shadow.
     pub object_shadow: bool,
     /// Whether new walls have a shadow.
@@ -306,9 +327,30 @@ impl Header {
             })
         });
         let state = r.child("editor_state", |r| {
+            let trace_image = r.child("trace_image", |r| {
+                let image: String = r.req("image")?;
+                let ranged = |key: &str, (low, high): (f64, f64), default: f64| {
+                    let value: f64 = r.or(key, default);
+                    if value.is_finite() {
+                        value.clamp(low, high)
+                    } else {
+                        r.issue(key, IssueKind::InvalidValue { expected: "a number" });
+                        default
+                    }
+                };
+                let scale = ranged("scale", TRACE_SCALES, 1.0);
+                let opacity = ranged("opacity", TRACE_OPACITIES, 0.5);
+                let position =
+                    r.opt::<Vec2>("position").filter(|p| p.x.is_finite() && p.y.is_finite());
+                (!image.is_empty()).then_some(TraceImage {
+                    image,
+                    scale,
+                    opacity,
+                    position: position.unwrap_or(Vec2::new(0.0, 0.0)),
+                })
+            });
             r.known(&[
                 "guide_position",
-                "trace_image",
                 "object_tags_memory",
                 "scatter_tags_memory",
                 "object_library_memory",
@@ -329,10 +371,14 @@ impl Header {
             };
             let colors = (palette("object_custom_colors"), palette("light_colors"));
             let camera = (r.opt("camera_position"), r.opt("camera_zoom"));
-            Some((r.or("current_level", 0), camera, colors))
+            Some((r.or("current_level", 0), camera, colors, trace_image))
         });
-        let (current_level, (camera_position, camera_zoom), (object_colors, light_colors)) =
-            state.unwrap_or_default();
+        let (
+            current_level,
+            (camera_position, camera_zoom),
+            (object_colors, light_colors),
+            trace_image,
+        ) = state.unwrap_or_default();
         Self {
             creation_build: r.opt("creation_build"),
             uses_default_assets: r.or("uses_default_assets", false),
@@ -342,20 +388,14 @@ impl Header {
             camera_zoom,
             object_colors,
             light_colors,
+            trace_image,
         }
     }
 }
 
 impl World {
     fn read(r: &Reader, context: Context) -> Option<Self> {
-        r.known(&[
-            "format",
-            "width",
-            "height",
-            "next_node_id",
-            "next_prefab_id",
-            "trace_image_visible",
-        ]);
+        r.known(&["format", "width", "height", "next_node_id", "next_prefab_id"]);
         if context.format < FORMAT {
             r.issue("format", IssueKind::OlderFormat { found: context.format });
         }
@@ -377,6 +417,7 @@ impl World {
             grid_color: grid_color.unwrap_or(Color { a: 0x7f, r: 0, g: 0, b: 0 }),
             grid_texture,
             building_wear: r.opt("building_wear"),
+            trace_image_visible: r.or("trace_image_visible", true),
             embedded: r.child("embedded", |r| Some(read_embedded(r))).unwrap_or_default(),
             levels: r
                 .child("levels", |r| Some(read_levels(r, context)))

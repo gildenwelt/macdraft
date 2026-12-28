@@ -446,7 +446,7 @@ fn parse_object(
 }
 
 /// Several packs have commas before a closing bracket, which the original accepts (DEC-032).
-fn without_trailing_commas(json: &[u8]) -> Vec<u8> {
+pub(crate) fn without_trailing_commas(json: &[u8]) -> Vec<u8> {
     let mut result = Vec::with_capacity(json.len());
     let (mut is_text, mut is_escaped) = (false, false);
     for (at, &byte) in json.iter().enumerate() {

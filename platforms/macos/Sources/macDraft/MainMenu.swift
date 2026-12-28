@@ -144,6 +144,9 @@ enum MainMenu {
                 item(
                     String(localized: "Show Level Underneath"),
                     #selector(MapDocument.toggleBelow(_:)), "b", []),
+                item(
+                    String(localized: "Trace Image"), #selector(MapDocument.toggleTrace(_:)), "t",
+                    []),
                 .separator(),
                 item(
                     String(localized: "Level Above"), #selector(MapDocument.levelAbove(_:)),
@@ -172,6 +175,7 @@ enum MainMenu {
                 item(
                     String(localized: "Asset Packs"), #selector(AppDelegate.showPacks(_:)), "p",
                     [.command, .shift]),
+                item(String(localized: "Tags"), #selector(AppDelegate.showTags(_:))),
                 .separator(),
                 item(
                     String(localized: "Bring All to Front"),
