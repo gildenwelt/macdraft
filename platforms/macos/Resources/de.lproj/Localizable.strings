@@ -484,3 +484,35 @@
 "Map Wizard" = "Karten-Assistent";
 "Map Wizard…" = "Karten-Assistent …";
 "Rolls a dungeon or a cave for the new map." = "Würfelt ein Verlies oder eine Höhle für die neue Karte.";
+
+/* Asset packs (REQ-045) */
+"%lld files, %@" = "%lld Dateien, %@";
+"A pack is still being built." = "Ein Paket wird noch gebaut.";
+"Allow other mapping software to read the pack" = "Anderen Kartenprogrammen das Lesen erlauben";
+"Build a pack from a folder of raw assets" = "Ein Paket aus einem Ordner mit Rohdateien bauen";
+"Choose the folder with the raw assets of the pack." = "Wähle den Ordner mit den Rohdateien des Pakets.";
+"Continue Building" = "Weiter bauen";
+"Create Asset Pack" = "Asset-Paket erstellen";
+"Create Asset Pack…" = "Asset-Paket erstellen …";
+"Create Pack" = "Paket erstellen";
+"Create…" = "Erstellen …";
+"Description" = "Beschreibung";
+"Embed Thumbnails" = "Vorschaubilder einbetten";
+"Folder" = "Ordner";
+"If you quit now, the pack is not written." = "Wenn du jetzt beendest, wird das Paket nicht geschrieben.";
+"Keywords" = "Stichwörter";
+"Making thumbnails" = "Vorschaubilder entstehen";
+"Minimum Redness" = "Mindest-Rotanteil";
+"Minimum Saturation" = "Mindestsättigung";
+"Notes" = "Hinweise";
+"Only the original program shows them; macDraft makes its own." = "Nur das Originalprogramm zeigt sie; macDraft erzeugt eigene.";
+"Own Thresholds for Custom Colours" = "Eigene Schwellen für eigene Farben";
+"Packs in a pack folder appear in the library at once." = "Pakete in einem Paketordner erscheinen sofort in der Bibliothek.";
+"Raw Assets" = "Rohdateien";
+"Redness Tolerance" = "Rot-Toleranz";
+"The folder holds textures and data as for the original. macDraft writes only pack.json into it, which keeps the id of the pack." = "Der Ordner enthält textures und data wie für das Original. macDraft schreibt nur pack.json hinein, die die ID des Pakets bewahrt.";
+"The pack could not be written: %@" = "Das Paket konnte nicht geschrieben werden: %@";
+"The pack keeps the id of its earlier build, so maps keep finding it." = "Das Paket behält die ID seines früheren Baus, damit Karten es weiter finden.";
+"They decide which parts of colourable objects take on a colour." = "Sie bestimmen, welche Teile einfärbbarer Objekte eine Farbe annehmen.";
+"Writing the pack" = "Paket wird geschrieben";
+"Written with %lld files" = "Mit %lld Dateien geschrieben";

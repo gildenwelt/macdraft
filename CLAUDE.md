@@ -23,7 +23,7 @@ Code, comments, documentation and commit messages are in English.
 
 - Every functional change has a file in `docs/requirements/`, every non-obvious technical choice one in `docs/decisions/`.
   Numbers are consecutive.
-  Next free: **REQ-045**, **DEC-054**.
+  Next free: **REQ-046**, **DEC-055**.
 - Markdown files have one sentence per line: a line break after every full stop that ends a sentence, none within a sentence, no limit on line length.
   Further sentences of a list item are indented to stay in that item.
   Table cells use a semicolon instead of a full stop between sentences.

@@ -484,3 +484,35 @@
 "Map Wizard" = "Map Wizard";
 "Map Wizard…" = "Map Wizard…";
 "Rolls a dungeon or a cave for the new map." = "Rolls a dungeon or a cave for the new map.";
+
+/* Asset packs (REQ-045) */
+"%lld files, %@" = "%lld files, %@";
+"A pack is still being built." = "A pack is still being built.";
+"Allow other mapping software to read the pack" = "Allow other mapping software to read the pack";
+"Build a pack from a folder of raw assets" = "Build a pack from a folder of raw assets";
+"Choose the folder with the raw assets of the pack." = "Choose the folder with the raw assets of the pack.";
+"Continue Building" = "Continue Building";
+"Create Asset Pack" = "Create Asset Pack";
+"Create Asset Pack…" = "Create Asset Pack…";
+"Create Pack" = "Create Pack";
+"Create…" = "Create…";
+"Description" = "Description";
+"Embed Thumbnails" = "Embed Thumbnails";
+"Folder" = "Folder";
+"If you quit now, the pack is not written." = "If you quit now, the pack is not written.";
+"Keywords" = "Keywords";
+"Making thumbnails" = "Making thumbnails";
+"Minimum Redness" = "Minimum Redness";
+"Minimum Saturation" = "Minimum Saturation";
+"Notes" = "Notes";
+"Only the original program shows them; macDraft makes its own." = "Only the original program shows them; macDraft makes its own.";
+"Own Thresholds for Custom Colours" = "Own Thresholds for Custom Colours";
+"Packs in a pack folder appear in the library at once." = "Packs in a pack folder appear in the library at once.";
+"Raw Assets" = "Raw Assets";
+"Redness Tolerance" = "Redness Tolerance";
+"The folder holds textures and data as for the original. macDraft writes only pack.json into it, which keeps the id of the pack." = "The folder holds textures and data as for the original. macDraft writes only pack.json into it, which keeps the id of the pack.";
+"The pack could not be written: %@" = "The pack could not be written: %@";
+"The pack keeps the id of its earlier build, so maps keep finding it." = "The pack keeps the id of its earlier build, so maps keep finding it.";
+"They decide which parts of colourable objects take on a colour." = "They decide which parts of colourable objects take on a colour.";
+"Writing the pack" = "Writing the pack";
+"Written with %lld files" = "Written with %lld files";

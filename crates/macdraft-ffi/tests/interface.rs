@@ -5,8 +5,9 @@ use std::sync::Arc;
 use macdraft_ffi::{
     back_up_map, Brush, ChangeObserver, ColorFilter, Composition, Core, ElementKind, ExportCheck,
     ExportDefaults, ExportProgress, ExportSettings, Grip, ImageFormat, LevelFile, LineProperty,
-    MapArea, MapContent, MapSession, MissingOrigin, ObjectScope, ObjectTag, OpenError, PackFolder,
-    SaveError, SessionPhase, WallJoint,
+    MapArea, MapContent, MapSession, MissingOrigin, ObjectScope, ObjectTag, OpenError,
+    PackBuildDefaults, PackBuildError, PackFolder, PackProgress, SaveError, SessionPhase,
+    WallJoint,
 };
 use macdraft_fixtures as fixtures;
 
@@ -127,11 +128,48 @@ fn settings_come_back() {
     core.set_preferred_packs([("a".into(), "/packs/a".into())].into());
     let defaults = ExportDefaults { ppi: 70, lossless: true, ..core.export_defaults() };
     core.set_export_defaults(defaults.clone());
+    let pack_build = PackBuildDefaults {
+        folder: folders.first().cloned(),
+        author: "A".into(),
+        thumbnails: false,
+    };
+    core.set_pack_build_defaults(pack_build.clone());
     core.save_settings();
     let core = open();
+    assert_eq!(core.pack_build_defaults(), pack_build);
     assert!(!core.has_new_settings() && core.settings_problems().is_empty());
     assert_eq!((core.pack_folders(), core.export_defaults()), (folders, defaults));
     assert_eq!(core.preferred_packs()["a"], "/packs/a");
+}
+
+#[test]
+fn packs_are_built_from_folders() {
+    let core = Core::new(1 << 30, None, Arc::new(Silent));
+    let folder = tempfile::tempdir().unwrap();
+    let path = |inner: &str| folder.path().join(inner).to_string_lossy().into_owned();
+    std::fs::create_dir_all(folder.path().join("textures/objects")).unwrap();
+    std::fs::write(path("textures/objects/a.png"), b"not really").unwrap();
+    assert!(matches!(core.scan_pack(path("nothing")), Err(PackBuildError::Failed { .. })));
+    let scan = core.scan_pack(path("")).unwrap();
+    assert_eq!((scan.file_count, scan.size, scan.has_id), (1, 10, false));
+    assert!(scan.notes.is_empty(), "{:?}", scan.notes);
+    let mut form = scan.form;
+    form.name = "Mine".into();
+    form.overrides_color = true;
+    form.red_tolerance = 0.07;
+    let job = core.build_pack(
+        path(""),
+        form.clone(),
+        true,
+        path("Mine.dungeondraft_pack"),
+        Arc::new(Silent),
+    );
+    job.wait();
+    let PackProgress::Finished { files, notes, .. } = job.progress() else { panic!() };
+    assert_eq!((files, notes.len()), (3, 1), "the image has no thumbnail");
+    let again = core.scan_pack(path("")).unwrap();
+    assert!(again.has_id);
+    assert_eq!(again.form, form);
 }
 
 #[test]

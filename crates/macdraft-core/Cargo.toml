@@ -18,6 +18,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 walkdir = { workspace = true }
+# Checksums in pack archives and names of thumbnails (REQ-045).
+md-5 = "0.10"
 
 [dev-dependencies]
 macdraft-fixtures = { workspace = true }

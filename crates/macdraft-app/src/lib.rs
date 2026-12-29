@@ -7,6 +7,7 @@ mod export_job;
 mod file_names;
 mod generate;
 mod material;
+mod pack_build;
 mod pattern;
 mod placing;
 mod prefab;
@@ -30,6 +31,7 @@ pub use editing::{Chosen, ChosenPortal, Grip};
 pub use export_job::{ExportJob, ExportRequest, ExportState, LevelExport};
 pub use file_names::file_names;
 pub use material::MaterialStyle;
+pub use pack_build::{build_pack, PackBuild, PackJob, PackOutcome, PackPhase, PackState};
 pub use pattern::{PatternBrush, PatternShape};
 pub use placing::{Brush, Kind, LightStyle, PortalStyle, Scope};
 pub use prefab::{PrefabEntry, PrefabNotes, PrefabProblem, PrefabShelf};
@@ -38,8 +40,8 @@ pub use save::{back_up, backup_file};
 pub use scatter::{ScatterBrush, Scattered, SCATTER_ROTATIONS, SCATTER_SCALES, SCATTER_SPREADS};
 pub use session::{LevelName, MapInfo, Output, Performance, Phase, Session, Status};
 pub use settings::{
-    CaveStyle, ExportDefaults, MapState, NewMapDefaults, PackFolder, Place, Settings, Sidebar,
-    SizeTemplate, StoredTrace, TagFilter, TagsMode, WaterDefaults,
+    CaveStyle, ExportDefaults, MapState, NewMapDefaults, PackBuildDefaults, PackFolder, Place,
+    Settings, Sidebar, SizeTemplate, StoredTrace, TagFilter, TagsMode, WaterDefaults,
 };
 pub use terrain::{TerrainInfo, TerrainSlotInfo, TerrainStyle};
 pub use trace::TraceInfo;

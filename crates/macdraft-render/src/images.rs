@@ -58,6 +58,65 @@ pub fn decode_picture(bytes: &[u8]) -> Result<Pixels, ImageError> {
     catch_unwind(decode).unwrap_or(Err(ImageError::Panic))
 }
 
+/// The thumbnail the original keeps in a pack for an image, as a PNG file (REQ-045). `kind` is the
+/// folder below `textures`, which decides the shape.
+pub fn pack_thumbnail(bytes: &[u8], kind: &str) -> Result<Vec<u8>, ImageError> {
+    use image::imageops::{self, FilterType};
+    const SIDE: u32 = 64;
+    const TILE: u32 = 256;
+    const WIDEST: u32 = 228;
+    let make = || {
+        check(reader(bytes)?.into_dimensions()?)?;
+        let mut image = reader(bytes)?.decode()?.into_rgba8();
+        let scaled = |width: u32, height: u32, factor: f64| {
+            let side = |value: u32| ((f64::from(value) * factor).round() as u32).max(1);
+            (side(width), side(height))
+        };
+        image = match kind {
+            // The upper left tile, filled with nothing where the image is smaller.
+            "tilesets" | "patterns" => {
+                let mut tile = image::RgbaImage::new(TILE, TILE);
+                imageops::replace(
+                    &mut tile,
+                    &imageops::crop_imm(&image, 0, 0, TILE, TILE).to_image(),
+                    0,
+                    0,
+                );
+                imageops::resize(&tile, SIDE, SIDE, FilterType::CatmullRom)
+            }
+            // The visible part, scaled to a height and cut to a width.
+            "walls" | "paths" => {
+                let height = if kind == "walls" { 32 } else { 48 };
+                let visible = image.enumerate_pixels().filter(|(_, _, pixel)| pixel[3] > 0);
+                let (mut left, mut top, mut right, mut bottom) = (u32::MAX, u32::MAX, 0, 0);
+                for (x, y, _) in visible {
+                    (left, top, right, bottom) =
+                        (left.min(x), top.min(y), right.max(x), bottom.max(y));
+                }
+                if left <= right {
+                    image =
+                        imageops::crop_imm(&image, left, top, right - left + 1, bottom - top + 1)
+                            .to_image();
+                }
+                let factor = f64::from(height) / f64::from(image.height());
+                let (width, height) = scaled(image.width(), image.height(), factor);
+                let image = imageops::resize(&image, width, height, FilterType::CatmullRom);
+                imageops::crop_imm(&image, 0, 0, width.min(WIDEST), height).to_image()
+            }
+            // The whole image within a square.
+            _ => {
+                let factor = f64::from(SIDE) / f64::from(image.width().max(image.height()));
+                let (width, height) = scaled(image.width(), image.height(), factor);
+                imageops::resize(&image, width, height, FilterType::CatmullRom)
+            }
+        };
+        let mut file = Cursor::new(Vec::new());
+        image.write_to(&mut file, image::ImageFormat::Png)?;
+        Ok(file.into_inner())
+    };
+    catch_unwind(AssertUnwindSafe(make)).unwrap_or(Err(ImageError::Panic))
+}
+
 /// Decodes a picture that only describes something, at most `side` pixels wide and high. Returns a
 /// PNG file. Opaque pictures ignore the transparency, which means height in terrain.
 pub fn thumbnail(bytes: &[u8], side: u32, is_opaque: bool) -> Result<Vec<u8>, ImageError> {
@@ -410,6 +469,33 @@ mod tests {
         assert!(thumbnail(b"no image", 99, false).is_err());
         let damaged = file(100, 40);
         assert!(thumbnail(&damaged[..damaged.len() / 2], 99, false).is_err());
+    }
+
+    #[test]
+    fn thumbnails_of_packs_follow_their_kind() {
+        let file = |width, height, visible: Option<(u32, u32, u32, u32)>| {
+            let mut file = Cursor::new(Vec::new());
+            let image = image::RgbaImage::from_fn(width, height, |x, y| {
+                let shown =
+                    visible.is_none_or(|(l, t, r, b)| (l..r).contains(&x) && (t..b).contains(&y));
+                image::Rgba([9, 8, 7, if shown { 255 } else { 0 }])
+            });
+            image.write_to(&mut file, image::ImageFormat::Png).unwrap();
+            file.into_inner()
+        };
+        let size = |bytes: &[u8]| reader(bytes).unwrap().into_dimensions().unwrap();
+        let thumb = |bytes: &[u8], kind| size(&pack_thumbnail(bytes, kind).unwrap());
+        assert_eq!(thumb(&file(1024, 2048, None), "tilesets"), (64, 64));
+        assert_eq!(thumb(&file(100, 100, None), "patterns"), (64, 64));
+        // Only the visible 400 × 64 pixels count: half as high, and cut.
+        let wall = file(512, 128, Some((10, 20, 410, 84)));
+        assert_eq!(thumb(&wall, "walls"), (200, 32));
+        assert_eq!(thumb(&file(1000, 96, None), "paths"), (228, 48));
+        assert_eq!(thumb(&file(50, 50, Some((0, 0, 0, 0))), "walls"), (32, 32));
+        assert_eq!(thumb(&file(300, 150, None), "objects"), (64, 32));
+        assert_eq!(thumb(&file(10, 20, None), "portals"), (32, 64), "small images grow");
+        assert!(pack_thumbnail(b"no image", "objects").is_err());
+        assert!(pack_thumbnail(&file(MAX_SIDE + 1, 1, None), "walls").is_err());
     }
 
     #[test]

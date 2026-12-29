@@ -498,6 +498,24 @@ impl From<StoredComposition> for Composition {
     }
 }
 
+/// What the window for new packs starts with (REQ-045).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PackBuildDefaults {
+    /// The folder of raw assets used last.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<PackFolder>,
+    /// For packs without a description of their own.
+    pub author: String,
+    pub thumbnails: bool,
+}
+
+impl Default for PackBuildDefaults {
+    fn default() -> Self {
+        Self { folder: None, author: String::new(), thumbnails: true }
+    }
+}
+
 /// What is shown next to a map when it is opened: the one used last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -549,6 +567,7 @@ struct State {
     tags_mode: TagsMode,
     tag_filter: TagFilter,
     new_map: NewMapDefaults,
+    pack_build: PackBuildDefaults,
     text: TextDefaults,
     building: BuildingDefaults,
     cave: CaveStyle,
@@ -609,6 +628,7 @@ impl Settings {
                     take(&mut values, "tags_mode", &mut state.tags_mode, &mut wrong);
                     take(&mut values, "tag_filter", &mut state.tag_filter, &mut wrong);
                     take(&mut values, "new_map", &mut state.new_map, &mut wrong);
+                    take(&mut values, "pack_build", &mut state.pack_build, &mut wrong);
                     take(&mut values, "text", &mut state.text, &mut wrong);
                     take(&mut values, "building", &mut state.building, &mut wrong);
                     take(&mut values, "cave", &mut state.cave, &mut wrong);
@@ -708,6 +728,19 @@ impl Settings {
 
     pub fn new_map(&self) -> NewMapDefaults {
         lock(&self.inner.state).new_map.clone()
+    }
+
+    pub fn pack_build(&self) -> PackBuildDefaults {
+        lock(&self.inner.state).pack_build.clone()
+    }
+
+    pub fn set_pack_build(&self, defaults: PackBuildDefaults) {
+        if self.pack_build() != defaults {
+            self.change(|state| {
+                state.changed.insert("pack_build".into(), json!(defaults));
+                state.pack_build = defaults;
+            });
+        }
     }
 
     pub fn text(&self) -> TextStyle {
@@ -1118,6 +1151,13 @@ mod tests {
             universal_vtt: true,
         };
         settings.set_export(export.clone());
+        assert!(settings.pack_build().thumbnails);
+        let pack_build = PackBuildDefaults {
+            folder: Some(PackFolder { path: "/raw".into(), bookmark: Some("b".into()) }),
+            author: "Someone".into(),
+            thumbnails: false,
+        };
+        settings.set_pack_build(pack_build.clone());
         let object = |number: usize| TextureRef::new(format!("res://{number}.png"));
         for number in (0..150).chain([100]) {
             settings.add_recent_object(object(number));
@@ -1210,6 +1250,7 @@ mod tests {
         assert!(again.snaps() && again.favorite_objects() == [object(2)]);
         assert_eq!(again.sidebar(), Sidebar::Selection);
         assert_eq!(again.new_map(), new_map);
+        assert_eq!(again.pack_build(), pack_build);
         assert_eq!(again.text(), text);
         assert_eq!(again.building(), building);
         assert_eq!(again.cave(), cave);

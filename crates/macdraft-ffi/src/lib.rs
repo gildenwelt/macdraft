@@ -64,6 +64,137 @@ pub enum ResizeError {
     Map { reason: String },
 }
 
+/// Why a pack cannot be built (REQ-045).
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum PackBuildError {
+    #[error("{reason}")]
+    Failed { reason: String },
+}
+
+/// What the user enters about a new pack, as its `pack.json` holds it (REQ-045).
+#[derive(Clone, PartialEq, Debug, uniffi::Record)]
+pub struct PackForm {
+    pub name: String,
+    pub version: String,
+    pub author: String,
+    pub keywords: String,
+    pub allows_third_party: bool,
+    /// Whether the three thresholds take the place of the usual ones.
+    pub overrides_color: bool,
+    pub min_redness: f64,
+    pub red_tolerance: f64,
+    pub min_saturation: f64,
+}
+
+impl From<macdraft_core::pack::PackForm> for PackForm {
+    fn from(form: macdraft_core::pack::PackForm) -> Self {
+        let values = form.color_overrides;
+        Self {
+            name: form.name,
+            version: form.version,
+            author: form.author,
+            keywords: form.keywords,
+            allows_third_party: form.allows_third_party,
+            overrides_color: form.overrides_color,
+            min_redness: values.min_redness,
+            red_tolerance: values.red_tolerance,
+            min_saturation: values.min_saturation,
+        }
+    }
+}
+
+impl From<PackForm> for macdraft_core::pack::PackForm {
+    fn from(form: PackForm) -> Self {
+        Self {
+            name: form.name,
+            version: form.version,
+            author: form.author,
+            keywords: form.keywords,
+            allows_third_party: form.allows_third_party,
+            overrides_color: form.overrides_color,
+            color_overrides: macdraft_core::pack::ColorOverrides {
+                min_redness: form.min_redness,
+                min_saturation: form.min_saturation,
+                red_tolerance: form.red_tolerance,
+            },
+        }
+    }
+}
+
+/// What a folder of raw assets holds for a pack.
+#[derive(Debug, uniffi::Record)]
+pub struct PackScan {
+    /// From the `pack.json` of an earlier build, or empty.
+    pub form: PackForm,
+    /// Whether an earlier build gave the pack its id, which it keeps.
+    pub has_id: bool,
+    /// What the original would not use, or what is left out.
+    pub notes: Vec<String>,
+    pub file_count: u64,
+    pub size: u64,
+}
+
+/// What the window for new packs starts with.
+#[derive(Clone, PartialEq, Debug, uniffi::Record)]
+pub struct PackBuildDefaults {
+    pub folder: Option<PackFolder>,
+    pub author: String,
+    pub thumbnails: bool,
+}
+
+#[derive(Debug, uniffi::Enum)]
+pub enum PackProgress {
+    /// Thumbnails first, then the archive.
+    Running {
+        writing: bool,
+        done: u64,
+        total: u64,
+    },
+    Finished {
+        id: String,
+        files: u64,
+        notes: Vec<String>,
+    },
+    Cancelled,
+    Failed {
+        reason: String,
+    },
+}
+
+/// A pack being built in the background. It is cancelled when nobody refers to it any more.
+#[derive(uniffi::Object)]
+pub struct PackBuilding {
+    job: macdraft_app::PackJob,
+}
+
+#[uniffi::export]
+impl PackBuilding {
+    pub fn progress(&self) -> PackProgress {
+        use macdraft_app::{PackPhase, PackState};
+        match self.job.state() {
+            PackState::Running { phase, done, total } => {
+                PackProgress::Running { writing: phase == PackPhase::Writing, done, total }
+            }
+            PackState::Finished(outcome) => PackProgress::Finished {
+                id: outcome.id,
+                files: outcome.files as u64,
+                notes: outcome.notes,
+            },
+            PackState::Cancelled => PackProgress::Cancelled,
+            PackState::Failed(reason) => PackProgress::Failed { reason },
+        }
+    }
+
+    /// Returns at once. The file that was there stays.
+    pub fn cancel(&self) {
+        self.job.cancel();
+    }
+
+    pub fn wait(&self) {
+        self.job.wait();
+    }
+}
+
 /// The sizes a map can get, in cells.
 #[uniffi::export]
 pub fn map_size_limits() -> Vec<i64> {
@@ -1532,6 +1663,58 @@ impl Core {
             &query,
         );
         Arc::new(TextureChoices(found))
+    }
+
+    /// What a folder holds for a new pack (REQ-045).
+    pub fn scan_pack(&self, folder: String) -> Result<PackScan, PackBuildError> {
+        let source = macdraft_core::pack::PackSource::scan(Path::new(&folder))
+            .map_err(|error| PackBuildError::Failed { reason: error.to_string() })?;
+        Ok(PackScan {
+            has_id: source.id.is_some(),
+            file_count: source.files.len() as u64,
+            size: source.size(),
+            notes: source.notes.clone(),
+            form: source.form.into(),
+        })
+    }
+
+    /// Builds a pack in the background; `target` is replaced. The observer hears of progress.
+    pub fn build_pack(
+        &self,
+        folder: String,
+        form: PackForm,
+        thumbnails: bool,
+        target: String,
+        observer: Arc<dyn ChangeObserver>,
+    ) -> Arc<PackBuilding> {
+        let request = macdraft_app::PackBuild {
+            folder: folder.into(),
+            form: form.into(),
+            thumbnails,
+            target: target.into(),
+        };
+        let job =
+            macdraft_app::PackJob::start(&self.workspace, request, move || observer.changed());
+        Arc::new(PackBuilding { job })
+    }
+
+    pub fn pack_build_defaults(&self) -> PackBuildDefaults {
+        let defaults = self.workspace.settings().pack_build();
+        PackBuildDefaults {
+            folder: defaults.folder.map(|f| PackFolder { path: f.path, bookmark: f.bookmark }),
+            author: defaults.author,
+            thumbnails: defaults.thumbnails,
+        }
+    }
+
+    pub fn set_pack_build_defaults(&self, defaults: PackBuildDefaults) {
+        self.workspace.settings().set_pack_build(macdraft_app::PackBuildDefaults {
+            folder: defaults
+                .folder
+                .map(|f| macdraft_app::PackFolder { path: f.path, bookmark: f.bookmark }),
+            author: defaults.author,
+            thumbnails: defaults.thumbnails,
+        });
     }
 
     /// The last choice for a new map.

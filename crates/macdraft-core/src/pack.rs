@@ -14,9 +14,16 @@ use serde_json::{Map, Value};
 use crate::texture::TextureRef;
 use crate::variant::Color;
 
+mod write;
+
+pub use write::{
+    new_id, thumbnail_place, write_archive, BuildError, Content, PackForm, PackSource, SourceFile,
+    MAX_FILES,
+};
+
 pub const EXTENSION: &str = "dungeondraft_pack";
 
-const ROOT: &str = "res://packs/";
+pub const ROOT: &str = "res://packs/";
 const HEADER_SIZE: u64 = 88;
 /// Path length, shortest path, offset, size and checksum.
 const MIN_ENTRY_SIZE: u64 = 36;

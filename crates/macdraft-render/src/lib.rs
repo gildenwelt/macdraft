@@ -16,7 +16,9 @@ pub use compose::{Composition, Filter};
 pub use export::{export, export_wrapped, Area, ExportError, ExportOptions, Format, Progress};
 pub use fonts::{FontFace, Fonts};
 pub use gpu::{Gpu, GpuError};
-pub use images::{decode_picture, light_preview, thumbnail, ImageError, Images, Pixels};
+pub use images::{
+    decode_picture, light_preview, pack_thumbnail, thumbnail, ImageError, Images, Pixels,
+};
 pub use marks::Marks;
 pub use renderer::{Frame, RenderError, Renderer, RendererOptions, Viewport};
 pub use selection::Selection;

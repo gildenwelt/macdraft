@@ -281,3 +281,73 @@ fn the_map_wizard_works_on_every_level() {
     assert!(count > 0, "no maps found");
     eprintln!("{count} floor plans generated");
 }
+
+/// Unpacks packs into folders and builds them again (REQ-045). Large packs are left out, the test
+/// would need too much room.
+#[test]
+#[ignore = "needs real files, run make test-corpus"]
+fn packs_are_built_again_from_their_files() {
+    use macdraft_core::pack::{write_archive, Pack, PackSource};
+    const LARGEST: u64 = 100 << 20;
+    let (mut count, mut files, mut failures) = (0, 0, Vec::new());
+    for file in WalkDir::new(corpus("packs")).follow_links(true).sort_by_file_name() {
+        let file = file.unwrap().into_path();
+        let is_pack = file.extension().is_some_and(|e| e == "dungeondraft_pack");
+        if !is_pack || std::fs::metadata(&file).unwrap().len() > LARGEST {
+            continue;
+        }
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        let Ok(pack) = Pack::open(&file) else { continue };
+        let root = format!("res://packs/{}/", pack.id());
+        let folder = tempfile::TempDir::new().unwrap();
+        let mut unpacked = Vec::new();
+        for path in pack.entries().keys() {
+            let Some(inner) = path.strip_prefix(&root) else { continue };
+            // Thumbnails are made anew, hidden files are left out.
+            if inner.starts_with("thumbnails/")
+                || inner.split('/').any(|part| part.starts_with('.'))
+            {
+                continue;
+            }
+            let target = folder.path().join(inner);
+            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+            std::fs::write(&target, pack.read(path).unwrap()).unwrap();
+            if inner != "pack.json" {
+                unpacked.push(path.clone());
+            }
+        }
+        if !folder.path().join("pack.json").exists() {
+            let outer = pack.read(&format!("res://packs/{}.json", pack.id())).unwrap();
+            std::fs::write(folder.path().join("pack.json"), outer).unwrap();
+        }
+        let source = PackSource::scan(folder.path()).unwrap();
+        let id = source.id.clone().unwrap_or_else(|| pack.id().to_owned());
+        let description = source.description(&source.form, &id).unwrap();
+        let target = folder.path().join("again.dungeondraft_pack");
+        let contents = source.contents(&id, &description);
+        write_archive(&target, &contents, &mut |_, _| true).unwrap();
+        let again = Pack::open(&target).unwrap();
+        if again.id() != pack.id() {
+            failures.push(format!("{name}: id {} became {}", pack.id(), again.id()));
+            continue;
+        }
+        if again.description.name != pack.description.name
+            || again.description.version != pack.description.version
+        {
+            failures.push(format!("{name}: the description changed"));
+        }
+        for path in &unpacked {
+            if again.read(path).ok() != pack.read(path).ok() {
+                failures.push(format!("{name}: {path} differs"));
+            }
+        }
+        if again.textures().count() != pack.textures().count() || again.tilesets != pack.tilesets {
+            failures.push(format!("{name}: textures or tilesets differ"));
+        }
+        files += unpacked.len();
+        count += 1;
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+    assert!(count > 0, "no packs found");
+    eprintln!("{count} packs with {files} files built again");
+}

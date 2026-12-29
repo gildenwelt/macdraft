@@ -258,3 +258,27 @@ pub fn pack_list(list: &PackList) -> String {
     }
     out
 }
+
+/// A pack built from a folder (REQ-045).
+#[derive(Serialize)]
+pub struct CreatedPack {
+    pub id: String,
+    pub files: usize,
+    /// What the original would not use, and images without thumbnails.
+    pub notes: Vec<String>,
+}
+
+impl CreatedPack {
+    pub fn new(outcome: macdraft_app::PackOutcome, scanned: Vec<String>) -> Self {
+        let notes = scanned.into_iter().chain(outcome.notes).collect();
+        Self { id: outcome.id, files: outcome.files, notes }
+    }
+}
+
+pub fn created_pack(created: &CreatedPack) -> String {
+    let mut text = format!("Pack {} written with {} files\n", created.id, created.files);
+    for note in &created.notes {
+        text += &format!("note: {note}\n");
+    }
+    text
+}

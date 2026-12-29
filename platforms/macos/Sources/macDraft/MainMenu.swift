@@ -181,6 +181,9 @@ enum MainMenu {
                     String(localized: "Asset Packs"), #selector(AppDelegate.showPacks(_:)), "p",
                     [.command, .shift]),
                 item(String(localized: "Tags"), #selector(AppDelegate.showTags(_:))),
+                item(
+                    String(localized: "Create Asset Pack…"),
+                    #selector(AppDelegate.showPackBuilder(_:))),
                 .separator(),
                 item(
                     String(localized: "Bring All to Front"),

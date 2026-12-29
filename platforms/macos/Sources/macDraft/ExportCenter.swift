@@ -140,6 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func showPacks(_ sender: Any?) { AppWindows.showPacks() }
     @objc func showTags(_ sender: Any?) { AppWindows.showTags() }
+    @objc func showPackBuilder(_ sender: Any?) { AppWindows.showPackBuilder() }
     @objc func showSettings(_ sender: Any?) { AppWindows.showSettings() }
     @objc func newMap(_ sender: Any?) { NewMapWindow.show() }
 
@@ -165,15 +166,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard ExportCenter.shared.isRunning else { return .terminateNow }
+        let isExporting = ExportCenter.shared.isRunning
+        guard isExporting || PackBuilder.shared.isRunning else { return .terminateNow }
         let alert = NSAlert()
-        alert.messageText = String(localized: "An export is still running.")
-        alert.informativeText = String(localized: "If you quit now, the image is not saved.")
-        alert.addButton(withTitle: String(localized: "Continue Export"))
+        if isExporting {
+            alert.messageText = String(localized: "An export is still running.")
+            alert.informativeText = String(localized: "If you quit now, the image is not saved.")
+            alert.addButton(withTitle: String(localized: "Continue Export"))
+        } else {
+            alert.messageText = String(localized: "A pack is still being built.")
+            alert.informativeText = String(localized: "If you quit now, the pack is not written.")
+            alert.addButton(withTitle: String(localized: "Continue Building"))
+        }
         alert.addButton(withTitle: String(localized: "Quit"))
         guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
         ExportCenter.shared.cancelAll {
-            sender.reply(toApplicationShouldTerminate: true)
+            PackBuilder.shared.cancel {
+                sender.reply(toApplicationShouldTerminate: true)
+            }
         }
         return .terminateLater
     }

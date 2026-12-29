@@ -91,6 +91,7 @@ It is built in steps:
 - **M6o Universal VTT:** export levels as `.dd2vtt` files with walls, doors and lights, PNG or WebP inside: REQ-042.
 - **M6p JPEG:** export images as JPEG with a quality, also inside Universal VTT files: REQ-043.
 - **M6q Map wizard:** roll a dungeon or a cave for a level, from the New dialog or the menu: REQ-044.
+- **M6r Create asset packs:** build packs from folders of raw assets, with thumbnails and the id kept, also from the command line: REQ-045.
 
 ## Feature coverage
 
