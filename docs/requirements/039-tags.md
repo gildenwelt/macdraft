@@ -9,7 +9,7 @@ Objects are found by tags and tag sets, and the user keeps tags of their own tha
   Every tag is listed with the number of its objects in the packs, optionally of the chosen pack only, and tags without such objects are left out.
   Clear takes the whole filter away.
 - The filter is kept in the settings (REQ-014) and shared by all windows ([DEC-048](../decisions/048-tag-filter-in-the-settings.md)).
-- The window Tags, opened from the Window menu and from the filter, shows either the tags of the packs or the own tags, as in the original.
+- The window Tags, opened from the Map menu and from the filter, shows either the tags of the packs or the own tags, as in the original.
   The tags of the packs are the union of the tags and sets of all packs; they can be looked at but not changed.
   Choosing the own tags while there are none asks whether to copy those of the packs or to start empty.
 - With the own tags, tags and sets are added and removed.

@@ -10,7 +10,10 @@ enum MainMenu {
         let menu = NSMenu()
         let services = NSMenu()
         let window = windowMenu()
-        for submenu in [appMenu(services), fileMenu(), editMenu(), objectMenu(), viewMenu(), window] {
+        let menus = [
+            appMenu(services), fileMenu(), editMenu(), objectMenu(), mapMenu(), viewMenu(), window,
+        ]
+        for submenu in menus {
             let item = NSMenuItem()
             item.submenu = submenu
             menu.addItem(item)
@@ -84,6 +87,23 @@ enum MainMenu {
                 item(String(localized: "Revert to Saved"), #selector(NSDocument.revertToSaved(_:))),
                 .separator(),
                 item(String(localized: "Export Image…"), #selector(MapDocument.exportImage(_:)), "e"),
+            ])
+    }
+
+    /// Tags, packs and what changes the map as a whole.
+    private static func mapMenu() -> NSMenu {
+        menu(
+            String(localized: "Map"),
+            [
+                item(String(localized: "Tags"), #selector(AppDelegate.showTags(_:))),
+                .separator(),
+                item(
+                    String(localized: "Asset Packs"), #selector(AppDelegate.showPacks(_:)), "p",
+                    [.command, .shift]),
+                item(
+                    String(localized: "Create Asset Pack…"),
+                    #selector(AppDelegate.showPackBuilder(_:))),
+                .separator(),
                 item(
                     String(localized: "Change Map Size…"),
                     #selector(MapDocument.changeMapSize(_:))),
@@ -176,14 +196,6 @@ enum MainMenu {
             [
                 item(String(localized: "Minimize"), #selector(NSWindow.performMiniaturize(_:)), "m"),
                 item(String(localized: "Zoom"), #selector(NSWindow.performZoom(_:))),
-                .separator(),
-                item(
-                    String(localized: "Asset Packs"), #selector(AppDelegate.showPacks(_:)), "p",
-                    [.command, .shift]),
-                item(String(localized: "Tags"), #selector(AppDelegate.showTags(_:))),
-                item(
-                    String(localized: "Create Asset Pack…"),
-                    #selector(AppDelegate.showPackBuilder(_:))),
                 .separator(),
                 item(
                     String(localized: "Bring All to Front"),

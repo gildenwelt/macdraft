@@ -4,7 +4,7 @@ macDraft builds a `.dungeondraft_pack` from a folder of raw assets, as the origi
 
 ## Acceptance criteria
 
-- Create Asset Pack… in the Window menu and a button in the pack window open a window for new packs.
+- Create Asset Pack… in the Map menu and a button in the pack window open a window for new packs.
 - The window takes a folder of raw assets and the description of the pack: name (required), version, author, keywords, whether other mapping software may read the pack, whether thumbnails are embedded, and optional own thresholds for custom colours.
 - A `pack.json` already in the folder fills the form; its id is kept, so maps keep finding the pack; its unknown keys survive.
   Without one, the pack gets a new id of eight letters and digits that no known pack has.

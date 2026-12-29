@@ -516,3 +516,6 @@
 "They decide which parts of colourable objects take on a colour." = "Sie bestimmen, welche Teile einfärbbarer Objekte eine Farbe annehmen.";
 "Writing the pack" = "Paket wird geschrieben";
 "Written with %lld files" = "Mit %lld Dateien geschrieben";
+
+/* Menus */
+"Map" = "Karte";

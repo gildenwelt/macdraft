@@ -516,3 +516,6 @@
 "They decide which parts of colourable objects take on a colour." = "They decide which parts of colourable objects take on a colour.";
 "Writing the pack" = "Writing the pack";
 "Written with %lld files" = "Written with %lld files";
+
+/* Menus */
+"Map" = "Map";

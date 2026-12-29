@@ -4,7 +4,7 @@ A map gets larger or smaller after it was made, on every side.
 
 ## Acceptance criteria
 
-- Change Map Size… in the File menu opens a sheet with the current size and fields for the cells to add at the top, bottom, left and right; negative numbers take cells away.
+- Change Map Size… in the Map menu opens a sheet with the current size and fields for the cells to add at the top, bottom, left and right; negative numbers take cells away.
   The new size is shown; width and height stay between 8 and 128 cells, as in the original, and a size outside of that cannot be chosen.
 - All elements of all levels move by the cells added on the left and at the top: objects, paths, walls with their doors, free-standing doors, lights, texts, patterns, roofs, the outlines of buildings and water.
   Elements are kept even when they end up outside of the map.
