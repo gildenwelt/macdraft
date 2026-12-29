@@ -1,0 +1,71 @@
+import SwiftUI
+
+/// Chooses the folders with packs.
+@MainActor
+struct PackSettings: View {
+    @ObservedObject private var library = PackLibrary.shared
+    @State private var isChoosing = false
+
+    var body: some View {
+        Form {
+            Section("Folders with asset packs") {
+                if library.folders.isEmpty {
+                    Text("No folder chosen").foregroundStyle(.secondary)
+                }
+                ForEach(library.folders, id: \.path) { folder in
+                    HStack {
+                        Image(systemName: "folder")
+                        Text(folder.path).truncationMode(.middle).lineLimit(1)
+                        Spacer()
+                        Button("Remove", systemImage: "minus.circle") { library.remove(folder) }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.borderless)
+                    }
+                }
+                HStack {
+                    Button("Add Folder…") { isChoosing = true }
+                    Button("Search Again") { library.search() }
+                        .disabled(library.status.isScanning)
+                    Spacer()
+                    if library.status.isScanning {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text("\(Int(library.status.packs)) packs found")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if !library.settingsProblems.isEmpty {
+                Section("Settings That Cannot Be Read or Saved") {
+                    ForEach(library.settingsProblems, id: \.self) { problem in
+                        Text(verbatim: problem).textSelection(.enabled)
+                    }
+                }
+            }
+            if !library.status.problems.isEmpty {
+                Section("Problems") {
+                    ForEach(library.status.problems, id: \.self) { problem in
+                        Text(problem).textSelection(.enabled)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 560, height: 360)
+        .packFolderChooser(isPresented: $isChoosing)
+        .onAppear { library.checkSettings() }
+    }
+}
+
+extension View {
+    @MainActor
+    func packFolderChooser(isPresented: Binding<Bool>) -> some View {
+        fileImporter(
+            isPresented: isPresented, allowedContentTypes: [.folder], allowsMultipleSelection: true
+        ) { result in
+            if case .success(let urls) = result {
+                PackLibrary.shared.add(urls)
+            }
+        }
+    }
+}

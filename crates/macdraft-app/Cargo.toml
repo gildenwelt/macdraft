@@ -1,0 +1,30 @@
+[package]
+name = "macdraft-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license-file.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "macdraft_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "macdraft"
+path = "src/main.rs"
+
+[dependencies]
+macdraft-core = { workspace = true }
+macdraft-render = { workspace = true }
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+
+[dev-dependencies]
+image = { version = "0.25.9", default-features = false, features = ["png"] }
+macdraft-fixtures = { workspace = true }

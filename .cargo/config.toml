@@ -1,0 +1,4 @@
+# musl gives threads of libraries only 128 KB of stack unless the program asks for more.
+# The software Vulkan driver used for tests crashes with that.
+[target.'cfg(target_env = "musl")']
+rustflags = ["-Clink-arg=-Wl,-z,stack-size=8388608"]

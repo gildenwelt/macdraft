@@ -4,4 +4,4 @@
 macOS 14 offers the SwiftUI features needed for input and windows.
 
 **Consequences:** Intel Macs are not supported.
-The minimum version is set in one place and used by Cargo, the Swift package and the app bundle.
+The minimum version is set in the Makefile for Cargo and the app bundle, and in `Package.swift`.

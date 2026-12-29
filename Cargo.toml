@@ -1,0 +1,27 @@
+[workspace]
+members = ["crates/macdraft-core", "crates/macdraft-render", "crates/macdraft-app", "crates/macdraft-ffi", "crates/macdraft-fixtures"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.87"
+publish = false
+license-file = "LICENSE.md"
+
+[workspace.dependencies]
+macdraft-app = { path = "crates/macdraft-app" }
+macdraft-core = { path = "crates/macdraft-core" }
+macdraft-fixtures = { path = "crates/macdraft-fixtures" }
+macdraft-render = { path = "crates/macdraft-render" }
+serde = { version = "1", features = ["derive"] }
+# Field order and number notation must survive (DEC-003).
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
+thiserror = "2"
+walkdir = "2"
+clap = { version = "4", features = ["derive"] }
+proptest = "1"
+tempfile = "3"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

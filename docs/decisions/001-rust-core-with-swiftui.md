@@ -1,6 +1,6 @@
 # DEC-001 Rust core, SwiftUI interface, UniFFI between them
 
-Formats, geometry and rendering are in Rust; the interface is SwiftUI with AppKit where needed.
+Formats, geometry and rendering are in Rust; the interface is SwiftUI with AppKit where needed, see [DEC-031](031-appkit-documents.md).
 UniFFI generates the bindings from the Rust code.
 
 **Why:** the demanding part is testable without macOS and safe against damaged files.

@@ -1,0 +1,171 @@
+//! Checks against real files. They are private and not part of the repository (DEC-013).
+
+use std::path::PathBuf;
+
+use macdraft_core::edit::{Editor, Motion, Order, Places, PointChange};
+use macdraft_core::library::Library;
+use macdraft_core::map::{Element, List, MapFile, Place};
+use macdraft_core::variant::Vec2;
+use macdraft_core::{report, variant};
+use walkdir::WalkDir;
+
+fn corpus(folder: &str) -> PathBuf {
+    let root = std::env::var_os("MACDRAFT_CORPUS").expect("MACDRAFT_CORPUS is not set");
+    PathBuf::from(root).join(folder)
+}
+
+#[test]
+#[ignore = "needs real files, run make test-corpus"]
+fn maps() {
+    let folder = corpus("maps");
+    let library = Library::scan(&[folder.with_file_name("packs")]);
+    let mut count = 0;
+    let mut failures = Vec::new();
+    for file in WalkDir::new(folder).follow_links(true).sort_by_file_name() {
+        let file = file.unwrap().into_path();
+        if file.extension().is_none_or(|e| e != "dungeondraft_map") {
+            continue;
+        }
+        count += 1;
+        let name = file.file_name().unwrap().to_string_lossy();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let map = match MapFile::from_bytes(text.as_bytes()) {
+            Ok(map) => map,
+            Err(error) => {
+                failures.push(format!("{name}: {error}"));
+                continue;
+            }
+        };
+        failures.extend(map.issues.iter().map(|issue| format!("{name}: {issue}")));
+        if map.to_text() != text {
+            failures.push(format!("{name}: not byte-identical after writing"));
+        }
+        check_vectors(map.document(), &name, &mut failures);
+        let _ = report::describe(&map, Some(&library));
+    }
+    assert!(count > 0, "no maps found");
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    eprintln!("{count} maps checked");
+}
+
+/// Reading and writing every vector must return the same text.
+fn check_vectors(value: &serde_json::Value, name: &str, failures: &mut Vec<String>) {
+    use serde_json::Value;
+    match value {
+        Value::Object(map) => map.values().for_each(|v| check_vectors(v, name, failures)),
+        Value::Array(items) => items.iter().for_each(|v| check_vectors(v, name, failures)),
+        Value::String(text) => {
+            let written = if text.starts_with("Vector2(") {
+                variant::Vec2::parse(text).map(variant::Vec2::to_text)
+            } else if text.starts_with("PoolVector2Array(") {
+                variant::Vec2::parse_list(text).map(|l| variant::Vec2::list_to_text(&l))
+            } else {
+                return;
+            };
+            if written.as_ref() != Some(text) {
+                failures.push(format!("{name}: {text:.80} is written as {written:.80?}"));
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+#[ignore = "needs real files, run make test-corpus"]
+fn packs() {
+    let folder = corpus("packs");
+    let library = Library::scan(&[folder]);
+    assert!(!library.packs().is_empty(), "no packs found");
+    assert!(library.damaged.is_empty(), "{:?}", library.damaged);
+    for pack in library.packs() {
+        for (path, entry) in pack.entries() {
+            assert_eq!(pack.read(path).unwrap().len() as u64, entry.size);
+        }
+        let textures = pack.textures().count();
+        eprintln!("{} files, {textures} textures, {:?}", pack.entries().len(), pack.problems);
+    }
+}
+
+/// Changes every object in every way, and takes everything back. Nothing is written to disk.
+#[test]
+#[ignore = "needs real files, run make test-corpus"]
+fn every_element_can_be_edited() {
+    let (mut maps, mut elements) = (0, 0);
+    for file in WalkDir::new(corpus("maps")).follow_links(true).sort_by_file_name() {
+        let file = file.unwrap().into_path();
+        if file.extension().is_none_or(|e| e != "dungeondraft_map") {
+            continue;
+        }
+        let name = file.file_name().unwrap().to_string_lossy();
+        let mut map = MapFile::open(&file).unwrap();
+        let text = map.to_text();
+        let motion = Motion {
+            center: Vec2::new(1000.0, 900.0),
+            shift: Vec2::new(12.5, -7.25),
+            angle: 0.3,
+            factor: 1.2,
+        };
+        let mut history = Vec::new();
+        let levels = map.world.levels.clone();
+        for level in &levels {
+            let places: Places = level.elements().map(|element| element.place()).collect();
+            elements += places.len();
+            let lines: Places =
+                places.iter().copied().filter(|place| place.list != List::Objects).collect();
+            for place in lines {
+                let count = match level.element(place).unwrap() {
+                    Element::Path(path) => path.edit_points.len(),
+                    Element::Wall(wall) => wall.points.len(),
+                    Element::Object(_)
+                    | Element::Light(_)
+                    | Element::Text(_)
+                    | Element::Pattern(_)
+                    | Element::Roof(_) => 0,
+                };
+                let to = Vec2::new(1234.5, 678.9);
+                for change in [
+                    PointChange::Move { at: count / 2, to },
+                    PointChange::Insert { at: count / 2 + 1, to },
+                    PointChange::Remove { at: 0 },
+                ] {
+                    let edit = Editor::new(&map, level.index).unwrap().change_point(place, &change);
+                    assert!(map.apply(&edit), "{name}");
+                    history.push(edit);
+                }
+            }
+            for step in 0..8 {
+                let editor = Editor::new(&map, level.index).unwrap();
+                let half = &places[..places.len() / 2];
+                let edit = match step {
+                    0 => editor.transform(&places, &motion),
+                    1 => editor.mirror(&places, 500.0),
+                    2 => editor.duplicate(half, Vec2::new(128.0, 128.0)).0,
+                    3 => editor.set_layer(&places, 700).0,
+                    4 => editor.set_shadow(half, false),
+                    5 => editor.reorder(half, Order::Front).0,
+                    6 => editor.reorder(half, Order::Back).0,
+                    _ => editor.delete(half),
+                };
+                assert!(map.apply(&edit), "{name}");
+                history.push(edit);
+            }
+        }
+        map.to_checked_text().unwrap_or_else(|error| panic!("{name}: {error}"));
+        for edit in history.iter().rev() {
+            assert!(map.apply(&edit.opposite()), "{name}");
+        }
+        assert!(map.to_text() == text, "{name}: not the same after everything was taken back");
+        // A single object changes only its own lines.
+        if let Some(level) = levels.iter().find(|level| !level.objects.is_empty()) {
+            let editor = Editor::new(&map, level.index).unwrap();
+            let edit = editor.transform(&[Place::new(List::Objects, level.objects[0].at)], &motion);
+            assert!(map.apply(&edit));
+            let after = map.to_text();
+            let changed = text.lines().zip(after.lines()).filter(|(a, b)| a != b).count();
+            assert_eq!((changed, after.lines().count()), (3, text.lines().count()), "{name}");
+        }
+        maps += 1;
+    }
+    assert!(elements > 0, "nothing found");
+    eprintln!("{elements} elements on {maps} maps edited");
+}

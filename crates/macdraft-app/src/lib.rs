@@ -1,0 +1,40 @@
+//! What the app does behind its windows: open maps, shared packs and the view of each window.
+
+mod building;
+mod cave;
+mod editing;
+mod export_job;
+mod file_names;
+mod material;
+mod pattern;
+mod placing;
+mod roof;
+mod save;
+mod session;
+mod settings;
+mod terrain;
+mod view;
+mod water;
+mod workspace;
+mod writing;
+
+pub use building::{BuildingBrush, BuildingShape};
+pub use cave::CaveInfo;
+pub use editing::{Chosen, ChosenPortal, Grip};
+pub use export_job::{ExportJob, ExportRequest, ExportState, LevelExport};
+pub use file_names::file_names;
+pub use material::MaterialStyle;
+pub use pattern::{PatternBrush, PatternShape};
+pub use placing::{Brush, Kind, LightStyle, PortalStyle, Scope};
+pub use roof::{RoofBrush, RoofLook, RoofMode, RoofType};
+pub use save::{back_up, backup_file};
+pub use session::{LevelName, MapInfo, Output, Performance, Phase, Session, Status};
+pub use settings::{
+    CaveStyle, ExportDefaults, MapState, NewMapDefaults, PackFolder, Place, Settings, Sidebar,
+    SizeTemplate, WaterDefaults,
+};
+pub use terrain::{TerrainInfo, TerrainSlotInfo, TerrainStyle};
+pub use view::View;
+pub use water::{WaterBrush, WaterInfo, WaterShape};
+pub use workspace::{PackInfo, PackStatus, Workspace};
+pub use writing::TextField;
