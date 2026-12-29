@@ -171,9 +171,9 @@ final class MapDocument: NSDocument {
     @objc func turnAround(_ sender: Any?) { model?.turnPortalAround() }
     @objc func bringToFront(_ sender: Any?) { model?.edit { $0.bringToFront() } }
     @objc func sendToBack(_ sender: Any?) { model?.edit { $0.sendToBack() } }
-    @objc func toggleLibrary(_ sender: Any?) { model?.showsLibrary.toggle() }
+    @objc func toggleToolSidebar(_ sender: Any?) { model?.showsSidebar.toggle() }
     @objc func toggleSnapping(_ sender: Any?) { PackLibrary.shared.snaps.toggle() }
-    @objc func toggleSelection(_ sender: Any?) { model?.showsSelection.toggle() }
+    @objc func chooseSelectionTool(_ sender: Any?) { model?.choose(.selection) }
     @objc func zoomIn(_ sender: Any?) { model?.session.zoomBy(factor: 1.25) }
     @objc func zoomOut(_ sender: Any?) { model?.session.zoomBy(factor: 0.8) }
     @objc func actualSize(_ sender: Any?) { model?.session.actualSize() }
@@ -202,11 +202,11 @@ final class MapDocument: NSDocument {
         case #selector(exportImage(_:)), #selector(changeMapSize(_:)), #selector(showMapWizard(_:)),
             #selector(showMapSettings(_:)):
             return !model.isChoosing
-        case #selector(toggleLibrary(_:)):
-            mark(model.showsLibrary)
+        case #selector(toggleToolSidebar(_:)):
+            mark(model.showsSidebar)
         case #selector(toggleSnapping(_:)):
             mark(PackLibrary.shared.snaps)
-        case #selector(toggleSelection(_:)):
+        case #selector(chooseSelectionTool(_:)):
             mark(model.showsSelection)
         case #selector(toggleGrid(_:)):
             mark(model.grid)

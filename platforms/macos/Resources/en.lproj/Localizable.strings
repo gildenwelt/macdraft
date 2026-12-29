@@ -165,7 +165,6 @@
 "Mirror" = "Mirror";
 "Bring to Front" = "Bring to Front";
 "Send to Back" = "Send to Back";
-"Show Selection" = "Show Selection";
 "View" = "View";
 "Enter Full Screen" = "Enter Full Screen";
 "Window" = "Window";
@@ -202,12 +201,8 @@
 "Color" = "Color";
 "Click to place. Control and the mouse wheel change the size, Option and the wheel the angle." = "Click to place. Control and the mouse wheel change the size, Option and the wheel the angle.";
 "Stop Placing" = "Stop Placing";
-"Library" = "Library";
-"Find objects, paths and walls and place them on the map" = "Find objects, paths and walls and place them on the map";
-"Show and change what is selected" = "Show and change what is selected";
 "Nothing selected" = "Nothing selected";
 "%lld elements selected" = "%lld elements selected";
-"Kind" = "Kind";
 "Objects" = "Objects";
 "Paths" = "Paths";
 "Walls" = "Walls";
@@ -547,3 +542,8 @@
 "The new level lies on top of the others." = "The new level lies on top of the others.";
 "Thick Line" = "Thick Line";
 "Wear" = "Wear";
+
+/* Tools in the toolbar (REQ-047) */
+"Sidebar" = "Sidebar";
+"Selection Tool" = "Selection Tool";
+"Show or hide the sidebar with the tools" = "Show or hide the sidebar with the tools";

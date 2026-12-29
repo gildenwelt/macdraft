@@ -176,6 +176,9 @@ fn packs_are_built_from_folders() {
 fn map_settings_and_levels_change() {
     let core = Core::new(1 << 30, None, Arc::new(Silent));
     let map = content(&fixtures::sample_map().to_string()).unwrap();
+    assert_eq!(core.library_tool(), ElementKind::Objects);
+    core.set_library_tool(ElementKind::Roofs);
+    assert_eq!(core.library_tool(), ElementKind::Roofs);
     let session = MapSession::new(core.clone(), map, None, Arc::new(Silent));
     let look = session.map_look();
     assert_eq!((look.grid_style, look.wear), (Some(GridStyle::Dotted), WearChoice::None));

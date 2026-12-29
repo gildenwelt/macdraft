@@ -1,5 +1,39 @@
 import Foundation
 import MacDraftCore
+import SwiftUI
+
+/// A use of the sidebar, chosen in the toolbar (REQ-047).
+enum Tool: Hashable {
+    /// Show and change what is chosen.
+    case selection
+    /// Find elements of a kind and place them on the map.
+    case library(ElementKind)
+
+    /// In the order of the toolbar, with their names and system symbols. The names are tooltips
+    /// and are read out (REQ-020).
+    static let all: [(tool: Tool, name: LocalizedStringKey, symbol: String)] = [
+        (.selection, "Selection", "slider.horizontal.3"),
+        (.library(.objects), "Objects", "cube"),
+        (.library(.paths), "Paths", "point.topleft.down.to.point.bottomright.curvepath"),
+        (.library(.walls), "Walls", "square.split.bottomrightquarter"),
+        (.library(.portals), "Doors", "door.left.hand.open"),
+        (.library(.terrain), "Terrain", "mountain.2"),
+        (.library(.lights), "Lights", "lightbulb"),
+        (.library(.texts), "Texts", "textformat"),
+        (.library(.buildings), "Buildings", "building.2"),
+        (.library(.caves), "Caves", "circle.dashed"),
+        (.library(.water), "Water", "drop"),
+        (.library(.materials), "Materials", "paintbrush"),
+        (.library(.patterns), "Patterns", "square.grid.3x3"),
+        (.library(.roofs), "Roofs", "house"),
+        (.library(.prefabs), "Prefabs", "square.on.square.dashed"),
+        (.library(.trace), "Trace Image", "photo.on.rectangle"),
+    ]
+
+    static func name(of tool: Tool) -> LocalizedStringKey {
+        all.first { $0.tool == tool }?.name ?? ""
+    }
+}
 
 /// One open map. All logic is in the Rust code, this only makes it observable.
 @MainActor
@@ -47,7 +81,7 @@ final class MapModel: ObservableObject {
             }
         }
     }
-    /// What is chosen, next to the map.
+    /// What is chosen, next to the map: the selection tool (REQ-047).
     @Published var showsSelection = false {
         didSet {
             if showsSelection {
@@ -55,6 +89,7 @@ final class MapModel: ObservableObject {
                 showsLibrary = false
                 showsWizard = false
                 showsSettings = false
+                lastWasSelection = true
             }
             rememberSidebar()
             markLights()
@@ -68,14 +103,69 @@ final class MapModel: ObservableObject {
                 showsSelection = false
                 showsWizard = false
                 showsSettings = false
+                lastWasSelection = false
             } else {
                 stopPlacing()
                 stopPainting()
+            }
+            if showsLibrary != oldValue {
+                applyLibraryKind()
             }
             rememberSidebar()
             markLights()
         }
     }
+    /// What the library shows: one of the tools of the toolbar (REQ-047).
+    @Published var libraryKind: ElementKind = .objects {
+        didSet {
+            guard libraryKind != oldValue else { return }
+            Timing.mark("switch to \(libraryKind)")
+            stopPlacing()
+            stopPainting()
+            applyLibraryKind()
+            PackLibrary.shared.core.setLibraryTool(tool: libraryKind)
+        }
+    }
+    /// Which tool the sidebar shows when it is shown again.
+    private var lastWasSelection = false
+
+    /// The tool whose content the sidebar shows; none while it is closed or shows something else.
+    var tool: Tool? {
+        showsSelection ? .selection : showsLibrary ? .library(libraryKind) : nil
+    }
+
+    /// Shows the sidebar with a tool.
+    func choose(_ tool: Tool) {
+        switch tool {
+        case .selection:
+            showsSelection = true
+        case .library(let kind):
+            libraryKind = kind
+            showsLibrary = true
+        }
+    }
+
+    /// The toolbar button: shows the sidebar with the tool used last, or hides whatever it shows.
+    var showsSidebar: Bool {
+        get { showsInspector }
+        set {
+            if newValue {
+                choose(lastWasSelection ? .selection : .library(libraryKind))
+            } else {
+                showsInspector = false
+            }
+        }
+    }
+
+    /// Lights are lit while they are placed, a click writes while texts are chosen, and only
+    /// elements of the kind of the library are chosen (REQ-028, REQ-030).
+    private func applyLibraryKind() {
+        let kind: ElementKind? = showsLibrary ? libraryKind : nil
+        forceLighting(kind == .lights)
+        isWriting = kind == .texts
+        setFocus(kind)
+    }
+
     /// The map wizard next to the map (REQ-044).
     @Published var showsWizard = false {
         didSet {
@@ -145,12 +235,16 @@ final class MapModel: ObservableObject {
         relay.action = { [weak self] in
             self?.refresh()
         }
-        // The map opens with the list next to it that was used last.
+        // The map opens with the tool next to it that was used last.
+        libraryKind = PackLibrary.shared.core.libraryTool()
         switch PackLibrary.shared.core.sidebar() {
         case .library: showsLibrary = true
-        case .selection: showsSelection = true
+        case .selection:
+            showsSelection = true
+            lastWasSelection = true
         case .none: break
         }
+        applyLibraryKind()
         markLights()
     }
 

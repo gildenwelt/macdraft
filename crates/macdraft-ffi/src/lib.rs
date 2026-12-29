@@ -522,6 +522,25 @@ impl From<Kind> for ElementKind {
     }
 }
 
+/// The names under which the library tool is remembered.
+const LIBRARY_TOOLS: [(ElementKind, &str); 15] = [
+    (ElementKind::Objects, "objects"),
+    (ElementKind::Paths, "paths"),
+    (ElementKind::Walls, "walls"),
+    (ElementKind::Portals, "portals"),
+    (ElementKind::Terrain, "terrain"),
+    (ElementKind::Lights, "lights"),
+    (ElementKind::Texts, "texts"),
+    (ElementKind::Buildings, "buildings"),
+    (ElementKind::Caves, "caves"),
+    (ElementKind::Water, "water"),
+    (ElementKind::Materials, "materials"),
+    (ElementKind::Patterns, "patterns"),
+    (ElementKind::Roofs, "roofs"),
+    (ElementKind::Prefabs, "prefabs"),
+    (ElementKind::Trace, "trace"),
+];
+
 impl From<ElementKind> for Kind {
     fn from(kind: ElementKind) -> Self {
         match kind {
@@ -1976,6 +1995,18 @@ impl Core {
 
     pub fn set_sidebar(&self, sidebar: Sidebar) {
         self.workspace.settings().set_sidebar(sidebar.into());
+    }
+
+    /// The library tool used last, objects if none or an unknown one (REQ-047).
+    pub fn library_tool(&self) -> ElementKind {
+        let name = self.workspace.settings().library_tool();
+        LIBRARY_TOOLS.iter().find(|(_, n)| *n == name).map_or(ElementKind::Objects, |(k, _)| *k)
+    }
+
+    pub fn set_library_tool(&self, tool: ElementKind) {
+        if let Some((_, name)) = LIBRARY_TOOLS.iter().find(|(kind, _)| *kind == tool) {
+            self.workspace.settings().set_library_tool(name);
+        }
     }
 
     pub fn pack_status(&self) -> PackStatus {

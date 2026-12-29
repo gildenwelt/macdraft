@@ -564,6 +564,8 @@ struct State {
     recent: Vec<TextureRef>,
     snaps: bool,
     sidebar: Sidebar,
+    /// The library tool used last, by its name; empty for the first one (REQ-047).
+    library_tool: String,
     tags_mode: TagsMode,
     tag_filter: TagFilter,
     new_map: NewMapDefaults,
@@ -625,6 +627,7 @@ impl Settings {
                     take(&mut values, "recent_objects", &mut state.recent, &mut wrong);
                     take(&mut values, "snap", &mut state.snaps, &mut wrong);
                     take(&mut values, "sidebar", &mut state.sidebar, &mut wrong);
+                    take(&mut values, "library_tool", &mut state.library_tool, &mut wrong);
                     take(&mut values, "tags_mode", &mut state.tags_mode, &mut wrong);
                     take(&mut values, "tag_filter", &mut state.tag_filter, &mut wrong);
                     take(&mut values, "new_map", &mut state.new_map, &mut wrong);
@@ -954,6 +957,21 @@ impl Settings {
         });
     }
 
+    /// The library tool used last, by its name; empty if none was used yet (REQ-047).
+    pub fn library_tool(&self) -> String {
+        lock(&self.inner.state).library_tool.clone()
+    }
+
+    pub fn set_library_tool(&self, tool: &str) {
+        if self.library_tool() == tool {
+            return;
+        }
+        self.change(|state| {
+            state.library_tool = tool.to_owned();
+            state.changed.insert("library_tool".into(), json!(tool));
+        });
+    }
+
     pub fn map(&self, file: &str) -> Option<MapState> {
         lock(&self.inner.state).maps.get(file).cloned()
     }
@@ -1168,6 +1186,8 @@ mod tests {
         settings.set_snaps(true);
         assert_eq!(settings.sidebar(), Sidebar::Library);
         settings.set_sidebar(Sidebar::Selection);
+        assert_eq!(settings.library_tool(), "");
+        settings.set_library_tool("lights");
         let template = SizeTemplate { name: "Hall".into(), width: 7, height: 9 };
         let new_map = NewMapDefaults {
             width: 48,
@@ -1249,6 +1269,7 @@ mod tests {
         assert_eq!((recent.len(), &recent[..2]), (100, &[object(100), object(149)][..]));
         assert!(again.snaps() && again.favorite_objects() == [object(2)]);
         assert_eq!(again.sidebar(), Sidebar::Selection);
+        assert_eq!(again.library_tool(), "lights");
         assert_eq!(again.new_map(), new_map);
         assert_eq!(again.pack_build(), pack_build);
         assert_eq!(again.text(), text);

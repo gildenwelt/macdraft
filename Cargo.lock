@@ -993,7 +993,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "macdraft-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "image",
@@ -1009,7 +1009,7 @@ dependencies = [
 
 [[package]]
 name = "macdraft-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "earcut",
  "i_overlay",
@@ -1025,7 +1025,7 @@ dependencies = [
 
 [[package]]
 name = "macdraft-ffi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "macdraft-app",
  "macdraft-core",
@@ -1040,14 +1040,14 @@ dependencies = [
 
 [[package]]
 name = "macdraft-fixtures"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "macdraft-render"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64",
  "bytemuck",

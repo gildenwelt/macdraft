@@ -10,7 +10,7 @@ import SwiftUI
 struct ObjectLibrary: View {
     @ObservedObject var model: MapModel
 
-    @State private var kind = ElementKind.objects
+    private var kind: ElementKind { model.libraryKind }
 
     init(model: MapModel) {
         self.model = model
@@ -18,7 +18,10 @@ struct ObjectLibrary: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            kindPicker.padding([.horizontal, .top], 12)
+            Text(Tool.name(of: .library(kind)))
+                .font(.headline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding([.horizontal, .top], 12)
             if kind == .texts {
                 Spacer()
                 ContentUnavailableView(
@@ -73,66 +76,6 @@ struct ObjectLibrary: View {
             if kind != .trace {
                 Divider()
                 BrushControls(model: model, kind: model.isPlacing ? model.brush.kind : kind)
-            }
-        }
-        .onChange(of: kind) {
-            Timing.mark("switch to \(kind)")
-            Timing.measure("  stopPlacing") { model.stopPlacing() }
-            Timing.measure("  stopPainting") { model.stopPainting() }
-            Timing.measure("  forceLighting") { model.forceLighting(kind == .lights) }
-            model.isWriting = kind == .texts
-            Timing.measure("  setFocus") { model.setFocus(kind) }
-            Timing.mark("switch handled")
-        }
-        .onAppear {
-            model.forceLighting(kind == .lights)
-            model.isWriting = kind == .texts
-            model.setFocus(kind)
-        }
-        .onDisappear {
-            model.forceLighting(false)
-            model.isWriting = false
-            model.setFocus(nil)
-        }
-    }
-
-    /// The kinds with their names and system symbols. The names are tooltips and are read out
-    /// (REQ-020).
-    private static let kinds: [(kind: ElementKind, name: LocalizedStringKey, symbol: String)] = [
-        (.objects, "Objects", "cube"),
-        (.paths, "Paths", "point.topleft.down.to.point.bottomright.curvepath"),
-        (.walls, "Walls", "square.split.bottomrightquarter"),
-        (.portals, "Doors", "door.left.hand.open"),
-        (.terrain, "Terrain", "mountain.2"),
-        (.lights, "Lights", "lightbulb"),
-        (.texts, "Texts", "textformat"),
-        (.buildings, "Buildings", "building.2"),
-        (.caves, "Caves", "circle.dashed"),
-        (.water, "Water", "drop"),
-        (.materials, "Materials", "paintbrush"),
-        (.patterns, "Patterns", "square.grid.3x3"),
-        (.roofs, "Roofs", "house"),
-        (.prefabs, "Prefabs", "square.on.square.dashed"),
-        (.trace, "Trace Image", "photo.on.rectangle"),
-    ]
-
-    /// Symbols only, so that every kind fits the sidebar; the shown kind is named below.
-    private var kindPicker: some View {
-        VStack(spacing: 4) {
-            Picker("Kind", selection: $kind) {
-                ForEach(Self.kinds, id: \.kind) { entry in
-                    Label(entry.name, systemImage: entry.symbol)
-                        .labelStyle(.iconOnly)
-                        .help(entry.name)
-                        .tag(entry.kind)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            if let entry = Self.kinds.first(where: { $0.kind == kind }) {
-                Text(entry.name)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         }
     }

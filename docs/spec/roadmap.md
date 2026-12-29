@@ -39,7 +39,7 @@ It is built in two steps:
 Edges of smart floors, caves, materials, water, lights, texts, several levels: REQ-006, rest of REQ-007, REQ-010.
 Also: remembered settings (REQ-014), export of several levels (REQ-015), measuring (REQ-016), replacing missing textures in the view (REQ-017), app icon, list of licences.
 With it all functions planned for version 1 exist.
-The version number stays at 0.1.0 until the maintainer is satisfied with them.
+Releases: 0.1.0 after M5, 0.2.0 after M6.
 
 - Each element type is covered by tests with synthetic maps.
   The comparison with reference images is open, because none are available, see [open questions](open-questions.md).
@@ -93,6 +93,7 @@ It is built in steps:
 - **M6q Map wizard:** roll a dungeon or a cave for a level, from the New dialog or the menu: REQ-044.
 - **M6r Create asset packs:** build packs from folders of raw assets, with thumbnails and the id kept, also from the command line: REQ-045.
 - **M6s Map settings and levels:** grid style and colour, wear, ambient light, and levels added, copied, renamed, ordered and deleted: REQ-046.
+- **M7a Tools in the toolbar:** one button shows and hides the sidebar, and the tools that choose its content sit next to it: REQ-047.
 
 ## Feature coverage
 

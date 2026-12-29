@@ -165,7 +165,6 @@
 "Mirror" = "Spiegeln";
 "Bring to Front" = "Nach vorne";
 "Send to Back" = "Nach hinten";
-"Show Selection" = "Auswahl zeigen";
 "View" = "Darstellung";
 "Enter Full Screen" = "Vollbild ein";
 "Window" = "Fenster";
@@ -202,12 +201,8 @@
 "Color" = "Farbe";
 "Click to place. Control and the mouse wheel change the size, Option and the wheel the angle." = "Klicken setzt das Objekt. Ctrl und Mausrad ändern die Größe, Option und Mausrad den Winkel.";
 "Stop Placing" = "Setzen beenden";
-"Library" = "Bibliothek";
-"Find objects, paths and walls and place them on the map" = "Objekte, Pfade und Wände suchen und auf die Karte setzen";
-"Show and change what is selected" = "Ausgewähltes zeigen und ändern";
 "Nothing selected" = "Nichts ausgewählt";
 "%lld elements selected" = "%lld Elemente ausgewählt";
-"Kind" = "Art";
 "Objects" = "Objekte";
 "Paths" = "Pfade";
 "Walls" = "Wände";
@@ -547,3 +542,8 @@
 "The new level lies on top of the others." = "Die neue Ebene liegt über den anderen.";
 "Thick Line" = "Dicke Linie";
 "Wear" = "Abnutzung";
+
+/* Tools in the toolbar (REQ-047) */
+"Sidebar" = "Seitenleiste";
+"Selection Tool" = "Auswahlwerkzeug";
+"Show or hide the sidebar with the tools" = "Seitenleiste mit den Werkzeugen ein- oder ausblenden";

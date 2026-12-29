@@ -66,6 +66,7 @@ struct MapWindow: View {
                     .disabled(!model.canRedo)
                     .help("Repeat the change taken back")
             }
+            ToolbarItem { gap }
             ToolbarItem {
                 Picker("Level", selection: $model.level) {
                     ForEach(model.info.levels, id: \.index) { level in
@@ -91,10 +92,6 @@ struct MapWindow: View {
                 }
             }
             ToolbarItem {
-                Button("Export", systemImage: "square.and.arrow.up") { model.startExport() }
-                    .help("Save the map as an image")
-            }
-            ToolbarItem {
                 Toggle("Grid", systemImage: "grid", isOn: $model.grid)
                     .help("Show or hide the grid")
             }
@@ -102,13 +99,26 @@ struct MapWindow: View {
                 Toggle("Light", systemImage: "lightbulb", isOn: $model.light)
                     .help("Show the level with or without its light")
             }
+            ToolbarItem { gap }
             ToolbarItem {
-                Toggle("Library", systemImage: "books.vertical", isOn: $model.showsLibrary)
-                    .help("Find objects, paths and walls and place them on the map")
+                Button("Export", systemImage: "square.and.arrow.up") { model.startExport() }
+                    .help("Save the map as an image")
             }
+            ToolbarItem { gap }
             ToolbarItem {
-                Toggle("Selection", systemImage: "slider.horizontal.3", isOn: $model.showsSelection)
-                    .help("Show and change what is selected")
+                Toggle("Sidebar", systemImage: "sidebar.right", isOn: $model.showsSidebar)
+                    .help("Show or hide the sidebar with the tools")
+            }
+            // The tools, while the sidebar is shown, on a background of their own (REQ-047).
+            if model.showsSidebar {
+                ToolbarItem {
+                    Rectangle()
+                        .fill(Color(nsColor: .separatorColor))
+                        .frame(width: 1, height: 22)
+                }
+                ToolbarItem {
+                    ToolGroup(model: model)
+                }
             }
         }
         .inspector(isPresented: $model.showsInspector) {
@@ -136,6 +146,11 @@ struct MapWindow: View {
             ResizeSheet(model: model)
         }
         .packFolderChooser(isPresented: $isChoosing)
+    }
+
+    /// Space between the groups of the toolbar (REQ-047). `ToolbarSpacer` needs macOS 26.
+    private var gap: some View {
+        Color.clear.frame(width: 16, height: 1).accessibilityHidden(true)
     }
 
     /// Points at the place that was chosen in the list. It is in the middle of the window.
@@ -171,6 +186,41 @@ struct MapWindow: View {
         case .preparing, .ready:
             EmptyView()
         }
+    }
+}
+
+/// The tools that decide what the sidebar shows, as one group (REQ-047). The shown tool is marked;
+/// a click on another one shows it.
+@MainActor
+private struct ToolGroup: View {
+    @ObservedObject var model: MapModel
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Tool.all, id: \.tool) { entry in
+                let isShown = model.tool == entry.tool
+                Button {
+                    model.choose(entry.tool)
+                } label: {
+                    Image(systemName: entry.symbol)
+                        .frame(width: 26, height: 22)
+                        .foregroundStyle(isShown ? Color.accentColor : Color.primary)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5)
+                                .fill(isShown ? Color.accentColor.opacity(0.2) : Color.clear))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(entry.name)
+                .accessibilityLabel(entry.name)
+                .accessibilityAddTraits(isShown ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(
+            RoundedRectangle(cornerRadius: 7)
+                .fill(Color(nsColor: .controlBackgroundColor))
+                .stroke(Color(nsColor: .separatorColor), lineWidth: 0.5))
     }
 }
 

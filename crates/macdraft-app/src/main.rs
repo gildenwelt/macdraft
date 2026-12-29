@@ -14,7 +14,7 @@ use macdraft_core::pack::Pack;
 use macdraft_core::report;
 
 #[derive(Parser)]
-#[command(version, about = "Inspects battle maps and asset packs")]
+#[command(version, about = "Inspects and exports battle maps, inspects and builds asset packs")]
 struct Cli {
     /// Print JSON instead of text
     #[arg(long, global = true)]
@@ -25,10 +25,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Inspect a map
+    /// Inspect and export a map
     #[command(subcommand)]
     Map(MapCommand),
-    /// Inspect asset packs
+    /// Inspect and build asset packs
     #[command(subcommand)]
     Pack(PackCommand),
 }
@@ -42,7 +42,7 @@ enum MapCommand {
         #[arg(long = "packs", value_name = "FOLDER")]
         packs: Vec<PathBuf>,
     },
-    /// Draw a level of the map into a PNG or WebP file
+    /// Draw a level of the map into a PNG, JPEG or WebP file, or a Universal VTT file
     Export(export::Arguments),
     /// Measure how long opening, moving and zooming take
     Measure(measure::Arguments),
