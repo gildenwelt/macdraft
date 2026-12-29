@@ -8,6 +8,7 @@ import SwiftUI
 struct TextureBrowser<Header: View, Tile: View>: View {
     @ObservedObject var model: MapModel
     @ObservedObject private var library = PackLibrary.shared
+    @ObservedObject private var tagLibrary = TagLibrary.shared
     let kind: ElementKind
     /// Shown above the grid, for example the opening of the doors.
     @ViewBuilder let header: () -> Header
@@ -16,7 +17,6 @@ struct TextureBrowser<Header: View, Tile: View>: View {
     @State private var scope = ObjectScope.all
     @State private var search = ""
     @State private var pack: String?
-    @State private var tag: String?
     @State private var showsTags = false
     @State private var found: TextureChoices?
     @State private var shown: [TextureChoice] = []
@@ -38,7 +38,9 @@ struct TextureBrowser<Header: View, Tile: View>: View {
         let scope: ObjectScope
         let search: String
         let pack: String?
-        let tag: String?
+        /// Only for objects (REQ-039).
+        let tags: TagFilter?
+        let tagVersion: Int
         let packs: [String]
         /// Counts what changes the lists, so that they are read again.
         var version: Int
@@ -47,7 +49,8 @@ struct TextureBrowser<Header: View, Tile: View>: View {
         func isRetyped(from other: Request?) -> Bool {
             guard let other else { return false }
             return other.search != search && other.kind == kind && other.scope == scope
-                && other.pack == pack && other.tag == tag && other.packs == packs
+                && other.pack == pack && other.tags == tags
+                && other.tagVersion == tagVersion && other.packs == packs
         }
 
         func isSameSearch(as other: Request?) -> Bool {
@@ -65,8 +68,9 @@ struct TextureBrowser<Header: View, Tile: View>: View {
             case .favorites: library.favorites.count
             }
         return Request(
-            kind: kind, scope: scope, search: search, pack: pack, tag: tag,
-            packs: library.packs.map(\.file), version: version)
+            kind: kind, scope: scope, search: search, pack: pack,
+            tags: kind == .objects && !isEmpty(tagLibrary.filter) ? tagLibrary.filter : nil,
+            tagVersion: kind == .objects ? tagLibrary.version : 0, packs: library.packs.map(\.file), version: version)
     }
 
     var body: some View {
@@ -76,9 +80,8 @@ struct TextureBrowser<Header: View, Tile: View>: View {
             results
         }
         .onChange(of: kind) {
-            // Other kinds have other packs, and only objects have tags.
+            // Other kinds have other packs.
             pack = nil
-            tag = nil
         }
         .task(id: request) { await load(request) }
     }
@@ -108,20 +111,28 @@ struct TextureBrowser<Header: View, Tile: View>: View {
     private var tags: some View {
         HStack {
             Text("Tag")
+            let filter = tagLibrary.filter
             Button {
                 showsTags = true
             } label: {
-                if let tag {
-                    Text(verbatim: tag).lineLimit(1)
-                } else {
+                if let set = filter.set, filter.tags.isEmpty {
+                    Text(verbatim: set).lineLimit(1)
+                } else if filter.set == nil, filter.tags.count == 1 {
+                    Text(verbatim: filter.tags[0]).lineLimit(1)
+                } else if isEmpty(filter) {
                     Text("All tags")
+                } else {
+                    let tagCount = filter.tags.count + (filter.set == nil ? 0 : 1)
+                    Text("\(tagCount) tags chosen")
                 }
             }
             .popover(isPresented: $showsTags, arrowEdge: .bottom) {
-                TagList(pack: pack, tag: $tag)
+                TagFilterView(pack: pack)
             }
-            if tag != nil {
-                Button("Remove Tag", systemImage: "xmark.circle.fill") { tag = nil }
+            if !isEmpty(filter) {
+                Button("Remove Tag", systemImage: "xmark.circle.fill") {
+                    tagLibrary.filter = TagFilter(set: nil, tags: [])
+                }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
             }
@@ -170,7 +181,7 @@ struct TextureBrowser<Header: View, Tile: View>: View {
             Timing.measure("list \(request.kind): textures") {
                 session.textures(
                     kind: request.kind, scope: request.scope, search: request.search,
-                    pack: request.pack, tag: request.tag)
+                    pack: request.pack, tags: request.tags)
             }
         }.value
         guard !Task.isCancelled else {
@@ -185,4 +196,9 @@ struct TextureBrowser<Header: View, Tile: View>: View {
         loaded = request
         shown = result.part(start: 0, count: UInt64(max(known, textureGridPart)))
     }
+}
+
+/// A filter that lets every object through.
+func isEmpty(_ filter: TagFilter) -> Bool {
+    filter.set == nil && filter.tags.isEmpty
 }

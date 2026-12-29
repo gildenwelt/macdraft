@@ -3,11 +3,14 @@
 
 mod building;
 mod cave;
+mod generate;
 mod light;
 mod material;
 mod pattern;
 mod portal;
+mod prefab;
 mod roof;
+mod settings;
 mod shape;
 mod terrain;
 mod text;
@@ -31,6 +34,7 @@ pub use building::{
     FLOOR_CELL,
 };
 pub use cave::{cave_brush_radius, CaveStroke, CAVE_CELL, CAVE_GREY, CAVE_SIZES};
+pub use generate::generate;
 pub use light::{NewLight, LIGHT_INTENSITIES, LIGHT_RANGES, LIGHT_SHAPES};
 pub use material::{
     material_brush_radius, material_smooth, used_materials, MaterialStroke, MATERIAL_SIZES,
@@ -40,9 +44,14 @@ pub use pattern::{
     pattern_style, PatternStyle, PATTERN_ROTATIONS,
 };
 pub use portal::{spot, NewPortal, PortalProperty, Spot, NO_TEXTURE, RADII};
+pub use prefab::{Prefab, PrefabError, MAX_PREFAB_BYTES, MAX_PREFAB_ELEMENTS, PREFAB_EXTENSION};
 pub use roof::{
     roof_box, roof_contains, roof_eave, roof_outline, roof_width, RoofShading, RoofStyle,
     ROOF_WIDTHS, SHADE_CONTRASTS, SUN_DIRECTIONS,
+};
+pub use settings::{
+    set_ambient_light, set_building_wear, set_grid_color, set_grid_style, set_level_label,
+    GridStyle, Wear, MAX_LABEL,
 };
 pub use shape::{least, nearest, PointChange, WIDTHS};
 pub use terrain::{TerrainBrush, TerrainSwitch, TerrainWeights, BRUSH_SIZES, SAMPLE, STRENGTHS};
@@ -494,6 +503,15 @@ pub struct Editor<'a> {
     document: &'a Value,
 }
 
+/// Which group copies belong to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Grouping {
+    /// The copies of each group form a new group.
+    Copied,
+    /// All copies form one new group, as a placed prefab does.
+    One,
+}
+
 /// Order of elements within their layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Order {
@@ -515,10 +533,15 @@ impl<'a> Editor<'a> {
 
     /// Chosen elements that may be changed, in the order of their places.
     fn chosen(&self, places: &[Place]) -> impl Iterator<Item = (Element<'a>, &'a Value)> {
+        self.with_values(places).filter(|(e, _)| !e.common().locked)
+    }
+
+    /// Chosen elements, locked ones as well, with their fields.
+    fn with_values(&self, places: &[Place]) -> impl Iterator<Item = (Element<'a>, &'a Value)> {
         let places: BTreeSet<Place> = places.iter().copied().collect();
         let lists = List::ALL.map(|list| self.list(list));
         let elements = self.level.elements().filter(move |e| places.contains(&e.place()));
-        elements.filter(|e| !e.common().locked).filter_map(move |e| {
+        elements.filter_map(move |e| {
             let Place { list, at } = e.place();
             let list = List::ALL.iter().position(|known| *known == list)?;
             Some((e, lists[list].get(at)?))
@@ -796,28 +819,41 @@ impl<'a> Editor<'a> {
     /// its place as well.
     pub fn insert(&self, library: &Library, object: &NewObject) -> (Edit, Places) {
         let mut ids = Counter::new(self.map, "next_node_id", "node_id");
-        // Limits apply to new objects as well.
-        let Placement { position, rotation, scale } = Motion::NONE.placement(&object.placement);
-        let numbers = [position.x, position.y, rotation, scale.x, scale.y];
-        let Some(id) = ids.next().filter(|_| numbers.iter().all(|n| n.is_finite())) else {
+        let Some(fields) = object_fields(object, &mut ids) else {
             return (Edit::default(), Vec::new());
         };
-        let width = scale.x.abs() * if object.mirror { -1.0 } else { 1.0 };
-        let mut fields = Map::new();
-        let mut set = |key: &str, value: Value| _ = fields.insert(key.to_owned(), value);
-        set("position", vector(position));
-        set("rotation", number(rotation));
-        set("scale", vector(Vec2::new(width, scale.y)));
-        set("mirror", object.mirror.into());
-        set("texture", object.texture.path().into());
-        set("layer", object.layer.into());
-        set("shadow", object.shadow.into());
-        set("block_light", false.into());
-        if let Some(color) = object.color {
-            set("custom_color", color.to_text().into());
-        }
-        set("node_id", id);
         self.append(library, List::Objects, fields, ids, &object.texture)
+    }
+
+    /// Adds several objects at once, above all others or with `under` below them, in this order
+    /// (REQ-037). Returns their places. Objects with values out of range are left out.
+    pub fn insert_objects(
+        &self,
+        library: &Library,
+        objects: &[NewObject],
+        under: bool,
+    ) -> (Edit, Places) {
+        let mut ids = Counter::new(self.map, "next_node_id", "node_id");
+        let fields: Vec<_> = objects
+            .iter()
+            .take(MAX_SCATTERED)
+            .filter_map(|object| Some((object_fields(object, &mut ids)?, &object.texture)))
+            .collect();
+        if fields.is_empty() {
+            return (Edit::default(), Vec::new());
+        }
+        let start = if under { 0 } else { self.list(List::Objects).len() };
+        let mut changes = Vec::new();
+        let mut places = Vec::new();
+        for (number, (fields, _)) in fields.iter().enumerate() {
+            let place = Place::new(List::Objects, start + number);
+            changes.push(self.insertion(place, Value::Object(fields.clone())));
+            places.push(place);
+        }
+        changes.extend(ids.change());
+        let textures = fields.iter().map(|(_, texture)| *texture);
+        changes.extend(list_packs(self.map, library, textures));
+        (Edit { changes }, places)
     }
 
     /// Like [`Self::insert`] for a path or wall.
@@ -896,31 +932,44 @@ impl<'a> Editor<'a> {
 
     /// Nothing if there are no free ids.
     fn copies(&self, places: &[Place], shift: Vec2) -> Option<(Edit, Places)> {
+        self.copy_in(self.movable(places), &Motion::shift(shift), Grouping::Copied)
+    }
+
+    /// Adds moved copies of elements, of this level or from elsewhere, on top of their layer.
+    /// Nothing if there are no free ids.
+    fn copy_in<'b>(
+        &self,
+        source: impl Iterator<Item = (Element<'b>, &'b Value)>,
+        motion: &Motion,
+        grouping: Grouping,
+    ) -> Option<(Edit, Places)> {
         let mut ids = Counter::new(self.map, "next_node_id", "node_id");
         let mut groups = Counter::new(self.map, "next_prefab_id", "prefab_id");
         let mut copied_groups: BTreeMap<String, Value> = BTreeMap::new();
-        let mut ends: BTreeMap<List, usize> = BTreeMap::new();
-        let (mut changes, mut copies) = (Vec::new(), Vec::new());
+        let mut added: BTreeMap<List, Vec<Value>> = BTreeMap::new();
         let mut patterns = Vec::new();
-        let motion = Motion::shift(shift);
-        for (element, value) in self.movable(places) {
+        let one_group = match grouping {
+            Grouping::Copied => None,
+            Grouping::One => Some(groups.next()?),
+        };
+        for (element, value) in source {
             let mut copy = value.clone();
-            let fields = copy.as_object_mut().expect("only objects can be read");
+            let Some(fields) = copy.as_object_mut() else { continue };
             let id = ids.next()?;
             fields.insert("node_id".into(), id.clone());
             match element {
-                Element::Path(path) => set_path(fields, path, &path.moved(&motion)),
+                Element::Path(path) => set_path(fields, path, &path.moved(motion)),
                 Element::Object(Object { placement, .. }) => {
                     set_placement(fields, placement, &motion.placement(placement));
                 }
-                Element::Light(light) => light::set_moved(fields, light, &motion),
-                Element::Text(text) => text::set_moved(fields, text, &motion),
-                Element::Pattern(pattern) => pattern::set_moved(fields, pattern, &motion),
+                Element::Light(light) => light::set_moved(fields, light, motion),
+                Element::Text(text) => text::set_moved(fields, text, motion),
+                Element::Pattern(pattern) => pattern::set_moved(fields, pattern, motion),
                 Element::Roof(Roof { placement, .. }) => {
                     set_placement(fields, placement, &motion.placement(placement));
                 }
                 Element::Wall(wall) => {
-                    set_wall(fields, wall, &wall.moved(&motion));
+                    set_wall(fields, wall, &wall.moved(motion));
                     let portals = fields.get_mut("portals").and_then(Value::as_array_mut);
                     for portal in portals.into_iter().flatten().filter_map(Value::as_object_mut) {
                         portal.insert("node_id".into(), ids.next()?);
@@ -932,8 +981,10 @@ impl<'a> Editor<'a> {
                     }
                 }
             }
-            // Copies of a group form a group of their own.
-            if let Some(group) = &element.common().prefab_id {
+            if let Some(group) = &one_group {
+                fields.insert("prefab_id".into(), group.clone());
+            } else if let Some(group) = &element.common().prefab_id {
+                // Copies of a group form a group of their own.
                 if !copied_groups.contains_key(group) {
                     copied_groups.insert(group.clone(), groups.next()?);
                 }
@@ -943,13 +994,16 @@ impl<'a> Editor<'a> {
             // They stay sorted by layer (DEC-046).
             if list == List::Patterns {
                 patterns.push(copy);
-                continue;
+            } else {
+                added.entry(list).or_default().push(copy);
             }
-            let end = ends.entry(list).or_insert_with(|| self.list(list).len());
-            let place = Place::new(list, *end);
-            *end += 1;
-            changes.push(self.insertion(place, copy));
-            copies.push(place);
+        }
+        let mut changes = Vec::new();
+        let mut copies = Vec::new();
+        for (list, values) in added {
+            let (change, places) = self.appended(list, values)?;
+            changes.extend(change);
+            copies.extend(places);
         }
         if !patterns.is_empty() {
             let (change, places) = self.add_patterns(patterns);
@@ -960,6 +1014,36 @@ impl<'a> Editor<'a> {
             changes.extend(ids.change().into_iter().chain(groups.change()));
         }
         Some((Edit { changes }, copies))
+    }
+
+    /// Adds elements at the end of their list, which is made if the level has none. Nothing if
+    /// the level has something else in its place.
+    fn appended(&self, list: List, values: Vec<Value>) -> Option<(Vec<Change>, Places)> {
+        let start = self.list(list).len();
+        let places: Places = (start..start + values.len()).map(|at| Place::new(list, at)).collect();
+        let exists = list.path().iter().try_fold(self.document, |value, key| value.get(*key));
+        match exists {
+            Some(Value::Array(_)) => {
+                let changes =
+                    places.iter().zip(values).map(|(place, value)| self.insertion(*place, value));
+                Some((changes.collect(), places))
+            }
+            Some(_) => None,
+            None if list == List::Roofs => {
+                // A level without roofs gets their settings as the original writes them.
+                let mut settings = self.roof_settings()?;
+                settings.insert("roofs".into(), Value::Array(values));
+                Some((vec![self.roofs_change(&[], Some(Value::Object(settings)))], places))
+            }
+            None => {
+                let level = self.level.index.to_string();
+                let start = ["world", "levels", level.as_str()];
+                let path = start.into_iter().chain(list.path().iter().copied());
+                let path = path.map(str::to_owned).collect();
+                let after = Some(Value::Array(values));
+                Some((vec![Change::Value { path, before: None, after }], places))
+            }
+        }
     }
 
     /// Moves elements above or below all others of their kind on their layer. Returns their new
@@ -1004,7 +1088,7 @@ impl<'a> Editor<'a> {
 const COUNTERS: &[&str] = &["next_node_id", "next_prefab_id"];
 
 /// Hands out ids that are not used anywhere in the map.
-struct Counter {
+pub(crate) struct Counter {
     key: &'static str,
     stored: Option<Value>,
     next: i64,
@@ -1012,7 +1096,7 @@ struct Counter {
 }
 
 impl Counter {
-    fn new(map: &MapFile, key: &'static str, field: &str) -> Self {
+    pub(crate) fn new(map: &MapFile, key: &'static str, field: &str) -> Self {
         let stored = map.document()["world"].get(key).cloned();
         let number = |value: &Value| variant::parse_id(value.as_str()?).map(i64::from);
         let mut highest = -1;
@@ -1031,11 +1115,17 @@ impl Counter {
         Self { key, stored, next, is_used: false }
     }
 
-    fn next(&mut self) -> Option<Value> {
+    pub(crate) fn next(&mut self) -> Option<Value> {
         let id = i32::try_from(self.next).ok()?;
         self.next += 1;
         self.is_used = true;
         Some(variant::id_to_text(id).into())
+    }
+
+    /// The value of the counter in the map after the ids taken, if any were.
+    pub(crate) fn finish(&self) -> Option<Value> {
+        let after = variant::id_to_text(i32::try_from(self.next).ok()?);
+        self.is_used.then(|| after.into())
     }
 
     fn change(self) -> Option<Change> {
@@ -1139,4 +1229,35 @@ fn find_textures(value: &Value, path: Vec<String>, replaced: &[Replaced], out: &
         }
         _ => {}
     }
+}
+
+/// Most objects of one stroke of the scatter brush.
+const MAX_SCATTERED: usize = 10_000;
+
+/// The fields of a new object in the order of the original, with a new id. Nothing for values out
+/// of range or without a free id.
+fn object_fields(object: &NewObject, ids: &mut Counter) -> Option<Map<String, Value>> {
+    // Limits apply to new objects as well.
+    let Placement { position, rotation, scale } = Motion::NONE.placement(&object.placement);
+    let numbers = [position.x, position.y, rotation, scale.x, scale.y];
+    if !numbers.iter().all(|n| n.is_finite()) {
+        return None;
+    }
+    let id = ids.next()?;
+    let width = scale.x.abs() * if object.mirror { -1.0 } else { 1.0 };
+    let mut fields = Map::new();
+    let mut set = |key: &str, value: Value| _ = fields.insert(key.to_owned(), value);
+    set("position", vector(position));
+    set("rotation", number(rotation));
+    set("scale", vector(Vec2::new(width, scale.y)));
+    set("mirror", object.mirror.into());
+    set("texture", object.texture.path().into());
+    set("layer", object.layer.into());
+    set("shadow", object.shadow.into());
+    set("block_light", false.into());
+    if let Some(color) = object.color {
+        set("custom_color", color.to_text().into());
+    }
+    set("node_id", id);
+    Some(fields)
 }

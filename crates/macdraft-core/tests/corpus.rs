@@ -169,3 +169,242 @@ fn every_element_can_be_edited() {
     assert!(elements > 0, "nothing found");
     eprintln!("{elements} elements on {maps} maps edited");
 }
+
+/// Every map grows by two cells on each side and shrinks back: its grids are the same again, and
+/// its elements are where they were (REQ-041).
+#[test]
+#[ignore = "needs real files, run make test-corpus"]
+fn maps_change_their_size_and_back() {
+    use macdraft_core::map::{resized, Sides, MAX_SIZE};
+    let mut count = 0;
+    let mut failures = Vec::new();
+    for file in WalkDir::new(corpus("maps")).follow_links(true).sort_by_file_name() {
+        let file = file.unwrap().into_path();
+        if file.extension().is_none_or(|e| e != "dungeondraft_map") {
+            continue;
+        }
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        let Ok(map) = MapFile::from_bytes(&std::fs::read(&file).unwrap()) else { continue };
+        if i64::from(map.world.width.max(map.world.height)) + 4 > MAX_SIZE {
+            continue;
+        }
+        count += 1;
+        let read = |text: String| MapFile::from_bytes(text.as_bytes()).unwrap();
+        let grown = Sides { top: 2, bottom: 2, left: 2, right: 2 };
+        let shrunk = Sides { top: -2, bottom: -2, left: -2, right: -2 };
+        let big = match resized(&map, grown) {
+            Ok(text) => read(text),
+            Err(error) => {
+                failures.push(format!("{name}: {error}"));
+                continue;
+            }
+        };
+        if !big.issues.is_empty() {
+            failures.push(format!("{name}: {:?}", big.issues));
+        }
+        let again = read(resized(&big, shrunk).unwrap());
+        for (a, b) in map.world.levels.iter().zip(&again.world.levels) {
+            let terrain = |level: &macdraft_core::map::Level| {
+                level.terrain.as_ref().map(|terrain| terrain.weights.clone())
+            };
+            let cave = |level: &macdraft_core::map::Level| {
+                level.cave.as_ref().map(|cave| cave.bitmap.bytes().to_vec())
+            };
+            if a.tiles.cells != b.tiles.cells || terrain(a) != terrain(b) || cave(a) != cave(b) {
+                failures.push(format!("{name}: the grids of level {} differ", a.index));
+            }
+            for (x, y) in a.objects.iter().zip(&b.objects) {
+                if (x.placement.position - y.placement.position).length() > 0.5 {
+                    failures.push(format!("{name}: an object of level {} moved", a.index));
+                    break;
+                }
+            }
+        }
+    }
+    assert!(count > 0, "no maps found");
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    eprintln!("{count} maps resized");
+}
+
+#[test]
+#[ignore = "needs real files, run make test-corpus"]
+fn the_map_wizard_works_on_every_level() {
+    use macdraft_core::edit::{generate, BuildingStyle};
+    use macdraft_core::generate::{Design, Wizard};
+    use macdraft_core::texture::TextureRef;
+    use macdraft_core::variant::Color;
+    let style = BuildingStyle {
+        tileset: TextureRef::new("res://textures/tilesets/smart/stone.png"),
+        floor_color: Color::WHITE,
+        wall: Some(TextureRef::new("res://textures/walls/stone.png")),
+        wall_color: Color::WHITE,
+        bevel: true,
+    };
+    let (mut count, mut failures) = (0, Vec::new());
+    for file in WalkDir::new(corpus("maps")).follow_links(true).sort_by_file_name() {
+        let file = file.unwrap().into_path();
+        if file.extension().is_none_or(|e| e != "dungeondraft_map") {
+            continue;
+        }
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        let Ok(map) = MapFile::from_bytes(&std::fs::read(&file).unwrap()) else { continue };
+        let text = map.to_text();
+        for (seed, level) in map.world.levels.iter().enumerate() {
+            for design in [Design::Dungeon, Design::Cave] {
+                let wizard = Wizard {
+                    design,
+                    boundary: 1,
+                    complexity: 0.5,
+                    density: 0.5,
+                    seed: seed as u64,
+                };
+                let Some(edit) = generate(&map, level.index, &Library::default(), &wizard, &style)
+                else {
+                    failures.push(format!("{name}, level {}: {design:?} failed", level.index));
+                    continue;
+                };
+                let mut changed = map.clone();
+                assert!(changed.apply(&edit), "{name}");
+                let again = MapFile::from_bytes(changed.to_checked_text().unwrap().as_bytes());
+                if again.map_or(true, |again| again.issues.len() > map.issues.len()) {
+                    failures.push(format!("{name}, level {}: {design:?} reads badly", level.index));
+                }
+                assert!(changed.apply(&edit.opposite()), "{name}");
+                if changed.to_text() != text {
+                    failures.push(format!("{name}, level {}: {design:?} not undone", level.index));
+                }
+                count += 1;
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+    assert!(count > 0, "no maps found");
+    eprintln!("{count} floor plans generated");
+}
+
+/// Unpacks packs into folders and builds them again (REQ-045). Large packs are left out, the test
+/// would need too much room.
+#[test]
+#[ignore = "needs real files, run make test-corpus"]
+fn packs_are_built_again_from_their_files() {
+    use macdraft_core::pack::{write_archive, Pack, PackSource};
+    const LARGEST: u64 = 100 << 20;
+    let (mut count, mut files, mut failures) = (0, 0, Vec::new());
+    for file in WalkDir::new(corpus("packs")).follow_links(true).sort_by_file_name() {
+        let file = file.unwrap().into_path();
+        let is_pack = file.extension().is_some_and(|e| e == "dungeondraft_pack");
+        if !is_pack || std::fs::metadata(&file).unwrap().len() > LARGEST {
+            continue;
+        }
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        let Ok(pack) = Pack::open(&file) else { continue };
+        let root = format!("res://packs/{}/", pack.id());
+        let folder = tempfile::TempDir::new().unwrap();
+        let mut unpacked = Vec::new();
+        for path in pack.entries().keys() {
+            let Some(inner) = path.strip_prefix(&root) else { continue };
+            // Thumbnails are made anew, hidden files are left out.
+            if inner.starts_with("thumbnails/")
+                || inner.split('/').any(|part| part.starts_with('.'))
+            {
+                continue;
+            }
+            let target = folder.path().join(inner);
+            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+            std::fs::write(&target, pack.read(path).unwrap()).unwrap();
+            if inner != "pack.json" {
+                unpacked.push(path.clone());
+            }
+        }
+        if !folder.path().join("pack.json").exists() {
+            let outer = pack.read(&format!("res://packs/{}.json", pack.id())).unwrap();
+            std::fs::write(folder.path().join("pack.json"), outer).unwrap();
+        }
+        let source = PackSource::scan(folder.path()).unwrap();
+        let id = source.id.clone().unwrap_or_else(|| pack.id().to_owned());
+        let description = source.description(&source.form, &id).unwrap();
+        let target = folder.path().join("again.dungeondraft_pack");
+        let contents = source.contents(&id, &description);
+        write_archive(&target, &contents, &mut |_, _| true).unwrap();
+        let again = Pack::open(&target).unwrap();
+        if again.id() != pack.id() {
+            failures.push(format!("{name}: id {} became {}", pack.id(), again.id()));
+            continue;
+        }
+        if again.description.name != pack.description.name
+            || again.description.version != pack.description.version
+        {
+            failures.push(format!("{name}: the description changed"));
+        }
+        for path in &unpacked {
+            if again.read(path).ok() != pack.read(path).ok() {
+                failures.push(format!("{name}: {path} differs"));
+            }
+        }
+        if again.textures().count() != pack.textures().count() || again.tilesets != pack.tilesets {
+            failures.push(format!("{name}: textures or tilesets differ"));
+        }
+        files += unpacked.len();
+        count += 1;
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+    assert!(count > 0, "no packs found");
+    eprintln!("{count} packs with {files} files built again");
+}
+
+/// Every level of every map is copied and deleted again, and the order of the levels is reversed
+/// (REQ-046).
+#[test]
+#[ignore = "needs real files, run make test-corpus"]
+fn levels_are_copied_deleted_and_ordered() {
+    use macdraft_core::map::{with_level_order, with_new_level, without_level};
+    let ids = |map: &MapFile| {
+        let (mut seen, mut twice) = (std::collections::BTreeSet::new(), 0);
+        let mut open = vec![&map.document()["world"]["levels"]];
+        while let Some(value) = open.pop() {
+            match value {
+                serde_json::Value::Array(list) => open.extend(list),
+                serde_json::Value::Object(object) => {
+                    if let Some(id) = object.get("node_id").and_then(serde_json::Value::as_str) {
+                        twice += usize::from(!seen.insert(id.to_owned()));
+                    }
+                    open.extend(object.values());
+                }
+                _ => {}
+            }
+        }
+        twice
+    };
+    let (mut count, mut failures) = (0, Vec::new());
+    for file in WalkDir::new(corpus("maps")).follow_links(true).sort_by_file_name() {
+        let file = file.unwrap().into_path();
+        if file.extension().is_none_or(|e| e != "dungeondraft_map") {
+            continue;
+        }
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        let Ok(map) = MapFile::from_bytes(&std::fs::read(&file).unwrap()) else { continue };
+        let read = |text: &str| MapFile::from_bytes(text.as_bytes()).unwrap();
+        let known = ids(&map);
+        for level in &map.world.levels {
+            let (text, _) = with_new_level(&map, "Copy", Some(level.index)).unwrap();
+            let copied = read(&text);
+            if copied.issues.len() > map.issues.len() || ids(&copied) > known {
+                failures.push(format!("{name}: copy of level {}", level.index));
+            }
+            let (text, _) = without_level(&copied, 0).unwrap();
+            if read(&text).world.levels != map.world.levels {
+                failures.push(format!("{name}: copy of level {} not deleted", level.index));
+            }
+            count += 1;
+        }
+        let reverse: Vec<u32> = (0..map.world.levels.len() as u32).rev().collect();
+        let (text, _) = with_level_order(&map, &reverse).unwrap();
+        let (text, _) = with_level_order(&read(&text), &reverse).unwrap();
+        if read(&text).world.levels != map.world.levels {
+            failures.push(format!("{name}: reversed twice differs"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+    assert!(count > 0, "no maps found");
+    eprintln!("{count} levels copied and deleted");
+}

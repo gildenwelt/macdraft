@@ -5,6 +5,8 @@ import SwiftUI
 struct PackSettings: View {
     @ObservedObject private var library = PackLibrary.shared
     @State private var isChoosing = false
+    @ObservedObject private var prefabs = PrefabLibrary.shared
+    @State private var isChoosingPrefabs = false
 
     var body: some View {
         Form {
@@ -35,6 +37,27 @@ struct PackSettings: View {
                     }
                 }
             }
+            Section("Further folders with prefabs") {
+                if prefabs.folders.isEmpty {
+                    Text("Only macDraft's own folder").foregroundStyle(.secondary)
+                }
+                ForEach(prefabs.folders, id: \.path) { folder in
+                    HStack {
+                        Image(systemName: "folder")
+                        Text(folder.path).truncationMode(.middle).lineLimit(1)
+                        Spacer()
+                        Button("Remove", systemImage: "minus.circle") { prefabs.remove(folder) }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.borderless)
+                    }
+                }
+                HStack {
+                    Button("Add Folder…") { isChoosingPrefabs = true }
+                    Spacer()
+                    Text("\(prefabs.shelf.prefabs.count) prefabs found")
+                        .foregroundStyle(.secondary)
+                }
+            }
             if !library.settingsProblems.isEmpty {
                 Section("Settings That Cannot Be Read or Saved") {
                     ForEach(library.settingsProblems, id: \.self) { problem in
@@ -51,8 +74,19 @@ struct PackSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 560, height: 360)
+        .frame(width: 560, height: 500)
         .packFolderChooser(isPresented: $isChoosing)
+        .background {
+            // Two choosers on one view would not both work.
+            Color.clear.fileImporter(
+                isPresented: $isChoosingPrefabs, allowedContentTypes: [.folder],
+                allowsMultipleSelection: true
+            ) { result in
+                if case .success(let urls) = result {
+                    PrefabLibrary.shared.add(urls)
+                }
+            }
+        }
         .onAppear { library.checkSettings() }
     }
 }

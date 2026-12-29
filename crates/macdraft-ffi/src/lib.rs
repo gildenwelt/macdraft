@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use macdraft_app::{
     BuildingBrush, BuildingShape, ExportJob, ExportRequest, ExportState, Kind, LevelExport,
-    PatternShape, Phase, PortalStyle, RoofBrush, RoofMode, RoofType, Session, Settings, WaterShape,
-    Workspace,
+    PatternShape, Phase, PortalStyle, PrefabProblem, RoofBrush, RoofMode, RoofType, ScatterBrush,
+    Session, Settings, WaterShape, Workspace,
 };
 use macdraft_core::edit::{
     usual_box, LineStyle, Order, PortalProperty, Property, RoofShading, TextStyle, NO_TEXTURE,
@@ -55,6 +55,391 @@ pub enum SaveError {
     Map { reason: String },
 }
 
+/// Why a map cannot get another size (REQ-041).
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum ResizeError {
+    #[error("the new size {width} × {height} is outside of the limits")]
+    Size { width: i64, height: i64 },
+    #[error("{reason}")]
+    Map { reason: String },
+}
+
+/// The patterns of the grid the original offers (REQ-046).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum GridStyle {
+    Dashes,
+    Dotted,
+    NarrowLine,
+    ThickLine,
+}
+
+impl From<macdraft_core::edit::GridStyle> for GridStyle {
+    fn from(style: macdraft_core::edit::GridStyle) -> Self {
+        use macdraft_core::edit::GridStyle as Core;
+        match style {
+            Core::Dashes => Self::Dashes,
+            Core::Dotted => Self::Dotted,
+            Core::NarrowLine => Self::NarrowLine,
+            Core::ThickLine => Self::ThickLine,
+        }
+    }
+}
+
+impl From<GridStyle> for macdraft_core::edit::GridStyle {
+    fn from(style: GridStyle) -> Self {
+        match style {
+            GridStyle::Dashes => Self::Dashes,
+            GridStyle::Dotted => Self::Dotted,
+            GridStyle::NarrowLine => Self::NarrowLine,
+            GridStyle::ThickLine => Self::ThickLine,
+        }
+    }
+}
+
+/// The wear of buildings and caves: none, one the original offers, or another texture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum WearChoice {
+    None,
+    Grime,
+    Dust,
+    Noise,
+    Scratched,
+    /// A texture the original does not offer; it stays until another is chosen.
+    Other,
+}
+
+/// The look of the whole map.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct MapLook {
+    /// Nothing for a grid texture the original does not offer.
+    pub grid_style: Option<GridStyle>,
+    /// AARRGGBB.
+    pub grid_color: u32,
+    pub wear: WearChoice,
+}
+
+/// A map with levels created, deleted or ordered anew, and the level it shows.
+#[derive(uniffi::Record)]
+pub struct ChangedLevels {
+    pub content: Arc<MapContent>,
+    pub level: u32,
+}
+
+/// Why the levels cannot be changed (REQ-046).
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum LevelChangeError {
+    #[error("{reason}")]
+    Failed { reason: String },
+}
+
+/// Why a pack cannot be built (REQ-045).
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum PackBuildError {
+    #[error("{reason}")]
+    Failed { reason: String },
+}
+
+/// What the user enters about a new pack, as its `pack.json` holds it (REQ-045).
+#[derive(Clone, PartialEq, Debug, uniffi::Record)]
+pub struct PackForm {
+    pub name: String,
+    pub version: String,
+    pub author: String,
+    pub keywords: String,
+    pub allows_third_party: bool,
+    /// Whether the three thresholds take the place of the usual ones.
+    pub overrides_color: bool,
+    pub min_redness: f64,
+    pub red_tolerance: f64,
+    pub min_saturation: f64,
+}
+
+impl From<macdraft_core::pack::PackForm> for PackForm {
+    fn from(form: macdraft_core::pack::PackForm) -> Self {
+        let values = form.color_overrides;
+        Self {
+            name: form.name,
+            version: form.version,
+            author: form.author,
+            keywords: form.keywords,
+            allows_third_party: form.allows_third_party,
+            overrides_color: form.overrides_color,
+            min_redness: values.min_redness,
+            red_tolerance: values.red_tolerance,
+            min_saturation: values.min_saturation,
+        }
+    }
+}
+
+impl From<PackForm> for macdraft_core::pack::PackForm {
+    fn from(form: PackForm) -> Self {
+        Self {
+            name: form.name,
+            version: form.version,
+            author: form.author,
+            keywords: form.keywords,
+            allows_third_party: form.allows_third_party,
+            overrides_color: form.overrides_color,
+            color_overrides: macdraft_core::pack::ColorOverrides {
+                min_redness: form.min_redness,
+                min_saturation: form.min_saturation,
+                red_tolerance: form.red_tolerance,
+            },
+        }
+    }
+}
+
+/// What a folder of raw assets holds for a pack.
+#[derive(Debug, uniffi::Record)]
+pub struct PackScan {
+    /// From the `pack.json` of an earlier build, or empty.
+    pub form: PackForm,
+    /// Whether an earlier build gave the pack its id, which it keeps.
+    pub has_id: bool,
+    /// What the original would not use, or what is left out.
+    pub notes: Vec<String>,
+    pub file_count: u64,
+    pub size: u64,
+}
+
+/// What the window for new packs starts with.
+#[derive(Clone, PartialEq, Debug, uniffi::Record)]
+pub struct PackBuildDefaults {
+    pub folder: Option<PackFolder>,
+    pub author: String,
+    pub thumbnails: bool,
+}
+
+#[derive(Debug, uniffi::Enum)]
+pub enum PackProgress {
+    /// Thumbnails first, then the archive.
+    Running {
+        writing: bool,
+        done: u64,
+        total: u64,
+    },
+    Finished {
+        id: String,
+        files: u64,
+        notes: Vec<String>,
+    },
+    Cancelled,
+    Failed {
+        reason: String,
+    },
+}
+
+/// A pack being built in the background. It is cancelled when nobody refers to it any more.
+#[derive(uniffi::Object)]
+pub struct PackBuilding {
+    job: macdraft_app::PackJob,
+}
+
+#[uniffi::export]
+impl PackBuilding {
+    pub fn progress(&self) -> PackProgress {
+        use macdraft_app::{PackPhase, PackState};
+        match self.job.state() {
+            PackState::Running { phase, done, total } => {
+                PackProgress::Running { writing: phase == PackPhase::Writing, done, total }
+            }
+            PackState::Finished(outcome) => PackProgress::Finished {
+                id: outcome.id,
+                files: outcome.files as u64,
+                notes: outcome.notes,
+            },
+            PackState::Cancelled => PackProgress::Cancelled,
+            PackState::Failed(reason) => PackProgress::Failed { reason },
+        }
+    }
+
+    /// Returns at once. The file that was there stays.
+    pub fn cancel(&self) {
+        self.job.cancel();
+    }
+
+    pub fn wait(&self) {
+        self.job.wait();
+    }
+}
+
+/// The sizes a map can get, in cells.
+#[uniffi::export]
+pub fn map_size_limits() -> Vec<i64> {
+    vec![macdraft_core::map::MIN_SIZE, macdraft_core::map::MAX_SIZE]
+}
+
+/// The largest boundary of the map wizard, in cells (REQ-044).
+#[uniffi::export]
+pub fn wizard_boundary_limit() -> u32 {
+    *macdraft_core::generate::BOUNDARIES.end()
+}
+
+/// What the map wizard rolls (REQ-044).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum MapDesign {
+    Dungeon,
+    Cave,
+}
+
+/// Whose tags the library uses (REQ-039).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TagsMode {
+    /// Those of the packs, read only.
+    Packs,
+    /// The own ones, which take their place.
+    Own,
+}
+
+impl From<macdraft_app::TagsMode> for TagsMode {
+    fn from(mode: macdraft_app::TagsMode) -> Self {
+        match mode {
+            macdraft_app::TagsMode::Packs => Self::Packs,
+            macdraft_app::TagsMode::Own => Self::Own,
+        }
+    }
+}
+
+impl From<TagsMode> for macdraft_app::TagsMode {
+    fn from(mode: TagsMode) -> Self {
+        match mode {
+            TagsMode::Packs => Self::Packs,
+            TagsMode::Own => Self::Own,
+        }
+    }
+}
+
+/// The tags by which the library filters objects: those of a set and further ones.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TagFilter {
+    pub set: Option<String>,
+    pub tags: Vec<String>,
+}
+
+/// A tag with the texture paths of its objects.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TagEntry {
+    pub name: String,
+    pub textures: Vec<String>,
+}
+
+/// A set with its tags.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TagSetEntry {
+    pub name: String,
+    pub tags: Vec<String>,
+}
+
+/// Tags and sets, by name.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TagBookInfo {
+    pub tags: Vec<TagEntry>,
+    pub sets: Vec<TagSetEntry>,
+}
+
+impl From<&macdraft_core::tags::TagBook> for TagBookInfo {
+    fn from(book: &macdraft_core::tags::TagBook) -> Self {
+        let tags = book.tags.iter().map(|(name, files)| TagEntry {
+            name: name.clone(),
+            textures: files.iter().cloned().collect(),
+        });
+        let sets = book.sets.iter().map(|(name, tags)| TagSetEntry {
+            name: name.clone(),
+            tags: tags.iter().cloned().collect(),
+        });
+        Self { tags: tags.collect(), sets: sets.collect() }
+    }
+}
+
+/// A change of the own tags.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum TagChange {
+    AddTag {
+        name: String,
+    },
+    RemoveTag {
+        name: String,
+    },
+    /// Gives an object the tag or takes it away.
+    Tag {
+        tag: String,
+        texture: String,
+        on: bool,
+    },
+    AddSet {
+        name: String,
+    },
+    RemoveSet {
+        name: String,
+    },
+    /// Puts a tag into a set or takes it out.
+    InSet {
+        set: String,
+        tag: String,
+        on: bool,
+    },
+}
+
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum TagsError {
+    #[error("{reason}")]
+    File { reason: String },
+}
+
+/// Why a prefab cannot be made, read or forgotten (REQ-038).
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum PrefabError {
+    #[error("there is no folder for prefabs")]
+    NoFolder,
+    #[error("the name cannot be used")]
+    BadName,
+    #[error("a prefab of this name exists in the set")]
+    Exists,
+    #[error("nothing chosen can be part of a prefab")]
+    Nothing,
+    #[error("{reason}")]
+    File { reason: String },
+}
+
+impl From<PrefabProblem> for PrefabError {
+    fn from(problem: PrefabProblem) -> Self {
+        match problem {
+            PrefabProblem::NoFolder => Self::NoFolder,
+            PrefabProblem::BadName => Self::BadName,
+            PrefabProblem::Exists => Self::Exists,
+            PrefabProblem::Nothing => Self::Nothing,
+            PrefabProblem::File(reason) => Self::File { reason },
+        }
+    }
+}
+
+/// A prefab file, by set and name (REQ-038).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PrefabEntry {
+    pub set: String,
+    pub name: String,
+    pub file: String,
+    /// In macDraft's own folder: it can be forgotten.
+    pub is_own: bool,
+}
+
+/// All prefab files and the folders that cannot be read.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PrefabShelf {
+    pub prefabs: Vec<PrefabEntry>,
+    pub problems: Vec<String>,
+}
+
+/// What is known of the prefab at the pointer.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PrefabNotes {
+    pub elements: u64,
+    /// Free-standing doors, which are left out.
+    pub doors: u64,
+    /// What could not be understood.
+    pub issues: Vec<String>,
+}
+
 /// Copies a map before it is replaced (REQ-019). Nothing happens if there is no such file yet.
 #[uniffi::export]
 pub fn back_up_map(file: String) -> Result<(), SaveError> {
@@ -96,6 +481,23 @@ pub enum ElementKind {
     Patterns,
     /// Roofs are drawn along a ridge (REQ-036).
     Roofs,
+    /// Prefabs are files of their own (REQ-038).
+    Prefabs,
+    /// A picture over the map to draw after (REQ-040).
+    Trace,
+}
+
+/// The picture over the map to draw after (REQ-040).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct TraceInfo {
+    /// Nothing without a trace image.
+    pub file: Option<String>,
+    pub scale: f64,
+    pub opacity: f64,
+    pub visible: bool,
+    pub is_loading: bool,
+    /// Why the image cannot be shown.
+    pub problem: Option<String>,
 }
 
 impl From<Kind> for ElementKind {
@@ -114,9 +516,30 @@ impl From<Kind> for ElementKind {
             Kind::Materials => Self::Materials,
             Kind::Patterns => Self::Patterns,
             Kind::Roofs => Self::Roofs,
+            Kind::Prefabs => Self::Prefabs,
+            Kind::Trace => Self::Trace,
         }
     }
 }
+
+/// The names under which the library tool is remembered.
+const LIBRARY_TOOLS: [(ElementKind, &str); 15] = [
+    (ElementKind::Objects, "objects"),
+    (ElementKind::Paths, "paths"),
+    (ElementKind::Walls, "walls"),
+    (ElementKind::Portals, "portals"),
+    (ElementKind::Terrain, "terrain"),
+    (ElementKind::Lights, "lights"),
+    (ElementKind::Texts, "texts"),
+    (ElementKind::Buildings, "buildings"),
+    (ElementKind::Caves, "caves"),
+    (ElementKind::Water, "water"),
+    (ElementKind::Materials, "materials"),
+    (ElementKind::Patterns, "patterns"),
+    (ElementKind::Roofs, "roofs"),
+    (ElementKind::Prefabs, "prefabs"),
+    (ElementKind::Trace, "trace"),
+];
 
 impl From<ElementKind> for Kind {
     fn from(kind: ElementKind) -> Self {
@@ -134,6 +557,8 @@ impl From<ElementKind> for Kind {
             ElementKind::Materials => Self::Materials,
             ElementKind::Patterns => Self::Patterns,
             ElementKind::Roofs => Self::Roofs,
+            ElementKind::Prefabs => Self::Prefabs,
+            ElementKind::Trace => Self::Trace,
         }
     }
 }
@@ -595,6 +1020,8 @@ pub struct ChosenElements {
     pub roof_shape: Option<RoofShape>,
     /// In cells.
     pub roof_width: Option<f64>,
+    /// Whether one of them belongs to a group, as those of a placed prefab (REQ-038).
+    pub grouped: bool,
     /// The chosen door, if it is chosen. Nothing else is chosen then.
     pub portal: Option<ChosenPortal>,
 }
@@ -704,6 +1131,20 @@ pub struct Brush {
     pub roof_width: f64,
     /// The style of new roofs. Changed with `set_roof_texture`.
     pub roof_texture: Option<String>,
+    /// Whether the library scatters objects (REQ-037). Changed with `set_scattering`.
+    pub scattering: bool,
+    /// The objects to scatter. Changed with `choose_scattered`.
+    pub scatter_textures: Vec<String>,
+    /// From and to, in degrees.
+    pub scatter_rotation_from: f64,
+    pub scatter_rotation_to: f64,
+    pub scatter_scale_from: f64,
+    pub scatter_scale_to: f64,
+    /// In cells.
+    pub scatter_spread: f64,
+    /// As AARRGGBB; none keeps the colour of the brush.
+    pub scatter_colors: Vec<u32>,
+    pub scatter_under: bool,
 }
 
 /// The water of the shown level (REQ-032).
@@ -796,6 +1237,15 @@ pub struct TerrainInfo {
 pub struct ObjectTag {
     pub name: String,
     pub count: u64,
+}
+
+fn changed_levels(
+    result: Result<(String, u32), macdraft_core::map::LevelError>,
+) -> Result<ChangedLevels, LevelChangeError> {
+    let failed = |reason: String| LevelChangeError::Failed { reason };
+    let (text, level) = result.map_err(|error| failed(error.to_string()))?;
+    let map = MapFile::from_bytes(text.as_bytes()).map_err(|error| failed(error.to_string()))?;
+    Ok(ChangedLevels { content: Arc::new(MapContent { map: Arc::new(map) }), level })
 }
 
 fn number_of(color: Color) -> u32 {
@@ -942,6 +1392,10 @@ pub enum ImageFormat {
     Webp {
         quality: Option<u8>,
     },
+    /// Quality from 1 to 100 (REQ-043).
+    Jpeg {
+        quality: u8,
+    },
 }
 
 /// Part of a map in cells.
@@ -984,11 +1438,13 @@ pub struct PackFolder {
 /// What the export dialog starts with.
 #[derive(Clone, PartialEq, Debug, uniffi::Record)]
 pub struct ExportDefaults {
-    /// `png` or `webp`.
+    /// `png`, `jpeg` or `webp`.
     pub format: String,
     pub ppi: u32,
     pub quality: u8,
     pub lossless: bool,
+    /// Universal VTT files instead of images (REQ-042).
+    pub universal_vtt: bool,
 }
 
 /// A size for new maps under a name of the user.
@@ -1011,6 +1467,8 @@ pub struct NewMapChoice {
     /// Covers the map in brush 1.
     pub terrain: Option<String>,
     pub templates: Vec<SizeTemplate>,
+    /// Opens the map wizard for the new map (REQ-044).
+    pub map_wizard: bool,
 }
 
 /// Local time when a map is created.
@@ -1045,6 +1503,8 @@ pub struct ExportSettings {
     pub format: ImageFormat,
     pub ppi: u32,
     pub area: MapArea,
+    /// Universal VTT files with the image inside (REQ-042).
+    pub universal_vtt: bool,
 }
 
 #[derive(uniffi::Enum)]
@@ -1055,6 +1515,10 @@ pub enum ExportCheck {
     },
     /// `highest` is the largest possible PPI.
     TooLargeForWebp {
+        highest: u32,
+    },
+    /// `highest` is the largest possible PPI.
+    TooLargeForJpeg {
         highest: u32,
     },
     TooLarge,
@@ -1105,6 +1569,8 @@ pub struct SessionStatus {
     pub revision: u64,
     /// Grows when `chosen` may have changed.
     pub selection: u64,
+    /// Grows when `trace` may have changed.
+    pub trace: u64,
     pub level: Option<u32>,
     /// The level that is visible below it.
     pub below: Option<u32>,
@@ -1224,6 +1690,36 @@ impl Core {
         self.workspace.settings().save();
     }
 
+    /// Folders with prefabs besides that of macDraft (REQ-038).
+    pub fn prefab_folders(&self) -> Vec<PackFolder> {
+        let folders = self.workspace.settings().prefab_folders().into_iter();
+        folders.map(|f| PackFolder { path: f.path, bookmark: f.bookmark }).collect()
+    }
+
+    pub fn set_prefab_folders(&self, folders: Vec<PackFolder>) {
+        let folders = folders.into_iter();
+        let folder =
+            |f: PackFolder| macdraft_app::PackFolder { path: f.path, bookmark: f.bookmark };
+        self.workspace.settings().set_prefab_folders(folders.map(folder).collect());
+    }
+
+    /// The prefabs of macDraft's folder and of the further folders, by set and name.
+    pub fn prefabs(&self) -> PrefabShelf {
+        let shelf = self.workspace.prefabs();
+        let prefabs = shelf.prefabs.into_iter().map(|entry| PrefabEntry {
+            set: entry.set,
+            name: entry.name,
+            file: entry.file.to_string_lossy().into_owned(),
+            is_own: entry.is_own,
+        });
+        PrefabShelf { prefabs: prefabs.collect(), problems: shelf.problems }
+    }
+
+    /// Deletes a prefab of macDraft's own folder.
+    pub fn forget_prefab(&self, file: String) -> Result<(), PrefabError> {
+        Ok(self.workspace.forget_prefab(Path::new(&file))?)
+    }
+
     pub fn pack_folders(&self) -> Vec<PackFolder> {
         let folders = self.workspace.settings().pack_folders().into_iter();
         folders.map(|f| PackFolder { path: f.path, bookmark: f.bookmark }).collect()
@@ -1246,9 +1742,9 @@ impl Core {
     }
 
     pub fn export_defaults(&self) -> ExportDefaults {
-        let macdraft_app::ExportDefaults { format, ppi, quality, lossless } =
+        let macdraft_app::ExportDefaults { format, ppi, quality, lossless, universal_vtt } =
             self.workspace.settings().export();
-        ExportDefaults { format, ppi, quality, lossless }
+        ExportDefaults { format, ppi, quality, lossless, universal_vtt }
     }
 
     /// Terrain textures of the packs, for a new map. Takes a moment with many packs.
@@ -1265,6 +1761,58 @@ impl Core {
         Arc::new(TextureChoices(found))
     }
 
+    /// What a folder holds for a new pack (REQ-045).
+    pub fn scan_pack(&self, folder: String) -> Result<PackScan, PackBuildError> {
+        let source = macdraft_core::pack::PackSource::scan(Path::new(&folder))
+            .map_err(|error| PackBuildError::Failed { reason: error.to_string() })?;
+        Ok(PackScan {
+            has_id: source.id.is_some(),
+            file_count: source.files.len() as u64,
+            size: source.size(),
+            notes: source.notes.clone(),
+            form: source.form.into(),
+        })
+    }
+
+    /// Builds a pack in the background; `target` is replaced. The observer hears of progress.
+    pub fn build_pack(
+        &self,
+        folder: String,
+        form: PackForm,
+        thumbnails: bool,
+        target: String,
+        observer: Arc<dyn ChangeObserver>,
+    ) -> Arc<PackBuilding> {
+        let request = macdraft_app::PackBuild {
+            folder: folder.into(),
+            form: form.into(),
+            thumbnails,
+            target: target.into(),
+        };
+        let job =
+            macdraft_app::PackJob::start(&self.workspace, request, move || observer.changed());
+        Arc::new(PackBuilding { job })
+    }
+
+    pub fn pack_build_defaults(&self) -> PackBuildDefaults {
+        let defaults = self.workspace.settings().pack_build();
+        PackBuildDefaults {
+            folder: defaults.folder.map(|f| PackFolder { path: f.path, bookmark: f.bookmark }),
+            author: defaults.author,
+            thumbnails: defaults.thumbnails,
+        }
+    }
+
+    pub fn set_pack_build_defaults(&self, defaults: PackBuildDefaults) {
+        self.workspace.settings().set_pack_build(macdraft_app::PackBuildDefaults {
+            folder: defaults
+                .folder
+                .map(|f| macdraft_app::PackFolder { path: f.path, bookmark: f.bookmark }),
+            author: defaults.author,
+            thumbnails: defaults.thumbnails,
+        });
+    }
+
     /// The last choice for a new map.
     pub fn new_map_defaults(&self) -> NewMapChoice {
         let defaults = self.workspace.settings().new_map();
@@ -1279,6 +1827,7 @@ impl Core {
             templates: templates
                 .map(|t| SizeTemplate { name: t.name, width: t.width, height: t.height })
                 .collect(),
+            map_wizard: defaults.map_wizard,
         }
     }
 
@@ -1298,13 +1847,15 @@ impl Core {
                     height: t.height,
                 })
                 .collect(),
+            map_wizard: choice.map_wizard,
         };
         self.workspace.settings().set_new_map(defaults);
     }
 
     pub fn set_export_defaults(&self, defaults: ExportDefaults) {
-        let ExportDefaults { format, ppi, quality, lossless } = defaults;
-        let defaults = macdraft_app::ExportDefaults { format, ppi, quality, lossless };
+        let ExportDefaults { format, ppi, quality, lossless, universal_vtt } = defaults;
+        let defaults =
+            macdraft_app::ExportDefaults { format, ppi, quality, lossless, universal_vtt };
         self.workspace.settings().set_export(defaults);
     }
 
@@ -1344,11 +1895,79 @@ impl Core {
         Some(file.to_vec())
     }
 
-    /// Tags of objects, optionally of one pack only. Takes a moment with many packs.
+    /// Tags of objects of the book the library uses, optionally of one pack only. Takes a moment
+    /// with many packs.
     pub fn object_tags(&self, pack: Option<String>) -> Vec<ObjectTag> {
-        let Some(library) = self.workspace.library() else { return Vec::new() };
-        let tags = macdraft_core::browse::tags(&library, pack.as_deref()).into_iter();
+        let tags = self.workspace.tag_counts(pack.as_deref()).into_iter();
         tags.map(|(name, count)| ObjectTag { name, count: count as u64 }).collect()
+    }
+
+    /// The book the library uses: the own tags or those of the packs (REQ-039).
+    pub fn tag_book(&self) -> TagBookInfo {
+        TagBookInfo::from(&*self.workspace.tag_book())
+    }
+
+    /// The own tags, if there are any yet.
+    pub fn own_tags(&self) -> Option<TagBookInfo> {
+        self.workspace.own_tags().map(|book| TagBookInfo::from(&*book))
+    }
+
+    pub fn tags_mode(&self) -> TagsMode {
+        self.workspace.settings().tags_mode().into()
+    }
+
+    pub fn set_tags_mode(&self, mode: TagsMode) {
+        self.workspace.settings().set_tags_mode(mode.into());
+    }
+
+    /// The filter of the library, kept in the settings.
+    pub fn tag_filter(&self) -> TagFilter {
+        let filter = self.workspace.settings().tag_filter();
+        TagFilter { set: filter.set, tags: filter.tags }
+    }
+
+    pub fn set_tag_filter(&self, filter: TagFilter) {
+        let filter = macdraft_app::TagFilter { set: filter.set, tags: filter.tags };
+        self.workspace.settings().set_tag_filter(filter);
+    }
+
+    /// What could not be read or written of the own tags.
+    pub fn tag_problems(&self) -> Vec<String> {
+        self.workspace.tag_problems()
+    }
+
+    /// Changes the own tags and writes them. Returns whether they have changed.
+    pub fn change_own_tags(&self, change: TagChange) -> Result<bool, TagsError> {
+        let changed = self.workspace.change_own_tags(|book| match &change {
+            TagChange::AddTag { name } => book.add_tag(name),
+            TagChange::RemoveTag { name } => book.remove_tag(name),
+            TagChange::Tag { tag, texture, on } => book.set_tagged(tag, texture, *on),
+            TagChange::AddSet { name } => book.add_set(name),
+            TagChange::RemoveSet { name } => book.remove_set(name),
+            TagChange::InSet { set, tag, on } => book.set_in_set(set, tag, *on),
+        });
+        changed.map_err(|reason| TagsError::File { reason })
+    }
+
+    /// All objects of the packs that fit a search, for giving them tags.
+    pub fn objects(&self, search: String, pack: Option<String>) -> Arc<TextureChoices> {
+        Arc::new(TextureChoices(self.workspace.objects(&search, pack.as_deref())))
+    }
+
+    /// Makes the tags of the packs the own ones.
+    pub fn copy_pack_tags(&self) -> Result<(), TagsError> {
+        self.workspace.copy_pack_tags().map_err(|reason| TagsError::File { reason })
+    }
+
+    /// Makes the tags of a file the own ones. Returns what could not be used.
+    pub fn import_tags(&self, file: String) -> Result<Vec<String>, TagsError> {
+        let imported = self.workspace.import_tags(Path::new(&file));
+        imported.map_err(|reason| TagsError::File { reason })
+    }
+
+    /// Writes the own tags into a file.
+    pub fn export_tags(&self, file: String) -> Result<(), TagsError> {
+        self.workspace.export_tags(Path::new(&file)).map_err(|reason| TagsError::File { reason })
     }
 
     pub fn favorite_objects(&self) -> Vec<String> {
@@ -1376,6 +1995,18 @@ impl Core {
 
     pub fn set_sidebar(&self, sidebar: Sidebar) {
         self.workspace.settings().set_sidebar(sidebar.into());
+    }
+
+    /// The library tool used last, objects if none or an unknown one (REQ-047).
+    pub fn library_tool(&self) -> ElementKind {
+        let name = self.workspace.settings().library_tool();
+        LIBRARY_TOOLS.iter().find(|(_, n)| *n == name).map_or(ElementKind::Objects, |(k, _)| *k)
+    }
+
+    pub fn set_library_tool(&self, tool: ElementKind) {
+        if let Some((_, name)) = LIBRARY_TOOLS.iter().find(|(kind, _)| *kind == tool) {
+            self.workspace.settings().set_library_tool(name);
+        }
     }
 
     pub fn pack_status(&self) -> PackStatus {
@@ -1493,6 +2124,7 @@ impl MapSession {
             },
             revision: status.revision,
             selection: status.selection,
+            trace: status.trace,
             level: status.level,
             below: status.below,
             composition: status.composition.into(),
@@ -1637,9 +2269,14 @@ impl MapSession {
             Err(ExportError::TooLargeForWebp { highest }) if highest > 0 => {
                 ExportCheck::TooLargeForWebp { highest }
             }
-            Err(ExportError::TooLarge | ExportError::TooLargeForWebp { .. }) => {
-                ExportCheck::TooLarge
+            Err(ExportError::TooLargeForJpeg { highest }) if highest > 0 => {
+                ExportCheck::TooLargeForJpeg { highest }
             }
+            Err(
+                ExportError::TooLarge
+                | ExportError::TooLargeForWebp { .. }
+                | ExportError::TooLargeForJpeg { .. },
+            ) => ExportCheck::TooLarge,
             Err(_) => ExportCheck::InvalidArea,
         }
     }
@@ -1660,6 +2297,7 @@ impl MapSession {
             composition: settings.composition.into(),
             grid: settings.grid,
             options: options(&settings),
+            universal_vtt: settings.universal_vtt,
         };
         let job = self.session.export(request, move || observer.changed())?;
         Some(Arc::new(MapExport { job }))
@@ -1821,6 +2459,7 @@ impl MapSession {
             roofs: chosen.roofs as u64,
             roof_shape: chosen.roof_kind.map(RoofShape::from),
             roof_width: chosen.roof_width,
+            grouped: chosen.grouped,
             portal: chosen.portal.map(|portal| ChosenPortal {
                 texture: portal.texture.map(|texture| texture.path().to_owned()),
                 closed: portal.closed,
@@ -2030,6 +2669,125 @@ impl MapSession {
     /// Returns whether the map has changed.
     pub fn set_material_smooth(&self, on: bool) -> bool {
         self.session.set_material_smooth(on)
+    }
+
+    /// Turns scattering on or off (REQ-037).
+    pub fn set_scattering(&self, on: bool) {
+        self.session.set_scattering(on);
+    }
+
+    /// Chooses an object to scatter alone, or with `add` in addition, or takes it away.
+    pub fn choose_scattered(&self, texture: String, add: bool) {
+        self.session.choose_scattered(TextureRef::new(texture), add);
+    }
+
+    /// Begins a stroke of scattered objects. Returns whether the pointer scatters.
+    pub fn press_scatter(&self, x: f64, y: f64, invert: bool) -> bool {
+        self.session.press_scatter(Vec2::new(x, y), invert)
+    }
+
+    pub fn drag_scatter(&self, x: f64, y: f64, invert: bool) {
+        self.session.drag_scatter(Vec2::new(x, y), invert);
+    }
+
+    /// Puts the stroke into the map as one step. Returns whether the map has changed.
+    pub fn release_scatter(&self) -> bool {
+        self.session.release_scatter()
+    }
+
+    /// Makes a prefab of the chosen elements in a set of macDraft's folder, and makes them one
+    /// group. Returns how many were left out: walls and texts (REQ-038).
+    pub fn make_prefab(&self, set: String, name: String) -> Result<u64, PrefabError> {
+        Ok(self.session.make_prefab(&set, &name)? as u64)
+    }
+
+    /// Hangs a prefab at the pointer, or none.
+    pub fn choose_prefab(&self, file: Option<String>) -> Result<Option<PrefabNotes>, PrefabError> {
+        let notes = self.session.choose_prefab(file.map(PathBuf::from))?;
+        Ok(notes.map(|notes| PrefabNotes {
+            elements: notes.elements as u64,
+            doors: notes.doors as u64,
+            issues: notes.issues,
+        }))
+    }
+
+    /// The file of the prefab at the pointer.
+    pub fn chosen_prefab(&self) -> Option<String> {
+        self.session.chosen_prefab().map(|file| file.to_string_lossy().into_owned())
+    }
+
+    /// Puts the prefab at the pointer into the map as a group of its own. Returns whether the
+    /// map has changed.
+    pub fn place_prefab(&self, x: f64, y: f64, invert: bool) -> bool {
+        self.session.place_prefab(Vec2::new(x, y), invert)
+    }
+
+    /// Takes the chosen elements out of their groups. Returns whether the map has changed.
+    pub fn separate_chosen(&self) -> bool {
+        self.session.separate_chosen()
+    }
+
+    /// The picture over the map to draw after (REQ-040).
+    pub fn trace(&self) -> TraceInfo {
+        let trace = self.session.trace();
+        TraceInfo {
+            file: trace.file,
+            scale: trace.scale,
+            opacity: trace.opacity,
+            visible: trace.visible,
+            is_loading: trace.is_loading,
+            problem: trace.problem,
+        }
+    }
+
+    /// Shows a picture over the map, in its middle. It is read in the background.
+    pub fn set_trace_file(&self, file: String) {
+        self.session.set_trace_file(&file);
+    }
+
+    /// Between 0.1 and 10 map units per pixel of the image.
+    pub fn set_trace_scale(&self, scale: f64) {
+        self.session.set_trace_scale(scale);
+    }
+
+    /// Changes the scale by a factor.
+    pub fn scale_trace(&self, factor: f64) {
+        self.session.scale_trace(factor);
+    }
+
+    /// Between 0.01 and 1.
+    pub fn set_trace_opacity(&self, opacity: f64) {
+        self.session.set_trace_opacity(opacity);
+    }
+
+    pub fn center_trace(&self) {
+        self.session.center_trace();
+    }
+
+    pub fn set_trace_visible(&self, visible: bool) {
+        self.session.set_trace_visible(visible);
+    }
+
+    /// Shows or hides the trace image. Returns whether there is one.
+    pub fn toggle_trace(&self) -> bool {
+        self.session.toggle_trace()
+    }
+
+    pub fn remove_trace(&self) {
+        self.session.remove_trace();
+    }
+
+    /// Takes hold of the trace image at a point of the window. Returns whether it is shown.
+    pub fn grab_trace(&self, x: f64, y: f64) -> bool {
+        self.session.grab_trace(Vec2::new(x, y))
+    }
+
+    pub fn drag_trace(&self, x: f64, y: f64) {
+        self.session.drag_trace(Vec2::new(x, y));
+    }
+
+    pub fn release_trace(&self) {
+        self.session.release_trace();
     }
 
     /// Begins a box of a roof. Returns whether the press was taken; otherwise it may be a point
@@ -2276,7 +3034,7 @@ impl MapSession {
         scope: ObjectScope,
         search: String,
         pack: Option<String>,
-        tag: Option<String>,
+        tags: Option<TagFilter>,
     ) -> Arc<TextureChoices> {
         let scope = match scope {
             ObjectScope::All => macdraft_app::Scope::All,
@@ -2284,8 +3042,10 @@ impl MapSession {
             ObjectScope::Recent => macdraft_app::Scope::Recent,
             ObjectScope::Favorites => macdraft_app::Scope::Favorites,
         };
+        let tags =
+            tags.map(|filter| macdraft_app::TagFilter { set: filter.set, tags: filter.tags });
         let found =
-            self.session.textures(kind.into(), scope, &search, pack.as_deref(), tag.as_deref());
+            self.session.textures(kind.into(), scope, &search, pack.as_deref(), tags.as_ref());
         Arc::new(TextureChoices(found))
     }
 
@@ -2365,6 +3125,15 @@ impl MapSession {
             roof_shape: brush.roof.kind.into(),
             roof_width: brush.roof.width,
             roof_texture: brush.roof.texture.as_ref().map(|t| t.path().to_owned()),
+            scattering: brush.scatter.on,
+            scatter_textures: brush.scatter.textures.iter().map(|t| t.path().to_owned()).collect(),
+            scatter_rotation_from: brush.scatter.rotation.0,
+            scatter_rotation_to: brush.scatter.rotation.1,
+            scatter_scale_from: brush.scatter.scale.0,
+            scatter_scale_to: brush.scatter.scale.1,
+            scatter_spread: brush.scatter.spread,
+            scatter_colors: brush.scatter.colors.iter().map(|c| number_of(*c)).collect(),
+            scatter_under: brush.scatter.under,
         }
     }
 
@@ -2456,6 +3225,16 @@ impl MapSession {
                 width: brush.roof_width,
                 texture: self.session.brush().roof.texture,
             },
+            scatter: ScatterBrush {
+                on: brush.scattering,
+                textures: Vec::new(),
+                rotation: (brush.scatter_rotation_from, brush.scatter_rotation_to),
+                scale: (brush.scatter_scale_from, brush.scatter_scale_to),
+                spread: brush.scatter_spread,
+                colors: brush.scatter_colors.into_iter().map(color_of).collect(),
+                under: brush.scatter_under,
+            },
+            scattered: None,
         });
     }
 
@@ -2528,6 +3307,126 @@ impl MapSession {
         Ok(text.into_bytes())
     }
 
+    /// The grid and the wear of the map (REQ-046).
+    pub fn map_look(&self) -> MapLook {
+        use macdraft_core::edit::Wear;
+        let look = self.session.map_look();
+        MapLook {
+            grid_style: look.grid_style.map(GridStyle::from),
+            grid_color: number_of(look.grid_color),
+            wear: match look.wear {
+                None => WearChoice::Other,
+                Some(None) => WearChoice::None,
+                Some(Some(Wear::Grime)) => WearChoice::Grime,
+                Some(Some(Wear::Dust)) => WearChoice::Dust,
+                Some(Some(Wear::Noise)) => WearChoice::Noise,
+                Some(Some(Wear::Scratched)) => WearChoice::Scratched,
+            },
+        }
+    }
+
+    /// Colours that the map offers for the grid, as AARRGGBB.
+    pub fn grid_palette(&self) -> Vec<u32> {
+        self.session.grid_palette().into_iter().map(number_of).collect()
+    }
+
+    /// Of the shown level, as AARRGGBB.
+    pub fn ambient_light(&self) -> Option<u32> {
+        self.session.ambient_light().map(number_of)
+    }
+
+    /// One step to take back each; they return whether the map has changed.
+    pub fn set_grid_style(&self, style: GridStyle) -> bool {
+        self.session.set_grid_style(style.into())
+    }
+
+    pub fn set_grid_color(&self, color: u32) -> bool {
+        self.session.set_grid_color(color_of(color))
+    }
+
+    /// `Other` changes nothing.
+    pub fn set_building_wear(&self, wear: WearChoice) -> bool {
+        use macdraft_core::edit::Wear;
+        let wear = match wear {
+            WearChoice::None => None,
+            WearChoice::Grime => Some(Wear::Grime),
+            WearChoice::Dust => Some(Wear::Dust),
+            WearChoice::Noise => Some(Wear::Noise),
+            WearChoice::Scratched => Some(Wear::Scratched),
+            WearChoice::Other => return false,
+        };
+        self.session.set_building_wear(wear)
+    }
+
+    /// Of the shown level.
+    pub fn set_ambient_light(&self, color: u32) -> bool {
+        self.session.set_ambient_light(color_of(color))
+    }
+
+    pub fn rename_level(&self, index: u32, label: String) -> bool {
+        self.session.rename_level(index, &label)
+    }
+
+    /// The map with a new level on top, as a copy of `copy_of` or empty. This window keeps showing
+    /// the old map: the new one takes its place as a whole, without steps to take back.
+    pub fn with_new_level(
+        &self,
+        label: String,
+        copy_of: Option<u32>,
+        switch_to: bool,
+    ) -> Result<ChangedLevels, LevelChangeError> {
+        changed_levels(self.session.with_new_level(&label, copy_of, switch_to))
+    }
+
+    pub fn without_level(&self, index: u32) -> Result<ChangedLevels, LevelChangeError> {
+        changed_levels(self.session.without_level(index))
+    }
+
+    /// `order` names the present indices, the new first one first.
+    pub fn with_level_order(&self, order: Vec<u32>) -> Result<ChangedLevels, LevelChangeError> {
+        changed_levels(self.session.with_level_order(&order))
+    }
+
+    /// Replaces the floors, walls of buildings and cave of the shown level with a floor plan of the
+    /// map wizard (REQ-044). One step to take back. Returns whether the map has changed.
+    pub fn generate(
+        &self,
+        design: MapDesign,
+        boundary: u32,
+        complexity: f64,
+        density: f64,
+        tileset: String,
+        wall: Option<String>,
+    ) -> bool {
+        let design = match design {
+            MapDesign::Dungeon => macdraft_core::generate::Design::Dungeon,
+            MapDesign::Cave => macdraft_core::generate::Design::Cave,
+        };
+        let (tileset, wall) = (TextureRef::new(tileset), wall.map(TextureRef::new));
+        self.session.generate(design, boundary, complexity, density, tileset, wall)
+    }
+
+    /// The map with cells added on each side, negative numbers take cells away (REQ-041). This
+    /// window keeps showing the old map: the new one takes its place as a whole.
+    pub fn resized(
+        &self,
+        top: i32,
+        bottom: i32,
+        left: i32,
+        right: i32,
+    ) -> Result<Arc<MapContent>, ResizeError> {
+        let sides = macdraft_core::map::Sides { top, bottom, left, right };
+        let text = self.session.resized(sides).map_err(|error| match error {
+            macdraft_core::map::ResizeError::Size { width, height } => {
+                ResizeError::Size { width, height }
+            }
+            other => ResizeError::Map { reason: other.to_string() },
+        })?;
+        let map = MapFile::from_bytes(text.as_bytes())
+            .map_err(|error| ResizeError::Map { reason: error.to_string() })?;
+        Ok(Arc::new(MapContent { map: Arc::new(map) }))
+    }
+
     /// The map has another file from now on.
     pub fn set_file(&self, file: String) {
         self.session.set_file(Some(file));
@@ -2541,6 +3440,7 @@ fn options(settings: &ExportSettings) -> ExportOptions {
             ImageFormat::Png => Format::Png,
             ImageFormat::Webp { quality: None } => Format::WebpLossless,
             ImageFormat::Webp { quality: Some(quality) } => Format::Webp(quality),
+            ImageFormat::Jpeg { quality } => Format::Jpeg(quality),
         },
         ppi,
         area: area.into(),

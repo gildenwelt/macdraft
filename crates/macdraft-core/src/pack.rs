@@ -14,9 +14,16 @@ use serde_json::{Map, Value};
 use crate::texture::TextureRef;
 use crate::variant::Color;
 
+mod write;
+
+pub use write::{
+    new_id, thumbnail_place, write_archive, BuildError, Content, PackForm, PackSource, SourceFile,
+    MAX_FILES,
+};
+
 pub const EXTENSION: &str = "dungeondraft_pack";
 
-const ROOT: &str = "res://packs/";
+pub const ROOT: &str = "res://packs/";
 const HEADER_SIZE: u64 = 88;
 /// Path length, shortest path, offset, size and checksum.
 const MIN_ENTRY_SIZE: u64 = 36;
@@ -446,7 +453,7 @@ fn parse_object(
 }
 
 /// Several packs have commas before a closing bracket, which the original accepts (DEC-032).
-fn without_trailing_commas(json: &[u8]) -> Vec<u8> {
+pub(crate) fn without_trailing_commas(json: &[u8]) -> Vec<u8> {
     let mut result = Vec::with_capacity(json.len());
     let (mut is_text, mut is_escaped) = (false, false);
     for (at, &byte) in json.iter().enumerate() {

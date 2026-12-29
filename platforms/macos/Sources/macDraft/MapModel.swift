@@ -1,11 +1,46 @@
 import Foundation
 import MacDraftCore
+import SwiftUI
+
+/// A use of the sidebar, chosen in the toolbar (REQ-047).
+enum Tool: Hashable {
+    /// Show and change what is chosen.
+    case selection
+    /// Find elements of a kind and place them on the map.
+    case library(ElementKind)
+
+    /// In the order of the toolbar, with their names and system symbols. The names are tooltips
+    /// and are read out (REQ-020).
+    static let all: [(tool: Tool, name: LocalizedStringKey, symbol: String)] = [
+        (.selection, "Selection", "slider.horizontal.3"),
+        (.library(.objects), "Objects", "cube"),
+        (.library(.paths), "Paths", "point.topleft.down.to.point.bottomright.curvepath"),
+        (.library(.walls), "Walls", "square.split.bottomrightquarter"),
+        (.library(.portals), "Doors", "door.left.hand.open"),
+        (.library(.terrain), "Terrain", "mountain.2"),
+        (.library(.lights), "Lights", "lightbulb"),
+        (.library(.texts), "Texts", "textformat"),
+        (.library(.buildings), "Buildings", "building.2"),
+        (.library(.caves), "Caves", "circle.dashed"),
+        (.library(.water), "Water", "drop"),
+        (.library(.materials), "Materials", "paintbrush"),
+        (.library(.patterns), "Patterns", "square.grid.3x3"),
+        (.library(.roofs), "Roofs", "house"),
+        (.library(.prefabs), "Prefabs", "square.on.square.dashed"),
+        (.library(.trace), "Trace Image", "photo.on.rectangle"),
+    ]
+
+    static func name(of tool: Tool) -> LocalizedStringKey {
+        all.first { $0.tool == tool }?.name ?? ""
+    }
+}
 
 /// One open map. All logic is in the Rust code, this only makes it observable.
 @MainActor
 final class MapModel: ObservableObject {
     let session: MapSession
-    let info: MapInfo
+    /// Names of levels change with the map (REQ-046).
+    @Published private(set) var info: MapInfo
     @Published private(set) var status: SessionStatus
     /// The chosen objects, paths and walls (REQ-018, REQ-022).
     @Published private(set) var selection: ChosenElements
@@ -15,6 +50,8 @@ final class MapModel: ObservableObject {
     @Published private(set) var terrain: TerrainInfo?
     /// Grows with every change of the map.
     @Published private(set) var edits = 0
+    /// The picture over the map to draw after (REQ-040).
+    @Published private(set) var trace: TraceInfo
     /// Colours that the map offers for objects.
     let palette: [UInt32]
     /// Colours that the map offers for lights (REQ-027).
@@ -37,17 +74,22 @@ final class MapModel: ObservableObject {
             if showsMissing {
                 showsSelection = false
                 showsLibrary = false
+                showsWizard = false
+                showsSettings = false
             } else {
                 cancelReplacing()
             }
         }
     }
-    /// What is chosen, next to the map.
+    /// What is chosen, next to the map: the selection tool (REQ-047).
     @Published var showsSelection = false {
         didSet {
             if showsSelection {
                 showsMissing = false
                 showsLibrary = false
+                showsWizard = false
+                showsSettings = false
+                lastWasSelection = true
             }
             rememberSidebar()
             markLights()
@@ -59,12 +101,91 @@ final class MapModel: ObservableObject {
             if showsLibrary {
                 showsMissing = false
                 showsSelection = false
+                showsWizard = false
+                showsSettings = false
+                lastWasSelection = false
             } else {
                 stopPlacing()
                 stopPainting()
             }
+            if showsLibrary != oldValue {
+                applyLibraryKind()
+            }
             rememberSidebar()
             markLights()
+        }
+    }
+    /// What the library shows: one of the tools of the toolbar (REQ-047).
+    @Published var libraryKind: ElementKind = .objects {
+        didSet {
+            guard libraryKind != oldValue else { return }
+            Timing.mark("switch to \(libraryKind)")
+            stopPlacing()
+            stopPainting()
+            applyLibraryKind()
+            PackLibrary.shared.core.setLibraryTool(tool: libraryKind)
+        }
+    }
+    /// Which tool the sidebar shows when it is shown again.
+    private var lastWasSelection = false
+
+    /// The tool whose content the sidebar shows; none while it is closed or shows something else.
+    var tool: Tool? {
+        showsSelection ? .selection : showsLibrary ? .library(libraryKind) : nil
+    }
+
+    /// Shows the sidebar with a tool.
+    func choose(_ tool: Tool) {
+        switch tool {
+        case .selection:
+            showsSelection = true
+        case .library(let kind):
+            libraryKind = kind
+            showsLibrary = true
+        }
+    }
+
+    /// The toolbar button: shows the sidebar with the tool used last, or hides whatever it shows.
+    var showsSidebar: Bool {
+        get { showsInspector }
+        set {
+            if newValue {
+                choose(lastWasSelection ? .selection : .library(libraryKind))
+            } else {
+                showsInspector = false
+            }
+        }
+    }
+
+    /// Lights are lit while they are placed, a click writes while texts are chosen, and only
+    /// elements of the kind of the library are chosen (REQ-028, REQ-030).
+    private func applyLibraryKind() {
+        let kind: ElementKind? = showsLibrary ? libraryKind : nil
+        forceLighting(kind == .lights)
+        isWriting = kind == .texts
+        setFocus(kind)
+    }
+
+    /// The map wizard next to the map (REQ-044).
+    @Published var showsWizard = false {
+        didSet {
+            if showsWizard {
+                showsMissing = false
+                showsSelection = false
+                showsLibrary = false
+                showsSettings = false
+            }
+        }
+    }
+    /// Settings of the map and its levels next to the map (REQ-046).
+    @Published var showsSettings = false {
+        didSet {
+            if showsSettings {
+                showsMissing = false
+                showsSelection = false
+                showsLibrary = false
+                showsWizard = false
+            }
         }
     }
     /// Texts are chosen in the library: a click on the map writes one (REQ-028).
@@ -106,6 +227,7 @@ final class MapModel: ObservableObject {
         materialSmooth = session.materialSmooth()
         palette = session.palette()
         lightPalette = session.lightPalette()
+        trace = session.trace()
         let (info, status) = (session.info(), session.status())
         self.info = info
         self.status = status
@@ -113,12 +235,16 @@ final class MapModel: ObservableObject {
         relay.action = { [weak self] in
             self?.refresh()
         }
-        // The map opens with the list next to it that was used last.
+        // The map opens with the tool next to it that was used last.
+        libraryKind = PackLibrary.shared.core.libraryTool()
         switch PackLibrary.shared.core.sidebar() {
         case .library: showsLibrary = true
-        case .selection: showsSelection = true
+        case .selection:
+            showsSelection = true
+            lastWasSelection = true
         case .none: break
         }
+        applyLibraryKind()
         markLights()
     }
 
@@ -161,6 +287,10 @@ final class MapModel: ObservableObject {
         let before = status
         status = Timing.measure("  status", least: 5) { session.status() }
         if status.revision != before.revision {
+            let fresh = session.info()
+            if fresh != info {
+                info = fresh
+            }
             missing = Timing.measure("  missing", least: 5) { session.missing() }
             replaced = Timing.measure("  replaced", least: 5) { session.replaced() }
         }
@@ -172,6 +302,14 @@ final class MapModel: ObservableObject {
             materialSmooth = Timing.measure("  materialSmooth", least: 5) {
                 session.materialSmooth()
             }
+        }
+        if status.trace != before.trace {
+            trace = session.trace()
+        }
+        // Escape takes the prefab away without a new selection.
+        let prefab = session.chosenPrefab()
+        if prefab != self.prefab {
+            self.prefab = prefab
         }
         if status.selection != before.selection {
             selection = Timing.measure("  chosen", least: 5) { session.chosen() }
@@ -244,6 +382,51 @@ final class MapModel: ObservableObject {
     /// The shading of the roofs of the shown level (REQ-036).
     @Published private(set) var roofLook: RoofLook?
 
+    /// Turns scattering of objects on or off (REQ-037).
+    func setScattering(_ on: Bool) {
+        session.setScattering(on: on)
+        refresh()
+    }
+
+    /// Chooses an object to scatter, alone or with `add` in addition; `add` takes a chosen one
+    /// away.
+    func chooseScattered(_ texture: String, add: Bool) {
+        session.chooseScattered(texture: texture, add: add)
+        refresh()
+    }
+
+    /// The file of the prefab at the pointer, and what is known of it (REQ-038).
+    @Published private(set) var prefab: String?
+    @Published private(set) var prefabNotes: PrefabNotes?
+    /// Why the chosen prefab cannot be placed.
+    @Published private(set) var prefabProblem: String?
+
+    /// Hangs a prefab at the pointer, or none.
+    func choosePrefab(_ file: String?) {
+        guard !isChoosing else { return }
+        do {
+            prefabNotes = try session.choosePrefab(file: file)
+            prefabProblem = nil
+        } catch {
+            prefabNotes = nil
+            prefabProblem = prefabMessage(error)
+        }
+        refresh()
+        if file != nil {
+            focusMap?()
+        }
+    }
+
+    /// Makes a prefab of the chosen elements. Returns how many were left out.
+    func makePrefab(set: String, name: String) throws -> UInt64 {
+        let leftOut = try session.makePrefab(set: set, name: name)
+        document?.registerChange()
+        edits += 1
+        refresh()
+        PrefabLibrary.shared.reload()
+        return leftOut
+    }
+
     /// Chooses the style of new roofs (REQ-036).
     func setRoofTexture(_ texture: String?) {
         session.setRoofTexture(texture: texture)
@@ -303,12 +486,14 @@ final class MapModel: ObservableObject {
     }
 
     var showsInspector: Bool {
-        get { showsMissing || showsSelection || showsLibrary }
+        get { showsMissing || showsSelection || showsLibrary || showsWizard || showsSettings }
         set {
             if !newValue {
                 showsMissing = false
                 showsSelection = false
                 showsLibrary = false
+                showsWizard = false
+                showsSettings = false
             }
         }
     }
@@ -344,6 +529,49 @@ final class MapModel: ObservableObject {
     }
 
     /// Opens the export dialog with what the window shows.
+    /// The sheet for changing the size of the map (REQ-041).
+    @Published var showsResize = false
+
+    /// Gives the map another size. The window then shows the new map. Returns why not, if not.
+    func resize(top: Int, bottom: Int, left: Int, right: Int) -> String? {
+        let content: MapContent
+        do {
+            content = try session.resized(
+                top: Int32(top), bottom: Int32(bottom), left: Int32(left), right: Int32(right))
+        } catch ResizeError.Size(let width, let height) {
+            return String(localized: "The new size \(Int(width)) × \(Int(height)) cells is not possible.")
+        } catch ResizeError.Map(let reason) {
+            return reason
+        } catch {
+            return error.localizedDescription
+        }
+        showsResize = false
+        // The sheet closes first; the window then gets a new model.
+        let document = self.document
+        DispatchQueue.main.async {
+            document?.replaceMap(with: content)
+        }
+        return nil
+    }
+
+    /// Creates, deletes or orders levels; the window then gets the new map (REQ-046). Returns why
+    /// it failed.
+    func changeLevels(_ change: (MapSession) throws -> ChangedLevels) -> String? {
+        let changed: ChangedLevels
+        do {
+            changed = try change(session)
+        } catch LevelChangeError.Failed(let reason) {
+            return reason
+        } catch {
+            return error.localizedDescription
+        }
+        let document = self.document
+        DispatchQueue.main.async {
+            document?.replaceLevels(with: changed)
+        }
+        return nil
+    }
+
     func startExport() {
         guard !isChoosing else { return }
         draft = ExportDraft(info: info, status: status)

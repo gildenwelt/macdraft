@@ -111,7 +111,8 @@ fn map_export() {
     assert_eq!(export("a.png", &["--force", "--no-light"]).0, 1);
     assert_ne!(picture(), lit);
     for (output, more) in [
-        ("b.jpg", [].as_slice()),
+        ("b.gif", [].as_slice()),
+        ("b.jpg", &["--lossless"]),
         ("b.png", &["--level", "7"]),
         ("b.png", &["--crop", "2,0,2,1"]),
         ("b.png", &["--crop", "1,2"]),

@@ -3,4 +3,4 @@ module_name = "MacDraftCore"
 ffi_module_name = "MacDraftFFI"
 generate_immutable_records = true
 # The controls bind to single values of them.
-mutable_records = ["Composition", "ExportDefaults", "MapArea", "Brush", "NewMapChoice"]
+mutable_records = ["Composition", "ExportDefaults", "MapArea", "Brush", "NewMapChoice", "PackForm"]

@@ -25,5 +25,6 @@ webp = { version = "0.3.1", default-features = false }
 wgpu = "31.0.1"
 
 [dev-dependencies]
+walkdir = { workspace = true }
 macdraft-fixtures = { workspace = true }
 serde_json = { workspace = true }

@@ -64,12 +64,15 @@ The manifest lists enabled packs, not used packs: it can be much longer than wha
 
 - `camera_zoom` is units per screen pixel: larger values show more of the map.
 - `trace_image` is `null` or holds `image` (path), `scale`, `opacity`, `position` (D).
-  It is never exported.
+  `image` is a file path of the computer that wrote the map; `position` is the middle of the image in map units, and its size is its pixels times `scale`.
+  The original offers scales from 0.1 to 10 and opacities from 0.01 to 1; a new image starts in the middle of the map with opacity 0.5 (D).
+  It is drawn above the map in the editor and never exported.
+  macDraft reads it but does not write it ([DEC-049](../decisions/049-trace-image-in-the-settings.md)).
 - `color_palettes` holds lists of colours: `object_custom_colors`, `scatter_custom_colors`, `light_colors`, `grid_colors`, `deep_water_colors`, `shallow_water_colors`, `cave_ground_colors`, `cave_wall_colors`.
 - `object_tags_memory` and `scatter_tags_memory` hold `set` and `tags`.
 - The library memories hold `mode`, `scroll`, `selected`, `search_strictness`.
 
-macDraft uses only `current_level` and the camera, and preserves the rest.
+macDraft uses only `current_level`, the camera, the two palettes and `trace_image`, and preserves the rest.
 
 ## 3. `world`
 
@@ -84,9 +87,27 @@ macDraft uses only `current_level` and the camera, and preserves the rest.
 | `building_wear` | C | built-in wear | Texture multiplied onto floors, walls and caves; `null` means none |
 | `wall_shadow` | C | `true` | Shadow default for new walls; cave walls never have a shadow |
 | `object_shadow` | C | `true` | Shadow default for new objects |
-| `trace_image_visible` | C | `true` | Editor only |
+| `trace_image_visible` | C | `true` | Whether the trace image is shown; editor only |
 | `embedded` | C | empty | Embedded images by name |
 | `levels` | C | – | Levels by index `"0"`, `"1"`, …; index 0 is the topmost list entry |
+
+How the original changes the size of a map (D):
+
+- It adds cells at the top, bottom, left and right, or takes them away; width and height stay between 8 and 128 cells.
+- Every element moves by the cells added on the left and at the top, times 256 units, and is kept even outside of the map.
+- Floor cells and their colours, terrain weights and the bitmaps of caves and materials are copied into grids of the new size at that shift; what lies outside is lost, new terrain samples belong to the first slot.
+- Afterwards its undo history is empty.
+
+How the original changes settings and levels (D):
+
+- The grid textures are `res://textures/grid/dashes.png`, `dotted_line.png`, `narrow_line.png` and `thick_line.png`, offered as Dashes, Dotted, Narrow Line and Thick Line.
+- The wear textures are `res://textures/wear/grime.png`, `dust.png`, `noise.png` and `scratched.png`, or none.
+- A new level is inserted first in the list, so it gets index 0 and every other level moves down by one; the level shown before stays the current one.
+  It is empty as in a new map, or a copy of a level whose elements all get new ids, with the references to walls following them.
+- Deleting a level is not possible for the last one; the current level is then the one above, or the next one if the first was deleted.
+  Afterwards its undo history is empty.
+- Levels are reordered by dragging; the current level stays the same level.
+- How macDraft does this is described in [DEC-055](../decisions/055-level-changes-rebuild-the-map.md).
 
 An `embedded` entry (D) has `width`, `height`, `format` (`raw` = RGBA8 pixels, `png`; default `raw`) and `data` (Base64).
 Elements refer to it as `embedded://<name>`.
@@ -131,7 +152,7 @@ Default user layers: -400 Below Ground, -100 Below Water, 100 to 400 User Layer 
 | Field | Meaning |
 |---|---|
 | `node_id` | Hex id, unique in the map; missing or duplicate: assign a new one |
-| `prefab_id` | Optional; groups elements placed as one prefab |
+| `prefab_id` | Optional hex id; groups elements placed as one prefab, see section 10 |
 | `locked` | Optional bool; protects against editing |
 
 List order is drawing order within a layer: later entries are on top.
@@ -425,3 +446,21 @@ What the original writes into a new map, as macDraft writes it too ([REQ-026](..
 - `tiles` has `-1` in every cell, `ffffffff` as every colour and an empty `lookup` (D).
 - `cave` has empty `bitmap` and `entrance_bitmap`, ground and wall colour `ff7f7e71` and `res://textures/caves/colorable/floor.png` (C).
 - `terrain` is enabled with four slots, `res://textures/terrain/terrain_dirt.png`, `…_gravel.png`, `…_sand.png` and `…_snow.png`, and every sample belongs to slot 1 (D).
+
+## 10. Prefab files (`.dungeondraft_prefab`) (D)
+
+A prefab keeps chosen elements in a file of its own, outside of any map.
+The original keeps it as `prefabs/<set>/<name>.dungeondraft_prefab` in its user folder; a set is a folder, and a name is unique within its set.
+
+The file is a JSON object with up to six lists, each only if it is not empty, in this order: `objects`, `pattern_shapes`, `portals` (free-standing doors), `pathways`, `lights`, `roofs`.
+Each entry has the fields of the element in a map (sections 5.2, 5.4, 5.9 to 5.12), without `node_id`, at its position on the map it was made from.
+The original writes it with tabs; text copied to its clipboard has the same lists and the field `dungeondraft_clipboard`.
+Walls and texts cannot be part of a prefab.
+
+When a prefab is placed, all its elements get new ids and one new `prefab_id`, and the middle of the box around them lies at the pointer, snapped to the grid if snapping is on.
+In the map, elements with the same `prefab_id` form a group: choosing one chooses all of them, and they are moved together.
+Separating them removes their `prefab_id`.
+The original also groups the elements a prefab was made of, but only until the map is closed; macDraft writes that group into the map ([DEC-047](../decisions/047-made-prefabs-are-groups-in-the-map.md)).
+
+macDraft reads prefab files of at most 16 MiB with at most 10,000 elements.
+It cannot place free-standing doors yet; it reports them, and what it cannot read, when the prefab is chosen.

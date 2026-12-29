@@ -124,6 +124,8 @@ pub(crate) struct Inner {
     observer: Observer,
     sessions: Mutex<Vec<Weak<Shared>>>,
     count: AtomicU64,
+    /// Tags of the library (REQ-039).
+    pub(crate) tags: Mutex<crate::tags::Tags>,
 }
 
 #[derive(Clone)]
@@ -148,6 +150,7 @@ impl Workspace {
             observer: Arc::new(observer),
             sessions: Mutex::default(),
             count: AtomicU64::new(0),
+            tags: Mutex::default(),
         });
         let workspace = Self { inner };
         // Opening the device takes a moment, the first window should not wait for it.

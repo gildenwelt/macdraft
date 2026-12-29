@@ -15,8 +15,8 @@ use macdraft_core::texture::TextureRef;
 use macdraft_core::variant::Vec2;
 use macdraft_fixtures::{self as fixtures, texture, PACK};
 use macdraft_render::{
-    export, Area, Composition, ExportError, ExportOptions, Filter, Fonts, Format, Gpu, Images,
-    Marks, Renderer, RendererOptions, Selection, Viewport,
+    decode_picture, export, Area, Composition, ExportError, ExportOptions, Filter, Fonts, Format,
+    Gpu, Images, Marks, Renderer, RendererOptions, Selection, Trace, Viewport,
 };
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -737,6 +737,30 @@ fn image_files() {
         options.format = Format::Webp(90);
         export(renderer, &options, &path, &mut go_on).unwrap();
         assert_eq!(image::image_dimensions(&path).unwrap(), (192, 128));
+
+        // JPEG has a JFIF header, which tabletops look for, and loses little at quality 95.
+        options.format = Format::Jpeg(95);
+        let path = folder.path().join("a.jpg");
+        export(renderer, &options, &path, &mut go_on).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        assert_eq!(bytes[..4], [0xFF, 0xD8, 0xFF, 0xE0]);
+        assert_eq!(&bytes[6..11], b"JFIF\0");
+        assert_eq!(bytes[13..18], [1, 0, 64, 0, 64], "64 dots per inch");
+        let jpeg = image::open(&path).unwrap().to_rgb8();
+        assert_eq!(jpeg.dimensions(), (192, 128));
+        let difference: u64 = jpeg
+            .pixels()
+            .zip(expected.pixels())
+            .flat_map(|(a, b)| {
+                (0..3).map(move |i| {
+                    // Transparent pixels become black.
+                    let wanted = u16::from(b[i]) * u16::from(b[3]) / 255;
+                    u64::from(u16::from(a[i]).abs_diff(wanted))
+                })
+            })
+            .sum();
+        let mean = difference as f64 / (192.0 * 128.0 * 3.0);
+        assert!(mean < 4.0, "mean difference {mean}");
     });
 }
 
@@ -769,6 +793,9 @@ fn impossible_sizes_are_refused() {
     assert_eq!(size(Format::Png, 256, 90).unwrap(), (23040, 256));
     let too_large = size(Format::Webp(90), 256, 90);
     assert!(matches!(too_large, Err(ExportError::TooLargeForWebp { highest: 182 })));
+    assert_eq!(size(Format::Jpeg(90), 256, 90).unwrap(), (23040, 256));
+    let too_large = size(Format::Jpeg(90), 1024, 90);
+    assert!(matches!(too_large, Err(ExportError::TooLargeForJpeg { highest: 728 })));
     assert!(matches!(size(Format::Png, 256, 91), Err(ExportError::Area)));
     assert!(matches!(size(Format::Png, 256, 0), Err(ExportError::Area)));
     assert!(matches!(size(Format::Png, u32::MAX, 90), Err(ExportError::TooLarge)));
@@ -1619,6 +1646,34 @@ fn selected_elements_are_marked() {
         }
         // An export never shows them.
         assert_eq!(whole(renderer), expected);
+    });
+}
+
+#[test]
+fn a_trace_image_is_only_shown_in_windows() {
+    let fixture = Fixture::new();
+    fixture.with(&map("objects", json!([])), false, Default::default(), |renderer, _| {
+        let expected = whole(renderer);
+        let plain = settled(renderer, &WINDOW);
+        let picture = decode_picture(&solid(4, 4, RED)).unwrap();
+        // 4 pixels of 64 units: a square of 256 units, 64 pixels in the window.
+        let trace = Trace {
+            pixels: Arc::new(picture),
+            center: Vec2::new(256.0, 256.0),
+            scale: 64.0,
+            opacity: 0.5,
+        };
+        renderer.set_trace(Some(trace));
+        let image = settled(renderer, &WINDOW);
+        let mixed = image.get_pixel(64, 64);
+        assert!((95..=105).contains(&mixed[0]) && (59..=69).contains(&mixed[1]), "{mixed:?}");
+        for at in [(20, 64), (100, 64), (64, 20), (64, 100)] {
+            assert_eq!(image.get_pixel(at.0, at.1), plain.get_pixel(at.0, at.1), "{at:?}");
+        }
+        // An export never shows it.
+        assert_eq!(whole(renderer), expected);
+        renderer.set_trace(None);
+        assert_eq!(settled(renderer, &WINDOW), plain);
     });
 }
 

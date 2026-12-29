@@ -4,11 +4,12 @@
 It serves tests, comparisons and the processing of whole collections.
 
 ```
-macdraft map export <map> --packs <folder> -o <image.png|image.webp>
+macdraft map export <map> --packs <folder> -o <image.png|image.jpg|image.webp>
     [--level N] [--ppi 256] [--crop X,Y,W,H] [--grid] [--quality 90 | --lossless] [--force]
     [--below N [--brightness 50] [--blur 0] [--opacity 100]] [--filter none|printer|sepia]
     [--no-light] [--no-light-below]
-macdraft map export <map> --packs <folder> --all-levels [--format png|webp] -o <folder>
+macdraft map export <map> --packs <folder> --all-levels [--format png|jpeg|webp] -o <folder>
+macdraft map export <map> --packs <folder> --vtt [--format png|jpeg|webp] -o <map.dd2vtt>
 ```
 
 ## Acceptance criteria
@@ -21,6 +22,8 @@ macdraft map export <map> --packs <folder> --all-levels [--format png|webp] -o <
 - `--no-light` draws the level without lighting, `--no-light-below` does the same for the level below and needs `--below`.
 - `--all-levels` writes one image per level into an existing folder, see [REQ-015](015-export-several-levels.md).
   With `--json` it prints a list.
+- `--vtt` writes Universal VTT files instead of images, see [REQ-042](042-universal-vtt-export.md); `--format` then chooses the image inside, PNG if not given.
+  `--format` is only allowed with `--all-levels` or `--vtt`.
 - `--replace <missing>=<texture>` draws another texture instead of a missing one, see [REQ-017](017-replace-missing-textures.md).
   Both are complete `res://` paths, and the option can be repeated.
   It is an error if the first is not missing or the second does not exist.

@@ -221,6 +221,19 @@ impl Editor<'_> {
         self.rebuild(library, Reshaped { outlines, touched, newest }, style)
     }
 
+    /// Replaces all floors and generated walls of the level by `outlines`, as the map wizard does
+    /// (REQ-044). Every new wall gets the look of the style.
+    pub(super) fn replace_buildings(
+        &self,
+        library: &Library,
+        outlines: Vec<Vec<Vec2>>,
+        style: &BuildingStyle,
+    ) -> Edit {
+        let (width, height) = (f64::from(self.map.world.width), f64::from(self.map.world.height));
+        let touched = (Vec2::new(0.0, 0.0), Vec2::new(width, height) * FLOOR_CELL);
+        self.rebuild(library, Reshaped { outlines, touched, newest: None }, style)
+    }
+
     /// Moves a corner of an outline, or adds one on an edge and moves it.
     pub fn move_corner(
         &self,
@@ -888,6 +901,11 @@ pub(super) fn bounds(points: &[Vec2]) -> Option<(Vec2, Vec2)> {
 
 /// Joins a shape with outlines, or cuts it out of them. Areas run clockwise on the screen, holes
 /// the other way round.
+/// The outlines of shapes joined together. Nothing if they cannot be joined.
+pub(super) fn joined(shapes: &[Vec<Vec2>]) -> Option<Vec<Vec<Vec2>>> {
+    shapes.iter().try_fold(Vec::new(), |outlines, shape| overlay(&outlines, shape, false))
+}
+
 fn overlay(outlines: &[Vec<Vec2>], shape: &[Vec2], subtract: bool) -> Option<Vec<Vec<Vec2>>> {
     let point = |p: &Vec2| IntPoint::new(p.x as i32, p.y as i32);
     let subject: Vec<Vec<IntPoint>> = outlines

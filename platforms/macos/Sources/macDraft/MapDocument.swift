@@ -140,6 +140,26 @@ final class MapDocument: NSDocument {
     // MARK: Menu
 
     @objc func exportImage(_ sender: Any?) { model?.startExport() }
+    @objc func changeMapSize(_ sender: Any?) { model?.showsResize = true }
+    @objc func showMapWizard(_ sender: Any?) { model?.showsWizard = true }
+    @objc func showMapSettings(_ sender: Any?) { model?.showsSettings = true }
+
+    /// Levels were created, deleted or ordered anew (REQ-046): the new map takes the place of the
+    /// old one, on the level it names, with the settings still open.
+    func replaceLevels(with changed: ChangedLevels) {
+        replaceMap(with: changed.content)
+        model?.session.selectLevel(index: changed.level)
+        model?.showsSettings = true
+    }
+
+    /// The map with another size takes the place of the old one as a whole (REQ-041). As in the
+    /// original, the steps before cannot be taken back; Revert to Saved still can.
+    func replaceMap(with content: MapContent) {
+        self.content = content
+        undoManager?.removeAllActions()
+        showMap()
+        updateChangeCount(.changeDone)
+    }
     @objc func duplicateObjects(_ sender: Any?) { model?.edit { $0.duplicateChosen() } }
     @objc func mirrorObjects(_ sender: Any?) {
         if model?.isPlacing == true {
@@ -151,9 +171,9 @@ final class MapDocument: NSDocument {
     @objc func turnAround(_ sender: Any?) { model?.turnPortalAround() }
     @objc func bringToFront(_ sender: Any?) { model?.edit { $0.bringToFront() } }
     @objc func sendToBack(_ sender: Any?) { model?.edit { $0.sendToBack() } }
-    @objc func toggleLibrary(_ sender: Any?) { model?.showsLibrary.toggle() }
+    @objc func toggleToolSidebar(_ sender: Any?) { model?.showsSidebar.toggle() }
     @objc func toggleSnapping(_ sender: Any?) { PackLibrary.shared.snaps.toggle() }
-    @objc func toggleSelection(_ sender: Any?) { model?.showsSelection.toggle() }
+    @objc func chooseSelectionTool(_ sender: Any?) { model?.choose(.selection) }
     @objc func zoomIn(_ sender: Any?) { model?.session.zoomBy(factor: 1.25) }
     @objc func zoomOut(_ sender: Any?) { model?.session.zoomBy(factor: 0.8) }
     @objc func actualSize(_ sender: Any?) { model?.session.actualSize() }
@@ -161,6 +181,7 @@ final class MapDocument: NSDocument {
     @objc func toggleGrid(_ sender: Any?) { model?.grid.toggle() }
     @objc func toggleLight(_ sender: Any?) { model?.light.toggle() }
     @objc func toggleBelow(_ sender: Any?) { model?.showsBelow.toggle() }
+    @objc func toggleTrace(_ sender: Any?) { _ = model?.session.toggleTrace() }
     @objc func levelAbove(_ sender: Any?) { model?.session.stepLevel(by: -1) }
     @objc func levelBelow(_ sender: Any?) { model?.session.stepLevel(by: 1) }
     @objc func togglePerformance(_ sender: Any?) { model?.showsPerformance.toggle() }
@@ -178,13 +199,14 @@ final class MapDocument: NSDocument {
         case #selector(duplicateObjects(_:)),
             #selector(bringToFront(_:)), #selector(sendToBack(_:)):
             return model.canEdit
-        case #selector(exportImage(_:)):
+        case #selector(exportImage(_:)), #selector(changeMapSize(_:)), #selector(showMapWizard(_:)),
+            #selector(showMapSettings(_:)):
             return !model.isChoosing
-        case #selector(toggleLibrary(_:)):
-            mark(model.showsLibrary)
+        case #selector(toggleToolSidebar(_:)):
+            mark(model.showsSidebar)
         case #selector(toggleSnapping(_:)):
             mark(PackLibrary.shared.snaps)
-        case #selector(toggleSelection(_:)):
+        case #selector(chooseSelectionTool(_:)):
             mark(model.showsSelection)
         case #selector(toggleGrid(_:)):
             mark(model.grid)
@@ -193,6 +215,9 @@ final class MapDocument: NSDocument {
         case #selector(toggleBelow(_:)):
             mark(model.showsBelow)
             return model.info.levels.count > 1
+        case #selector(toggleTrace(_:)):
+            mark(model.trace.file != nil && model.trace.visible)
+            return model.trace.file != nil
         case #selector(togglePerformance(_:)):
             mark(model.showsPerformance)
         default:

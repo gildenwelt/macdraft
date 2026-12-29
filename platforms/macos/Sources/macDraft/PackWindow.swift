@@ -59,6 +59,12 @@ struct PackWindow: View {
                 Button("Folders", systemImage: "folder") { AppWindows.showSettings() }
                     .help("Choose the folders with packs")
             }
+            ToolbarItem {
+                Button("Create Pack", systemImage: "shippingbox.and.arrow.backward") {
+                    AppWindows.showPackBuilder()
+                }
+                .help("Build a pack from a folder of raw assets")
+            }
         }
     }
 

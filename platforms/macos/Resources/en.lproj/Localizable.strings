@@ -165,7 +165,6 @@
 "Mirror" = "Mirror";
 "Bring to Front" = "Bring to Front";
 "Send to Back" = "Send to Back";
-"Show Selection" = "Show Selection";
 "View" = "View";
 "Enter Full Screen" = "Enter Full Screen";
 "Window" = "Window";
@@ -202,12 +201,8 @@
 "Color" = "Color";
 "Click to place. Control and the mouse wheel change the size, Option and the wheel the angle." = "Click to place. Control and the mouse wheel change the size, Option and the wheel the angle.";
 "Stop Placing" = "Stop Placing";
-"Library" = "Library";
-"Find objects, paths and walls and place them on the map" = "Find objects, paths and walls and place them on the map";
-"Show and change what is selected" = "Show and change what is selected";
 "Nothing selected" = "Nothing selected";
 "%lld elements selected" = "%lld elements selected";
-"Kind" = "Kind";
 "Objects" = "Objects";
 "Paths" = "Paths";
 "Walls" = "Walls";
@@ -365,3 +360,190 @@
 "Choose a style; each click adds a point of the ridge. Double-click or Return finishes the roof. Delete removes the last point." = "Choose a style; each click adds a point of the ridge. Double-click or Return finishes the roof. Delete removes the last point.";
 "Choose Roofs in the library to change the shading of the level." = "Choose Roofs in the library to change the shading of the level.";
 "Click an object, a path, a wall, a door, a pattern, a roof or the middle of a light on the map, or drag a frame around several." = "Click an object, a path, a wall, a door, a pattern, a roof or the middle of a light on the map, or drag a frame around several.";
+"Place" = "Place";
+"Scatter" = "Scatter";
+"Angle" = "Angle";
+"From" = "From";
+"To" = "To";
+"Spread" = "Spread";
+"Add or Remove a Color" = "Add or Remove a Colour";
+"Clear Colors" = "Clear Colours";
+"%lld objects chosen" = "%lld objects chosen";
+"Click an object to scatter it alone; its plus or Command-click adds or removes one. Hold and drag on the map: the objects of a stroke keep their distance, and a stroke is one step." = "Click an object to scatter it alone; its plus or Command-click adds or removes one. Hold and drag on the map: the objects of a stroke keep their distance, and a stroke is one step.";
+"Scatter Too" = "Scatter Too";
+"Do Not Scatter" = "Do Not Scatter";
+
+/* Prefabs (REQ-038) */
+"%lld free-standing doors of the prefab cannot be placed yet." = "%lld free-standing doors of the prefab cannot be placed yet.";
+"%lld parts of the prefab are not understood; they are kept as they are or left out:" = "%lld parts of the prefab are not understood; they are kept as they are or left out:";
+"%lld prefabs found" = "%lld prefabs found";
+"A prefab of this name exists in the set." = "A prefab of this name exists in the set.";
+"Choose a prefab. A click on an element of a group chooses the whole group; Separate in the inspector takes it apart." = "Choose a prefab. A click on an element of a group chooses the whole group; Separate in the inspector takes it apart.";
+"Choose elements on the map and click Make Prefab in the inspector. Further folders with prefabs can be added in the settings." = "Choose elements on the map and click Make Prefab in the inspector. Further folders with prefabs can be added in the settings.";
+"Click on the map to place the prefab; each copy is a group of its own. Escape stops." = "Click on the map to place the prefab; each copy is a group of its own. Escape stops.";
+"Copies placed in maps stay and can be separated." = "Copies placed in maps stay and can be separated.";
+"Default" = "Default";
+"Deletes the prefab; copies placed in maps stay." = "Deletes the prefab; copies placed in maps stay.";
+"Forget" = "Forget";
+"Forget this prefab forever?" = "Forget this prefab forever?";
+"Forget…" = "Forget…";
+"Further folders with prefabs" = "Further folders with prefabs";
+"Make Prefab" = "Make Prefab";
+"Make Prefab…" = "Make Prefab…";
+"New Set" = "New Set";
+"No Prefabs" = "No Prefabs";
+"Nothing chosen can be part of a prefab: walls and texts cannot." = "Nothing chosen can be part of a prefab: walls and texts cannot.";
+"Only macDraft's own folder" = "Only macDraft's own folder";
+"Prefabs" = "Prefabs";
+"Reload" = "Reload";
+"Separate" = "Separate";
+"Set" = "Set";
+"Takes the chosen elements out of their group." = "Takes the chosen elements out of their group.";
+"The name cannot be used: it must not be empty, begin with a dot or a space, or contain a slash, backslash or colon." = "The name cannot be used: it must not be empty, begin with a dot or a space, or contain a slash, backslash or colon.";
+"There is no folder for prefabs." = "There is no folder for prefabs.";
+"Walls and texts cannot be part of a prefab; they are left out." = "Walls and texts cannot be part of a prefab; they are left out.";
+
+/* Tags (REQ-039) */
+"%lld tags chosen" = "%lld tags chosen";
+"Add" = "Add";
+"Choose a Tag" = "Choose a Tag";
+"Choose a Tag Set" = "Choose a Tag Set";
+"Clear" = "Clear";
+"Copy the tags of the packs?" = "Copy the tags of the packs?";
+"Edit Tags…" = "Edit Tags…";
+"Import…" = "Import…";
+"Its objects are marked; a click on an object gives it the tag or takes it away." = "Its objects are marked; a click on an object gives it the tag or takes it away.";
+"New Tag" = "New Tag";
+"Only Tagged" = "Only Tagged";
+"Own Tags" = "Own Tags";
+"Own tags take the place of those of the packs. A copy keeps the tags you know." = "Own tags take the place of those of the packs. A copy keeps the tags you know.";
+"Showing %lld of %lld objects; search to narrow them down." = "Showing %lld of %lld objects; search to narrow them down.";
+"Start Empty" = "Start Empty";
+"Tag Set" = "Tag Set";
+"Tag Sets" = "Tag Sets";
+"Tags" = "Tags";
+"Tags of the Packs" = "Tags of the Packs";
+"The library shows the objects of all its tags." = "The library shows the objects of all its tags.";
+"The tags of the file take the place of your own tags." = "The tags of the file take the place of your own tags.";
+"The tags of the packs cannot be changed. Choose Own Tags to change a copy of them, which takes their place." = "The tags of the packs cannot be changed. Choose Own Tags to change a copy of them, which takes their place.";
+
+/* Trace image (REQ-040) */
+"Center" = "Center";
+"Choose Image…" = "Choose Image…";
+"Drag the image on the map to move it; Control and the mouse wheel change its size." = "Drag the image on the map to move it; Control and the mouse wheel change its size.";
+"Drag the image on the map to move it; Control and the mouse wheel change its size. T shows or hides it. It is kept with this map in macDraft, never written into the map and never exported." = "Drag the image on the map to move it; Control and the mouse wheel change its size. T shows or hides it. It is kept with this map in macDraft, never written into the map and never exported.";
+"Image" = "Image";
+"Opacity" = "Opacity";
+"Scale" = "Scale";
+"Show Trace Image" = "Show Trace Image";
+"Trace Image" = "Trace Image";
+
+/* Map size (REQ-041) */
+"Bottom" = "Bottom";
+"Cells are added on each side, negative numbers take them away; the map stays between %lld and %lld cells wide and high. Elements move along and are kept even outside of the map, while floors, terrain, caves and materials that are taken away are lost. The change cannot be undone; Revert to Saved brings the saved map back." = "Cells are added on each side, negative numbers take them away; the map stays between %lld and %lld cells wide and high. Elements move along and are kept even outside of the map, while floors, terrain, caves and materials that are taken away are lost. The change cannot be undone; Revert to Saved brings the saved map back.";
+"Change Map Size" = "Change Map Size";
+"Change Map Size…" = "Change Map Size…";
+"Change Size" = "Change Size";
+"Current Size" = "Current Size";
+"Left" = "Left";
+"New Size" = "New Size";
+"Right" = "Right";
+"The new size %lld × %lld cells is not possible." = "The new size %lld × %lld cells is not possible.";
+"Top" = "Top";
+
+/* Universal VTT export (REQ-042) */
+"Choose the folder for the files." = "Choose the folder for the files.";
+"File Type" = "File Type";
+"Files that already exist: %lld" = "Files that already exist: %lld";
+"Image Format" = "Image Format";
+"Not every virtual tabletop reads WebP inside a Universal VTT file." = "Not every virtual tabletop reads WebP inside a Universal VTT file.";
+"The file holds the image together with the walls, doors and lights of the level, for virtual tabletops." = "The file holds the image together with the walls, doors and lights of the level, for virtual tabletops.";
+"Universal VTT (.dd2vtt)" = "Universal VTT (.dd2vtt)";
+
+/* JPEG export (REQ-043) */
+"JPEG" = "JPEG";
+"Too large for JPEG. At most %lld pixels per cell are possible." = "Too large for JPEG. At most %lld pixels per cell are possible.";
+
+/* Map wizard (REQ-044) */
+"Boundary: %lld cells" = "Boundary: %lld cells";
+"Cave" = "Cave";
+"Choose a floor below." = "Choose a floor below.";
+"Complexity" = "Complexity";
+"Density" = "Density";
+"Design" = "Design";
+"Dungeon" = "Dungeon";
+"Finish" = "Finish";
+"Floor" = "Floor";
+"Generate" = "Generate";
+"Generate replaces the floors, the walls of buildings and the cave of the level; everything else stays. Each result can be undone." = "Generate replaces the floors, the walls of buildings and the cave of the level; everything else stays. Each result can be undone.";
+"Map Wizard" = "Map Wizard";
+"Map Wizard…" = "Map Wizard…";
+"Rolls a dungeon or a cave for the new map." = "Rolls a dungeon or a cave for the new map.";
+
+/* Asset packs (REQ-045) */
+"%lld files, %@" = "%lld files, %@";
+"A pack is still being built." = "A pack is still being built.";
+"Allow other mapping software to read the pack" = "Allow other mapping software to read the pack";
+"Build a pack from a folder of raw assets" = "Build a pack from a folder of raw assets";
+"Choose the folder with the raw assets of the pack." = "Choose the folder with the raw assets of the pack.";
+"Continue Building" = "Continue Building";
+"Create Asset Pack" = "Create Asset Pack";
+"Create Asset Pack…" = "Create Asset Pack…";
+"Create Pack" = "Create Pack";
+"Create…" = "Create…";
+"Description" = "Description";
+"Embed Thumbnails" = "Embed Thumbnails";
+"Folder" = "Folder";
+"If you quit now, the pack is not written." = "If you quit now, the pack is not written.";
+"Keywords" = "Keywords";
+"Making thumbnails" = "Making thumbnails";
+"Minimum Redness" = "Minimum Redness";
+"Minimum Saturation" = "Minimum Saturation";
+"Notes" = "Notes";
+"Only the original program shows them; macDraft makes its own." = "Only the original program shows them; macDraft makes its own.";
+"Own Thresholds for Custom Colours" = "Own Thresholds for Custom Colours";
+"Packs in a pack folder appear in the library at once." = "Packs in a pack folder appear in the library at once.";
+"Raw Assets" = "Raw Assets";
+"Redness Tolerance" = "Redness Tolerance";
+"The folder holds textures and data as for the original. macDraft writes only pack.json into it, which keeps the id of the pack." = "The folder holds textures and data as for the original. macDraft writes only pack.json into it, which keeps the id of the pack.";
+"The pack could not be written: %@" = "The pack could not be written: %@";
+"The pack keeps the id of its earlier build, so maps keep finding it." = "The pack keeps the id of its earlier build, so maps keep finding it.";
+"They decide which parts of colourable objects take on a colour." = "They decide which parts of colourable objects take on a colour.";
+"Writing the pack" = "Writing the pack";
+"Written with %lld files" = "Written with %lld files";
+
+/* Menus */
+"Map" = "Map";
+
+/* Map settings and levels (REQ-046) */
+"Add Level…" = "Add Level…";
+"Ambient Light" = "Ambient Light";
+"Copy of" = "Copy of";
+"Dashes" = "Dashes";
+"Delete Level…" = "Delete Level…";
+"Delete the level?" = "Delete the level?";
+"Deleting a level cannot be undone and clears the steps to take back." = "Deleting a level cannot be undone and clears the steps to take back.";
+"Done" = "Done";
+"Dotted" = "Dotted";
+"Dust" = "Dust";
+"Grid Color" = "Grid Color";
+"Grime" = "Grime";
+"Level %@" = "Level %@";
+"Levels" = "Levels";
+"Map Settings…" = "Map Settings…";
+"Narrow Line" = "Narrow Line";
+"New Level" = "New Level";
+"Noise" = "Noise";
+"Other" = "Other";
+"Scratched" = "Scratched";
+"Switch to the new level" = "Switch to the new level";
+"The first level lies on top. Adding, deleting and moving levels clear the steps to take back." = "The first level lies on top. Adding, deleting and moving levels clear the steps to take back.";
+"The light where no light source shines, as it appears with lighting on." = "The light where no light source shines, as it appears with lighting on.";
+"The new level lies on top of the others." = "The new level lies on top of the others.";
+"Thick Line" = "Thick Line";
+"Wear" = "Wear";
+
+/* Tools in the toolbar (REQ-047) */
+"Sidebar" = "Sidebar";
+"Selection Tool" = "Selection Tool";
+"Show or hide the sidebar with the tools" = "Show or hide the sidebar with the tools";

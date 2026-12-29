@@ -4,9 +4,10 @@ use std::sync::Arc;
 
 use macdraft_ffi::{
     back_up_map, Brush, ChangeObserver, ColorFilter, Composition, Core, ElementKind, ExportCheck,
-    ExportDefaults, ExportProgress, ExportSettings, Grip, ImageFormat, LevelFile, LineProperty,
-    MapArea, MapContent, MapSession, MissingOrigin, ObjectScope, ObjectTag, OpenError, PackFolder,
-    SaveError, SessionPhase, WallJoint,
+    ExportDefaults, ExportProgress, ExportSettings, GridStyle, Grip, ImageFormat, LevelFile,
+    LineProperty, MapArea, MapContent, MapSession, MissingOrigin, ObjectScope, ObjectTag,
+    OpenError, PackBuildDefaults, PackBuildError, PackFolder, PackProgress, SaveError,
+    SessionPhase, WallJoint, WearChoice,
 };
 use macdraft_fixtures as fixtures;
 
@@ -61,6 +62,7 @@ fn maps_are_checked_and_exported() {
         format,
         ppi,
         area: MapArea { x: 0, y: 0, width: info.width, height: info.height },
+        universal_vtt: false,
     };
     let file = folder.path().join("map.png");
     let path = file.to_string_lossy().into_owned();
@@ -100,6 +102,12 @@ fn maps_are_checked_and_exported() {
     let ExportCheck::TooLargeForWebp { highest } = check(webp(), 16_000) else { panic!() };
     assert!(matches!(check(webp(), highest), ExportCheck::Possible { .. }));
     assert!(matches!(check(webp(), highest + 1), ExportCheck::TooLargeForWebp { .. }));
+    let jpeg = || ImageFormat::Jpeg { quality: 90 };
+    // Larger than JPEG allows, smaller than any image may be.
+    let ppi = 70_000 / info.width.max(info.height);
+    let ExportCheck::TooLargeForJpeg { highest } = check(jpeg(), ppi) else { panic!() };
+    assert!(matches!(check(jpeg(), highest), ExportCheck::Possible { .. }));
+    assert!(matches!(check(jpeg(), highest + 1), ExportCheck::TooLargeForJpeg { .. }));
     assert!(matches!(check(ImageFormat::Png, 0), ExportCheck::InvalidArea));
 
     let export = start(settings(ImageFormat::Png, 16)).unwrap();
@@ -120,11 +128,77 @@ fn settings_come_back() {
     core.set_preferred_packs([("a".into(), "/packs/a".into())].into());
     let defaults = ExportDefaults { ppi: 70, lossless: true, ..core.export_defaults() };
     core.set_export_defaults(defaults.clone());
+    let pack_build = PackBuildDefaults {
+        folder: folders.first().cloned(),
+        author: "A".into(),
+        thumbnails: false,
+    };
+    core.set_pack_build_defaults(pack_build.clone());
     core.save_settings();
     let core = open();
+    assert_eq!(core.pack_build_defaults(), pack_build);
     assert!(!core.has_new_settings() && core.settings_problems().is_empty());
     assert_eq!((core.pack_folders(), core.export_defaults()), (folders, defaults));
     assert_eq!(core.preferred_packs()["a"], "/packs/a");
+}
+
+#[test]
+fn packs_are_built_from_folders() {
+    let core = Core::new(1 << 30, None, Arc::new(Silent));
+    let folder = tempfile::tempdir().unwrap();
+    let path = |inner: &str| folder.path().join(inner).to_string_lossy().into_owned();
+    std::fs::create_dir_all(folder.path().join("textures/objects")).unwrap();
+    std::fs::write(path("textures/objects/a.png"), b"not really").unwrap();
+    assert!(matches!(core.scan_pack(path("nothing")), Err(PackBuildError::Failed { .. })));
+    let scan = core.scan_pack(path("")).unwrap();
+    assert_eq!((scan.file_count, scan.size, scan.has_id), (1, 10, false));
+    assert!(scan.notes.is_empty(), "{:?}", scan.notes);
+    let mut form = scan.form;
+    form.name = "Mine".into();
+    form.overrides_color = true;
+    form.red_tolerance = 0.07;
+    let job = core.build_pack(
+        path(""),
+        form.clone(),
+        true,
+        path("Mine.dungeondraft_pack"),
+        Arc::new(Silent),
+    );
+    job.wait();
+    let PackProgress::Finished { files, notes, .. } = job.progress() else { panic!() };
+    assert_eq!((files, notes.len()), (3, 1), "the image has no thumbnail");
+    let again = core.scan_pack(path("")).unwrap();
+    assert!(again.has_id);
+    assert_eq!(again.form, form);
+}
+
+#[test]
+fn map_settings_and_levels_change() {
+    let core = Core::new(1 << 30, None, Arc::new(Silent));
+    let map = content(&fixtures::sample_map().to_string()).unwrap();
+    assert_eq!(core.library_tool(), ElementKind::Objects);
+    core.set_library_tool(ElementKind::Roofs);
+    assert_eq!(core.library_tool(), ElementKind::Roofs);
+    let session = MapSession::new(core.clone(), map, None, Arc::new(Silent));
+    let look = session.map_look();
+    assert_eq!((look.grid_style, look.wear), (Some(GridStyle::Dotted), WearChoice::None));
+    assert!(session.set_grid_style(GridStyle::ThickLine));
+    assert!(session.set_building_wear(WearChoice::Dust));
+    assert!(!session.set_building_wear(WearChoice::Other));
+    assert!(session.set_grid_color(0x7fff_0000));
+    assert!(session.set_ambient_light(0xff20_3040));
+    assert_eq!(session.ambient_light(), Some(0xff20_3040));
+    assert!(session.rename_level(0, "Cellar".into()));
+    let look = session.map_look();
+    assert_eq!(look.grid_color, 0x7fff_0000);
+    assert_eq!((look.grid_style, look.wear), (Some(GridStyle::ThickLine), WearChoice::Dust));
+    let changed = session.with_new_level("Attic".into(), Some(0), true).unwrap();
+    assert_eq!(changed.level, 0);
+    let next = MapSession::new(core, changed.content, None, Arc::new(Silent));
+    let labels: Vec<String> = next.info().levels.into_iter().map(|level| level.label).collect();
+    assert_eq!(labels, ["Attic", "Cellar"]);
+    assert!(next.with_level_order(vec![0, 0]).is_err());
+    assert_eq!(next.without_level(0).unwrap().level, 0);
 }
 
 #[test]

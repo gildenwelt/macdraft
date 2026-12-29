@@ -21,9 +21,12 @@ path = "src/main.rs"
 macdraft-core = { workspace = true }
 macdraft-render = { workspace = true }
 clap = { workspace = true }
+# Thumbnails of new packs side by side (REQ-045).
+rayon = "1.12.0"
 serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
+thiserror = { workspace = true }
 
 [dev-dependencies]
 image = { version = "0.25.9", default-features = false, features = ["png"] }

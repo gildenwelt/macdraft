@@ -10,7 +10,10 @@ enum MainMenu {
         let menu = NSMenu()
         let services = NSMenu()
         let window = windowMenu()
-        for submenu in [appMenu(services), fileMenu(), editMenu(), objectMenu(), viewMenu(), window] {
+        let menus = [
+            appMenu(services), fileMenu(), editMenu(), objectMenu(), mapMenu(), viewMenu(), window,
+        ]
+        for submenu in menus {
             let item = NSMenuItem()
             item.submenu = submenu
             menu.addItem(item)
@@ -87,6 +90,31 @@ enum MainMenu {
             ])
     }
 
+    /// Tags, packs and what changes the map as a whole.
+    private static func mapMenu() -> NSMenu {
+        menu(
+            String(localized: "Map"),
+            [
+                item(String(localized: "Tags"), #selector(AppDelegate.showTags(_:))),
+                .separator(),
+                item(
+                    String(localized: "Asset Packs"), #selector(AppDelegate.showPacks(_:)), "p",
+                    [.command, .shift]),
+                item(
+                    String(localized: "Create Asset Pack…"),
+                    #selector(AppDelegate.showPackBuilder(_:))),
+                .separator(),
+                item(
+                    String(localized: "Change Map Size…"),
+                    #selector(MapDocument.changeMapSize(_:))),
+                item(
+                    String(localized: "Map Wizard…"), #selector(MapDocument.showMapWizard(_:))),
+                item(
+                    String(localized: "Map Settings…"),
+                    #selector(MapDocument.showMapSettings(_:))),
+            ])
+    }
+
     /// Delete has no key here, or it would be taken away from text fields. The map knows it.
     private static func editMenu() -> NSMenu {
         menu(
@@ -118,11 +146,11 @@ enum MainMenu {
                 item(String(localized: "Send to Back"), #selector(MapDocument.sendToBack(_:))),
                 .separator(),
                 item(
-                    String(localized: "Library"), #selector(MapDocument.toggleLibrary(_:)),
+                    String(localized: "Sidebar"), #selector(MapDocument.toggleToolSidebar(_:)),
                     "o", []),
                 item(
-                    String(localized: "Show Selection"), #selector(MapDocument.toggleSelection(_:)),
-                    "i"),
+                    String(localized: "Selection Tool"),
+                    #selector(MapDocument.chooseSelectionTool(_:)), "i"),
                 .separator(),
                 item(
                     String(localized: "Snap to Grid"), #selector(MapDocument.toggleSnapping(_:)), "s",
@@ -144,6 +172,9 @@ enum MainMenu {
                 item(
                     String(localized: "Show Level Underneath"),
                     #selector(MapDocument.toggleBelow(_:)), "b", []),
+                item(
+                    String(localized: "Trace Image"), #selector(MapDocument.toggleTrace(_:)), "t",
+                    []),
                 .separator(),
                 item(
                     String(localized: "Level Above"), #selector(MapDocument.levelAbove(_:)),
@@ -168,10 +199,6 @@ enum MainMenu {
             [
                 item(String(localized: "Minimize"), #selector(NSWindow.performMiniaturize(_:)), "m"),
                 item(String(localized: "Zoom"), #selector(NSWindow.performZoom(_:))),
-                .separator(),
-                item(
-                    String(localized: "Asset Packs"), #selector(AppDelegate.showPacks(_:)), "p",
-                    [.command, .shift]),
                 .separator(),
                 item(
                     String(localized: "Bring All to Front"),

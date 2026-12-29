@@ -27,7 +27,9 @@ use crate::cave::Caving;
 use crate::material::Materializing;
 use crate::pattern::Patterning;
 use crate::placing::{find_spot, portal_radius, snapped, Brush, Kind, NEAR_WALL, OPACITY};
+use crate::prefab::PrefabPlacing;
 use crate::roof::{RoofType, Roofing};
+use crate::scatter::Scattering;
 use crate::session::{Session, Shared};
 use crate::terrain::{self, Painting};
 use crate::water::{WaterShape, Watering};
@@ -169,7 +171,7 @@ impl Points {
 #[derive(Default)]
 pub(crate) struct Editing {
     /// Sorted places of the chosen elements of the current level.
-    chosen: Places,
+    pub(crate) chosen: Places,
     /// Shapes of the chosen elements, and the frame around those that can be moved, with its upper
     /// left corner first.
     outlines: Vec<Outline>,
@@ -220,6 +222,10 @@ pub(crate) struct Editing {
     pub(crate) patterning: Patterning,
     /// Roofs being drawn (REQ-036).
     pub(crate) roofing: Roofing,
+    /// Objects being scattered (REQ-037).
+    pub(crate) scattering: Scattering,
+    /// The prefab at the pointer (REQ-038).
+    pub(crate) prefab: Option<PrefabPlacing>,
     undo: Vec<Step>,
     redo: Vec<Step>,
 }
@@ -238,6 +244,8 @@ pub enum Grip {
 pub struct Chosen {
     /// Of every kind.
     pub count: usize,
+    /// Whether one of them belongs to a group, as those of a placed prefab (REQ-038).
+    pub grouped: bool,
     pub paths: usize,
     pub walls: usize,
     pub lights: usize,
@@ -329,8 +337,11 @@ pub(crate) fn keeps(focus: Option<Kind>, list: List) -> bool {
             | Kind::Water
             | Kind::Materials
             | Kind::Patterns
-            | Kind::Roofs,
+            | Kind::Roofs
+            | Kind::Trace,
         ) => false,
+        // Groups are of several kinds.
+        Some(Kind::Prefabs) => true,
     }
 }
 
@@ -354,6 +365,7 @@ impl Editing {
         self.materializing = Materializing::default();
         self.patterning = Patterning::default();
         self.roofing = Roofing::default();
+        self.scattering.stroke.clear();
         // Painting goes on, on another level as well.
         if let Some(painting) = &mut self.painting {
             (painting.pointer, painting.stroke) = (None, None);
@@ -404,6 +416,14 @@ impl Editing {
             self.points.as_ref().and_then(|p| Some((p.place, p.change()?)))
         {
             level.show_changed(place, &change);
+        }
+        if self.brush.as_ref().is_some_and(|brush| brush.scatter.under) {
+            level.objects.splice(0..0, self.scattering.objects());
+        } else {
+            level.objects.extend(self.scattering.objects());
+        }
+        if let (Some(at), Some(prefab)) = (self.pointer, &self.prefab) {
+            prefab.show(level, at);
         }
         level.objects.extend(self.pointer.and_then(|at| self.brush.as_ref()?.ghost(at)));
         level.lights.extend(self.pointer.and_then(|at| self.brush.as_ref()?.ghost_light(at)));
@@ -577,7 +597,7 @@ fn nearest_point(points: &[Vec2], to: Vec2) -> Option<Vec2> {
     points.iter().copied().min_by(|a, b| distance(a).total_cmp(&distance(b)))
 }
 
-fn level(map: &MapFile, index: Option<u32>) -> Option<&Level> {
+pub(crate) fn level(map: &MapFile, index: Option<u32>) -> Option<&Level> {
     map.world.levels.iter().find(|level| Some(level.index) == index)
 }
 
@@ -684,6 +704,13 @@ impl Shared {
 
     fn choose_all_of(&self, mut choice: Choice) {
         let focus = lock(&self.state).editing.focus;
+        // Elements of a group are chosen together (REQ-038).
+        if !choice.places.is_empty() {
+            let (map, _, index) = self.shown_map();
+            if let Some(level) = level(&map, index) {
+                choice.places = pick::with_groups(level, &choice.places);
+            }
+        }
         choice.places.retain(|place| keeps(focus, place.list));
         if !matches!(focus, None | Some(Kind::Portals)) {
             choice.portal = None;
@@ -863,9 +890,12 @@ impl Session {
         let anchor = hit.and_then(position).unwrap_or(start);
         let grab = match hit {
             Some(hit) if extend => {
-                match chosen.binary_search(&hit) {
-                    Ok(at) => _ = chosen.remove(at),
-                    Err(at) => chosen.insert(at, hit),
+                // With its group.
+                let group = pick::with_groups(level, &[hit]);
+                if chosen.binary_search(&hit).is_ok() {
+                    chosen.retain(|place| !group.contains(place));
+                } else {
+                    chosen.extend(group);
                 }
                 None
             }
@@ -1116,8 +1146,10 @@ impl Session {
     /// changing points. Otherwise chooses nothing.
     pub fn cancel_editing(&self) {
         let is_done = self.stop_drag()
+            || self.discard_stroke()
             || self.discard_line()
             || self.stop_placing()
+            || self.stop_prefab()
             || self.forget_building()
             || self.forget_lake()
             || self.forget_pattern()
@@ -1183,6 +1215,9 @@ impl Session {
         }
         if focus != Some(Kind::Roofs) {
             self.stop_roofing();
+        }
+        if focus != Some(Kind::Prefabs) {
+            self.stop_prefab();
         }
         self.follow_blasted();
         self.shared.choose_all_of(choice);
@@ -1296,6 +1331,7 @@ impl Session {
             chosen.position = Some(placement.position * (1.0 / CELL));
             chosen.rotation = Some(placement.rotation.to_degrees());
         }
+        chosen.grouped = pick::has_group(level, places);
         chosen
     }
 

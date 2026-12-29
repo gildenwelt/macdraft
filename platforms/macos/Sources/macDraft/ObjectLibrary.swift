@@ -10,7 +10,7 @@ import SwiftUI
 struct ObjectLibrary: View {
     @ObservedObject var model: MapModel
 
-    @State private var kind = ElementKind.objects
+    private var kind: ElementKind { model.libraryKind }
 
     init(model: MapModel) {
         self.model = model
@@ -18,7 +18,10 @@ struct ObjectLibrary: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            kindPicker.padding([.horizontal, .top], 12)
+            Text(Tool.name(of: .library(kind)))
+                .font(.headline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding([.horizontal, .top], 12)
             if kind == .texts {
                 Spacer()
                 ContentUnavailableView(
@@ -36,6 +39,12 @@ struct ObjectLibrary: View {
                         "Paint water with the brush or draw it with a shape. Click a lake to choose it and change its look."
                     ))
                 Spacer()
+            } else if kind == .prefabs {
+                // Prefabs are files of their own, not textures (REQ-038).
+                PrefabList(model: model)
+            } else if kind == .trace {
+                // A picture from anywhere, not part of the map (REQ-040).
+                TraceControls(model: model)
             } else {
                 TextureBrowser(model: model, kind: kind) {
                     if kind == .portals {
@@ -64,65 +73,9 @@ struct ObjectLibrary: View {
                     }
                 }
             }
-            Divider()
-            BrushControls(model: model, kind: model.isPlacing ? model.brush.kind : kind)
-        }
-        .onChange(of: kind) {
-            Timing.mark("switch to \(kind)")
-            Timing.measure("  stopPlacing") { model.stopPlacing() }
-            Timing.measure("  stopPainting") { model.stopPainting() }
-            Timing.measure("  forceLighting") { model.forceLighting(kind == .lights) }
-            model.isWriting = kind == .texts
-            Timing.measure("  setFocus") { model.setFocus(kind) }
-            Timing.mark("switch handled")
-        }
-        .onAppear {
-            model.forceLighting(kind == .lights)
-            model.isWriting = kind == .texts
-            model.setFocus(kind)
-        }
-        .onDisappear {
-            model.forceLighting(false)
-            model.isWriting = false
-            model.setFocus(nil)
-        }
-    }
-
-    /// The kinds with their names and system symbols. The names are tooltips and are read out
-    /// (REQ-020).
-    private static let kinds: [(kind: ElementKind, name: LocalizedStringKey, symbol: String)] = [
-        (.objects, "Objects", "cube"),
-        (.paths, "Paths", "point.topleft.down.to.point.bottomright.curvepath"),
-        (.walls, "Walls", "square.split.bottomrightquarter"),
-        (.portals, "Doors", "door.left.hand.open"),
-        (.terrain, "Terrain", "mountain.2"),
-        (.lights, "Lights", "lightbulb"),
-        (.texts, "Texts", "textformat"),
-        (.buildings, "Buildings", "building.2"),
-        (.caves, "Caves", "circle.dashed"),
-        (.water, "Water", "drop"),
-        (.materials, "Materials", "paintbrush"),
-        (.patterns, "Patterns", "square.grid.3x3"),
-        (.roofs, "Roofs", "house"),
-    ]
-
-    /// Symbols only, so that every kind fits the sidebar; the shown kind is named below.
-    private var kindPicker: some View {
-        VStack(spacing: 4) {
-            Picker("Kind", selection: $kind) {
-                ForEach(Self.kinds, id: \.kind) { entry in
-                    Label(entry.name, systemImage: entry.symbol)
-                        .labelStyle(.iconOnly)
-                        .help(entry.name)
-                        .tag(entry.kind)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            if let entry = Self.kinds.first(where: { $0.kind == kind }) {
-                Text(entry.name)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            if kind != .trace {
+                Divider()
+                BrushControls(model: model, kind: model.isPlacing ? model.brush.kind : kind)
             }
         }
     }
@@ -203,6 +156,9 @@ private struct ObjectTile: View {
         kind == .materials && model.usedMaterials.contains(choice.path)
     }
 
+    /// Objects are scattered (REQ-037).
+    private var scatters: Bool { kind == .objects && model.brush.scattering && !forFloors }
+
     /// Terrain: the texture of the slot being painted.
     private var isChosen: Bool {
         if forFloors {
@@ -216,6 +172,9 @@ private struct ObjectTile: View {
         }
         if kind == .roofs {
             return choice.path == model.brush.roofTexture
+        }
+        if kind == .objects && model.brush.scattering {
+            return model.brush.scatterTextures.contains(choice.path)
         }
         guard kind == .terrain else { return choice.path == model.brush.texture }
         guard let terrain = model.terrain, let slot = terrain.painting.map(Int.init) else {
@@ -240,6 +199,9 @@ private struct ObjectTile: View {
             } else if kind == .roofs {
                 // Roofs are drawn with the chosen style (REQ-036).
                 model.setRoofTexture(choice.path)
+            } else if kind == .objects && model.brush.scattering {
+                // A click scatters this object alone (REQ-037).
+                model.chooseScattered(choice.path, add: false)
             } else if kind == .terrain {
                 let path = choice.path
                 model.edit { $0.paintWith(texture: path) }
@@ -262,61 +224,31 @@ private struct ObjectTile: View {
             .padding(4)
             .opacity(isFavorite || isHovered ? 1 : 0)
         }
+        .overlay(alignment: .topLeading) {
+            if scatters {
+                // Adds the object to those scattered, or takes it away (REQ-037).
+                Button(
+                    isChosen ? "Do Not Scatter" : "Scatter Too",
+                    systemImage: isChosen ? "checkmark.circle.fill" : "plus.circle"
+                ) {
+                    model.chooseScattered(choice.path, add: true)
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .foregroundStyle(isChosen ? Color.accentColor : Color.secondary)
+                .padding(4)
+            }
+        }
+        .overlay {
+            if scatters {
+                let (model, path) = (model, choice.path)
+                CommandClick { model.chooseScattered(path, add: true) }
+            }
+        }
         .onHover { isHovered = $0 }
         .contextMenu {
             Button(isFavorite ? "Remove from Favorites" : "Add to Favorites") {
                 library.setFavorite(choice.path, !isFavorite)
-            }
-        }
-    }
-}
-
-/// There are too many tags for a menu.
-@MainActor
-struct TagList: View {
-    let pack: String?
-    @Binding var tag: String?
-
-    @State private var search = ""
-    @State private var tags: [ObjectTag]?
-    @Environment(\.dismiss) private var dismiss
-
-    private var fitting: [ObjectTag] {
-        let tags = tags ?? []
-        return search.isEmpty
-            ? tags : tags.filter { $0.name.localizedCaseInsensitiveContains(search) }
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            TextField("Search Tags", text: $search)
-                .textFieldStyle(.roundedBorder)
-                .padding(8)
-            if tags == nil {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List(fitting, id: \.name) { entry in
-                    Button {
-                        tag = entry.name
-                        dismiss()
-                    } label: {
-                        HStack {
-                            Text(verbatim: entry.name)
-                            Spacer()
-                            Text(verbatim: "\(entry.count)").foregroundStyle(.secondary)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-        .frame(width: 280, height: 360)
-        .task(id: pack) {
-            let (core, id) = (PackLibrary.shared.core, pack)
-            let found = await Task.detached { core.objectTags(pack: id) }.value
-            if !Task.isCancelled {
-                tags = found
             }
         }
     }
@@ -354,16 +286,19 @@ private struct BrushControls: View {
             case .materials: materialControls
             case .patterns: patternControls
             case .roofs: roofControls
+            case .prefabs, .trace: EmptyView()
             }
-            if kind != .terrain && kind != .texts && kind != .caves && kind != .materials {
+            if ![.terrain, .texts, .caves, .materials, .trace].contains(kind) {
                 Toggle("Snap to Grid", isOn: $library.snaps)
             }
-            if model.isPlacing || [.buildings, .caves, .water, .patterns, .roofs].contains(kind) {
+            if model.isPlacing || [.buildings, .caves, .water, .patterns, .roofs, .prefabs].contains(kind) {
                 HStack {
                     hint.font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     if model.isPlacing {
                         Button("Stop Placing") { model.stopPlacing() }
+                    } else if kind == .prefabs && model.prefab != nil {
+                        Button("Stop Placing") { model.choosePrefab(nil) }
                     }
                 }
             }
@@ -382,6 +317,88 @@ private struct BrushControls: View {
     }
 
     @ViewBuilder private var objectControls: some View {
+        Picker(
+            "Mode",
+            selection: Binding(get: { brush.scattering }, set: { on in model.setScattering(on) })
+        ) {
+            Text("Place").tag(false)
+            Text("Scatter").tag(true)
+        }
+        .pickerStyle(.segmented)
+        if brush.scattering {
+            scatterControls
+        } else {
+            placeControls
+        }
+    }
+
+    /// Ranges, spread and colours are kept; layer and shadow are those of placed objects
+    /// (REQ-037).
+    @ViewBuilder private var scatterControls: some View {
+        let count = brush.scatterTextures.count
+        Text("\(count) objects chosen")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        Picker("Sorting", selection: value(\.scatterUnder)) {
+            Text("Over").tag(false)
+            Text("Under").tag(true)
+        }
+        .pickerStyle(.segmented)
+        rangeField("Angle", from: \.scatterRotationFrom, to: \.scatterRotationTo, in: -180...180)
+        rangeField("Size", from: \.scatterScaleFrom, to: \.scatterScaleTo, in: 0.1...4)
+        LabeledContent("Spread") {
+            let spread = Binding(
+                get: { brush.scatterSpread },
+                set: { new in model.changeBrush { $0.scatterSpread = (new * 100).rounded() / 100 } })
+            // No step: a step becomes a tick mark each (DEC-045).
+            Slider(value: spread, in: -1...4)
+            Text(verbatim: String(format: "%.2f", brush.scatterSpread))
+                .monospacedDigit()
+        }
+        layerPicker
+        Toggle("Shadow", isOn: value(\.shadow))
+        ColorField("Add or Remove a Color", palette: model.palette, color: nil) { color in
+            model.changeBrush { brush in
+                if let at = brush.scatterColors.firstIndex(of: color) {
+                    brush.scatterColors.remove(at: at)
+                } else {
+                    brush.scatterColors.append(color)
+                }
+            }
+        }
+        if !brush.scatterColors.isEmpty {
+            HStack(spacing: 4) {
+                ForEach(Array(brush.scatterColors.enumerated()), id: \.offset) { _, color in
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(ColorField.color(color))
+                        .frame(width: 18, height: 18)
+                }
+                Spacer()
+                Button("Clear Colors") { model.changeBrush { $0.scatterColors = [] } }
+            }
+        }
+    }
+
+    /// Two numbers that a random value lies between.
+    private func rangeField(
+        _ title: LocalizedStringKey, from: WritableKeyPath<Brush, Double>,
+        to: WritableKeyPath<Brush, Double>, in range: ClosedRange<Double>
+    ) -> some View {
+        LabeledContent(title) {
+            HStack {
+                NumberField(title: "From", value: brush[keyPath: from], digits: 2, step: 0.1) {
+                    value in
+                    model.changeBrush { $0[keyPath: from] = min(max(value, range.lowerBound), range.upperBound) }
+                }
+                NumberField(title: "To", value: brush[keyPath: to], digits: 2, step: 0.1) {
+                    value in
+                    model.changeBrush { $0[keyPath: to] = min(max(value, range.lowerBound), range.upperBound) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var placeControls: some View {
         NumberField(title: "Angle in degrees", value: brush.rotation, digits: 1, step: 5) { value in
             model.changeBrush { $0.rotation = value }
         }
@@ -791,9 +808,15 @@ private struct BrushControls: View {
     private var hint: Text {
         switch kind {
         case .objects:
-            Text(
-                "Click to place. Control and the mouse wheel change the size, Option and the wheel the angle."
-            )
+            if brush.scattering {
+                Text(
+                    "Click an object to scatter it alone; its plus or Command-click adds or removes one. Hold and drag on the map: the objects of a stroke keep their distance, and a stroke is one step."
+                )
+            } else {
+                Text(
+                    "Click to place. Control and the mouse wheel change the size, Option and the wheel the angle."
+                )
+            }
         case .portals:
             Text("Point at a wall and click to place. F turns it around.")
         case .texts:
@@ -858,6 +881,18 @@ private struct BrushControls: View {
                     "Each click adds a corner. Double-click or a click on the first corner finishes the water; hold Option to take it away. Delete removes the last corner. A click on a lake chooses it."
                 )
             }
+        case .prefabs:
+            if model.prefab != nil {
+                Text(
+                    "Click on the map to place the prefab; each copy is a group of its own. Escape stops."
+                )
+            } else {
+                Text(
+                    "Choose a prefab. A click on an element of a group chooses the whole group; Separate in the inspector takes it apart."
+                )
+            }
+        case .trace:
+            Text("Drag the image on the map to move it; Control and the mouse wheel change its size.")
         case .paths, .walls, .terrain:
             Text(
                 "Each click adds a point. Double-click or Return finishes, a click on the first point closes, Delete removes the last point."

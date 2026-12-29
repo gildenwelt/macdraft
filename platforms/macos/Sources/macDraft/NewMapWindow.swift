@@ -37,6 +37,10 @@ enum NewMapWindow {
         NSDocumentController.shared.addDocument(document)
         document.makeWindowControllers()
         document.showWindows()
+        if choice.mapWizard {
+            // As in the original, the new map starts with the wizard (REQ-044).
+            document.showMapWizard(nil)
+        }
     }
 }
 
@@ -151,6 +155,12 @@ private struct NewMapForm: View {
                 Toggle("Wall Shadows", isOn: $choice.wallShadow)
                 Toggle("Object Shadows", isOn: $choice.objectShadow)
                 Toggle("Building Wear", isOn: $choice.buildingWear)
+            }
+            Section {
+                Toggle("Map Wizard", isOn: $choice.mapWizard)
+            } footer: {
+                Text("Rolls a dungeon or a cave for the new map.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("Terrain") {
                 LabeledContent("Brush 1") {

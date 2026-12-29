@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use macdraft_app::{
     back_up, backup_file, Brush, BuildingShape, ExportJob, ExportRequest, ExportState, Grip, Kind,
-    LevelExport, Output, PatternShape, Phase, RoofMode, RoofType, Scope, Session, Settings, Status,
-    WaterShape, Workspace,
+    LevelExport, Output, PackFolder, PatternShape, Phase, PrefabProblem, PrefabShelf, RoofMode,
+    RoofType, Scope, Session, Settings, Status, WaterShape, Workspace,
 };
 use macdraft_core::edit::{LineStyle, PortalProperty, Property, RoofShading, TerrainSwitch};
 use macdraft_core::edit::{Order, WaterStyle, LIGHT_SHAPES};
@@ -71,6 +71,21 @@ fn wait(session: &Session, what: &str, is_reached: impl Fn(&Status) -> bool) -> 
         assert!(start.elapsed() < Duration::from_secs(60), "{what}: {status:?}");
         std::thread::sleep(Duration::from_millis(2));
     }
+}
+
+/// The pixels of a picture drawn after everything before has settled. Two pictures are waited
+/// for, because the first may have been begun earlier.
+fn fresh_pixels(session: &Session, picture: &Arc<Mutex<Picture>>) -> Vec<u8> {
+    for _ in 0..2 {
+        let count = picture.lock().unwrap().count;
+        session.redraw();
+        let start = Instant::now();
+        while picture.lock().unwrap().count == count {
+            assert!(start.elapsed() < Duration::from_secs(60), "no new picture");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    picture.lock().unwrap().pixels.clone()
 }
 
 fn is_settled(status: &Status) -> bool {
@@ -282,7 +297,7 @@ fn export(session: &Session, file: PathBuf, ppi: u32) -> ExportJob {
     let Status { level, below, composition, .. } = session.status();
     let level = level.unwrap();
     let levels = vec![LevelExport { level, below, file }];
-    let request = ExportRequest { levels, composition, grid: false, options };
+    let request = ExportRequest { levels, composition, grid: false, options, universal_vtt: false };
     session.export(request, || ()).unwrap()
 }
 
@@ -310,9 +325,98 @@ fn exports_run_in_the_background() {
     command.output().unwrap();
     assert!(image == fs::read(file("c.png")).unwrap());
 
+    // JPEG, from the window and from the command line.
+    let jpeg = file("d.jpg");
+    let info = session.info();
+    let area = Area { x: 0, y: 0, width: info.width, height: info.height };
+    let options = ExportOptions { format: Format::Jpeg(70), ppi: 40, area, overwrite: false };
+    let Status { level, composition, .. } = session.status();
+    let levels = vec![LevelExport { level: level.unwrap(), below: None, file: jpeg.clone() }];
+    let request = ExportRequest { levels, composition, grid: false, options, universal_vtt: false };
+    let job = session.export(request, || ()).unwrap();
+    job.wait();
+    assert_eq!(job.state(), ExportState::Finished);
+    let pixels = macdraft_render::decode_picture(&fs::read(&jpeg).unwrap()).unwrap();
+    assert_eq!((pixels.width, pixels.height), (info.width * 40, info.height * 40));
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_macdraft"));
+    command.args(["map", "export", "--ppi", "40", "--quality", "70", "--packs"]);
+    command.arg(folder.path()).arg(file("map.dungeondraft_map")).arg("-o").arg(file("e.jpeg"));
+    command.output().unwrap();
+    assert!(fs::read(&jpeg).unwrap() == fs::read(file("e.jpeg")).unwrap());
+
     let again = export(&session, file("a.png"), 40);
     again.wait();
     assert!(matches!(again.state(), ExportState::Failed(_)), "the file exists");
+}
+
+/// Standard Base64, as Universal VTT files hold their image.
+fn from_base64(text: &str) -> Vec<u8> {
+    const DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let values: Vec<u32> = text
+        .bytes()
+        .filter(|b| *b != b'=')
+        .map(|b| DIGITS.iter().position(|d| *d == b).unwrap() as u32)
+        .collect();
+    let mut bytes = Vec::new();
+    for chunk in values.chunks(4) {
+        let group = chunk.iter().enumerate().fold(0, |group, (i, v)| group | v << (18 - 6 * i));
+        bytes.extend(group.to_be_bytes()[1..chunk.len()].iter());
+    }
+    bytes
+}
+
+#[test]
+fn a_universal_vtt_file_holds_the_image_and_the_walls() {
+    let workspace = workspace();
+    let (folder, folders) = pack_folder();
+    search(&workspace, &folders, Vec::new());
+    let map = fixtures::sample_map();
+    let session = open(&workspace, &map);
+    let info = session.info();
+    let area = Area { x: 1, y: 0, width: info.width - 1, height: info.height };
+    let Status { level, composition, .. } = session.status();
+    let read = |format: Format, name: &str| {
+        let file = folder.path().join(name);
+        let options = ExportOptions { format, ppi: 40, area, overwrite: false };
+        let levels = vec![LevelExport { level: level.unwrap(), below: None, file: file.clone() }];
+        let request =
+            ExportRequest { levels, composition, grid: false, options, universal_vtt: true };
+        let job = session.export(request, || ()).unwrap();
+        job.wait();
+        assert_eq!(job.state(), ExportState::Finished);
+        let text = fs::read_to_string(&file).unwrap();
+        let vtt: Value = serde_json::from_str(&text).unwrap();
+        let image = from_base64(vtt["image"].as_str().unwrap());
+        let pixels = macdraft_render::decode_picture(&image).unwrap();
+        assert_eq!((pixels.width, pixels.height), ((info.width - 1) * 40, info.height * 40));
+        (text, vtt, image)
+    };
+    let (text, vtt, png) = read(Format::Png, "a.dd2vtt");
+    assert!(png.starts_with(b"\x89PNG"));
+    assert_eq!(vtt["resolution"]["map_origin"]["x"], 1);
+    assert_eq!(vtt["resolution"]["pixels_per_grid"], 40);
+    assert!(!vtt["line_of_sight"].as_array().unwrap().is_empty());
+    assert_eq!(vtt["portals"].as_array().unwrap().len(), 2);
+    assert_eq!(vtt["lights"].as_array().unwrap().len(), 1);
+    let (_, _, webp) = read(Format::WebpLossless, "b.dd2vtt");
+    assert!(webp.starts_with(b"RIFF"));
+    let (_, _, jpeg) = read(Format::Jpeg(80), "d.dd2vtt");
+    assert!(jpeg.starts_with(&[0xFF, 0xD8, 0xFF, 0xE0]), "JFIF, as tabletops expect");
+    let names: Vec<_> =
+        fs::read_dir(folder.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert!(!names.iter().any(|n| n.to_string_lossy().starts_with(".macdraft-")), "{names:?}");
+
+    // The command line gives the same file.
+    fs::write(folder.path().join("map.dungeondraft_map"), map.to_string()).unwrap();
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_macdraft"));
+    command.args(["map", "export", "--vtt", "--ppi", "40", "--crop"]);
+    command.arg(format!("1,0,{},{}", info.width - 1, info.height)).arg("--packs");
+    command.arg(folder.path()).arg(folder.path().join("map.dungeondraft_map"));
+    command.arg("-o").arg(folder.path().join("c.dd2vtt"));
+    let output = command.output().unwrap();
+    let cli = fs::read_to_string(folder.path().join("c.dd2vtt"));
+    assert!(cli.is_ok(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(text == cli.unwrap());
 }
 
 #[test]
@@ -342,10 +446,7 @@ fn each_level_has_its_own_level_below() {
     session.resize(300.0, 200.0, 1.0);
     let pixels = |what: &str, below: Option<u32>| {
         wait(&session, what, |s| is_settled(s) && s.below == below);
-        // The last picture may follow a moment later.
-        session.redraw();
-        std::thread::sleep(Duration::from_millis(100));
-        picture.lock().unwrap().pixels.clone()
+        fresh_pixels(&session, &picture)
     };
     session.select_level(1);
     let alone = pixels("the level alone", None);
@@ -502,9 +603,7 @@ fn a_part_of_the_map_is_chosen_with_the_pointer() {
     let pixels = || {
         std::thread::sleep(Duration::from_millis(50));
         wait(&session, "a picture", is_settled);
-        session.redraw();
-        std::thread::sleep(Duration::from_millis(100));
-        picture.lock().unwrap().pixels.clone()
+        fresh_pixels(&session, &picture)
     };
     let plain = pixels();
     let before = session.status();
@@ -545,6 +644,7 @@ fn several_levels_are_exported_at_once() {
             composition: Default::default(),
             grid: false,
             options: ExportOptions { format: Format::Png, ppi, area, overwrite: true },
+            universal_vtt: false,
         };
         let job = session.export(request, || ()).unwrap();
         job.wait();
@@ -686,6 +786,13 @@ fn missing_textures_can_be_replaced() {
 /// A map of 3 x 2 cells with two red squares of a quarter cell, in the middle of cells, and a
 /// level above. A window shows it with 64 pixels per cell.
 fn editable() -> (TempDir, Workspace, Session, Arc<Mutex<Picture>>) {
+    editable_with(|_| Settings::open(None))
+}
+
+/// Like [`editable`], with settings that may be kept in the folder.
+fn editable_with(
+    settings: impl FnOnce(&std::path::Path) -> Settings,
+) -> (TempDir, Workspace, Session, Arc<Mutex<Picture>>) {
     let folder = tempfile::tempdir().unwrap();
     let red = image([250, 0, 0]);
     let files = [("textures/objects/red.png", red.as_slice())];
@@ -702,7 +809,7 @@ fn editable() -> (TempDir, Workspace, Session, Arc<Mutex<Picture>>) {
     map["world"]["levels"]["0"] = fixtures::empty_map()["world"]["levels"]["0"].clone();
     map["world"]["levels"]["0"]["objects"] = vec![object(128, "20"), object(384, "21")].into();
     map["world"]["next_node_id"] = "22".into();
-    let workspace = workspace();
+    let workspace = Workspace::new(1 << 30, settings(folder.path()), || ());
     workspace.set_packs(vec![folder.path().to_owned()], Vec::new());
     let session = open(&workspace, &map);
     let picture = attach(&session);
@@ -727,6 +834,80 @@ fn red_at(session: &Session, picture: &Arc<Mutex<Picture>>, expected: &[(usize, 
 
 fn at(x: f64, y: f64) -> Vec2 {
     Vec2::new(x, y)
+}
+
+#[test]
+fn map_settings_and_levels_change() {
+    use macdraft_core::edit::{GridStyle, Wear};
+    let workspace = workspace();
+    let session = open(&workspace, &fixtures::sample_map());
+    let original = session.text().unwrap();
+    let red = Color { a: 255, r: 200, g: 10, b: 10 };
+    assert_eq!(session.map_look().grid_style, Some(GridStyle::Dotted));
+    assert_eq!(session.grid_palette().len(), 4);
+    assert!(session.set_grid_style(GridStyle::Dashes));
+    assert!(session.set_grid_color(red));
+    assert!(session.set_building_wear(Some(Wear::Noise)));
+    assert!(session.set_ambient_light(red));
+    assert!(session.rename_level(0, "Cellar"));
+    assert!(!session.rename_level(0, "Cellar"), "nothing changes");
+    let look = session.map_look();
+    assert_eq!(
+        (look.grid_style, look.grid_color, look.wear),
+        (Some(GridStyle::Dashes), red, Some(Some(Wear::Noise)))
+    );
+    assert_eq!(session.ambient_light(), Some(red));
+    assert_eq!(session.info().levels[0].label, "Cellar");
+    for _ in 0..5 {
+        assert!(session.undo());
+    }
+    assert_eq!(session.text().unwrap(), original);
+
+    let (text, shown) = session.with_new_level("Attic", None, false).unwrap();
+    let two = MapFile::from_bytes(text.as_bytes()).unwrap();
+    assert_eq!((two.world.levels.len(), shown), (2, 1), "the shown level moved down");
+    let (_, shown) = session.with_new_level("Attic", Some(0), true).unwrap();
+    assert_eq!(shown, 0, "the new level is shown");
+    assert!(session.without_level(0).is_err(), "the last level stays");
+    let session = open(&workspace, &serde_json::from_str(&text).unwrap());
+    session.select_level(1);
+    let (text, shown) = session.with_level_order(&[1, 0]).unwrap();
+    let swapped = MapFile::from_bytes(text.as_bytes()).unwrap();
+    assert_eq!((swapped.world.levels[0].label.as_str(), shown), ("Ground", 0));
+    let (text, shown) = session.without_level(1).unwrap();
+    let one = MapFile::from_bytes(text.as_bytes()).unwrap();
+    assert_eq!((one.world.levels[0].label.as_str(), shown), ("Attic", 0));
+}
+
+#[test]
+fn the_map_wizard_rolls_one_step_at_a_time() {
+    use macdraft_core::generate::{Design, Wizard};
+    let workspace = workspace();
+    let (_folder, folders) = pack_folder();
+    search(&workspace, &folders, Vec::new());
+    // Large enough for rooms.
+    let small = MapFile::from_bytes(fixtures::sample_map().to_string().as_bytes()).unwrap();
+    let sides = macdraft_core::map::Sides { top: 8, bottom: 8, left: 8, right: 8 };
+    let large = macdraft_core::map::resized(&small, sides).unwrap();
+    let session = open(&workspace, &serde_json::from_str(&large).unwrap());
+    let original = session.text().unwrap();
+    let tileset = TextureRef::new(fixtures::texture("tilesets/smart/wood.png"));
+    let wall = Some(TextureRef::new(fixtures::texture("walls/brick.png")));
+    let wizard =
+        Wizard { design: Design::Cave, boundary: 0, complexity: 0.5, density: 0.5, seed: 2 };
+    assert!(session.generate_with(wizard, tileset.clone(), wall.clone()));
+    let cave = session.text().unwrap();
+    assert_ne!(cave, original);
+    let floors = |text: String| {
+        MapFile::from_bytes(text.as_bytes()).unwrap().world.levels[0].shapes.polygons.len()
+    };
+    assert_eq!(floors(cave.clone()), 0);
+    assert!(session.generate(Design::Dungeon, 0, 0.5, 0.5, tileset, wall));
+    assert!(floors(session.text().unwrap()) > 0);
+    assert!(session.undo());
+    assert_eq!(session.text().unwrap(), cave);
+    assert!(session.undo());
+    assert_eq!(session.text().unwrap(), original);
 }
 
 #[test]
@@ -1971,4 +2152,175 @@ fn roofs_are_drawn_and_changed() {
         assert!(session.undo());
     }
     assert_eq!(session.text().unwrap(), original);
+}
+
+#[test]
+fn objects_are_scattered_in_one_step() {
+    let (folder, workspace, session, _picture) = editable();
+    let red = image([250, 0, 0]);
+    let files = [
+        ("textures/objects/stone.png", red.as_slice()),
+        ("textures/objects/bush.png", red.as_slice()),
+    ];
+    fs::write(folder.path().join("s.dungeondraft_pack"), fixtures::pack("Scatter", "1", &files))
+        .unwrap();
+    workspace.set_packs(vec![folder.path().to_owned()], Vec::new());
+    let start = Instant::now();
+    while session.textures(Kind::Objects, Scope::All, "", Some("Scatter"), None).textures.len() < 2
+    {
+        assert!(start.elapsed() < Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    wait(&session, "a picture", is_settled);
+    let original = session.text().unwrap();
+    let objects = |session: &Session| {
+        let document: Value = serde_json::from_str(&session.text().unwrap()).unwrap();
+        document["world"]["levels"]["0"]["objects"].as_array().cloned().unwrap_or_default()
+    };
+    let stone = TextureRef::new("res://packs/Scatter/textures/objects/stone.png");
+    let bush = TextureRef::new("res://packs/Scatter/textures/objects/bush.png");
+    assert!(!session.press_scatter(at(8.0, 96.0), false), "only while scattering");
+
+    session.set_scattering(true);
+    assert!(session.brush().texture.is_none(), "nothing is chosen yet");
+    session.choose_scattered(stone.clone(), false);
+    session.choose_scattered(bush.clone(), true);
+    session.choose_scattered(stone.clone(), true);
+    session.choose_scattered(stone.clone(), true);
+    assert_eq!(session.brush().scatter.textures, [bush.clone(), stone.clone()]);
+    assert!(session.brush().texture.is_some());
+    let mut brush = session.brush();
+    brush.scatter.rotation = (0.0, 0.0);
+    brush.scatter.scale = (9.0, 1.0);
+    brush.scatter.spread = 0.0;
+    session.set_brush(brush);
+    let scatter = session.brush().scatter;
+    assert_eq!((scatter.scale, scatter.spread), ((1.0, 4.0), 0.0), "in range, lower end first");
+    let mut brush = session.brush();
+    brush.scatter.scale = (1.0, 1.0);
+    session.set_brush(brush);
+
+    // Objects 64 wide keep their distance within the stroke, which is one step.
+    workspace.settings().set_snaps(false);
+    assert!(session.press_scatter(at(8.0, 96.0), false));
+    let mut x = 8.0;
+    while x < 190.0 {
+        x += 4.0;
+        session.drag_scatter(at(x, 96.0), false);
+    }
+    assert_eq!(objects(&session).len(), 2, "only shown while the pointer is held");
+    assert!(session.release_scatter());
+    let all = objects(&session);
+    assert_eq!(all.len(), 2 + 12);
+    let xs: Vec<f64> = all[2..]
+        .iter()
+        .map(|o| {
+            let text = o["position"].as_str().unwrap();
+            text.trim_start_matches("Vector2( ").split(',').next().unwrap().parse().unwrap()
+        })
+        .collect();
+    assert!(xs.windows(2).all(|pair| pair[1] - pair[0] >= 64.0), "{xs:?}");
+    assert!(all[2..].iter().all(|o| o["texture"] == stone.path() || o["texture"] == bush.path()));
+    assert_eq!(workspace.settings().scatter().textures, [bush, stone]);
+
+    // Under puts the stroke below the others; Escape discards a stroke.
+    let mut brush = session.brush();
+    brush.scatter.under = true;
+    session.set_brush(brush);
+    assert!(session.press_scatter(at(32.0, 112.0), false));
+    assert!(session.release_scatter());
+    assert_eq!(objects(&session)[0]["position"], "Vector2( 128, 448 )");
+    assert!(session.press_scatter(at(64.0, 112.0), false));
+    session.cancel_editing();
+    assert!(!session.release_scatter());
+    session.set_scattering(false);
+    assert!(session.brush().texture.is_none());
+    assert!(session.undo());
+    assert!(session.undo());
+    assert_eq!(session.text().unwrap(), original);
+}
+
+#[test]
+fn prefabs_are_made_placed_and_separated() {
+    let (folder, workspace, session, _picture) =
+        editable_with(|folder| Settings::open(Some(folder.join("settings"))));
+    let objects = |session: &Session| {
+        let document: Value = serde_json::from_str(&session.text().unwrap()).unwrap();
+        document["world"]["levels"]["0"]["objects"].as_array().cloned().unwrap_or_default()
+    };
+    let group = |object: &Value| object["prefab_id"].as_str().map(str::to_owned);
+    assert_eq!(workspace.prefabs(), PrefabShelf::default());
+
+    // Made of the two objects, which become one group.
+    session.choose_all();
+    assert_eq!(session.make_prefab("Tavern", "a/b"), Err(PrefabProblem::BadName));
+    assert_eq!(session.make_prefab("Tavern", "Pair"), Ok(0));
+    assert_eq!(session.make_prefab("Tavern", "Pair"), Err(PrefabProblem::Exists));
+    let made = objects(&session);
+    assert!(group(&made[0]).is_some() && group(&made[0]) == group(&made[1]), "{made:?}");
+    assert!(session.chosen().grouped);
+    let shelf = workspace.prefabs();
+    assert_eq!(shelf.prefabs.len(), 1);
+    let entry = shelf.prefabs[0].clone();
+    assert_eq!((entry.set.as_str(), entry.name.as_str(), entry.is_own), ("Tavern", "Pair", true));
+    assert!(session.undo());
+    assert!(objects(&session).iter().all(|object| group(object).is_none()));
+
+    // Placed twice with its middle at the pointer, each copy a group of its own.
+    session.set_focus(Some(Kind::Prefabs));
+    let notes = session.choose_prefab(Some(entry.file.clone())).unwrap().unwrap();
+    assert_eq!((notes.elements, notes.doors, notes.issues.len()), (2, 0, 0));
+    assert_eq!(session.chosen_prefab(), Some(entry.file.clone()));
+    workspace.settings().set_snaps(false);
+    assert!(session.place_prefab(at(96.0, 64.0), false));
+    assert!(session.place_prefab(at(96.0, 96.0), false));
+    let placed = objects(&session);
+    assert_eq!(placed.len(), 6);
+    assert_eq!(placed[2]["position"], "Vector2( 256, 256 )");
+    assert_eq!(placed[3]["position"], "Vector2( 512, 256 )");
+    assert_eq!(placed[4]["position"], "Vector2( 256, 384 )");
+    assert!(group(&placed[2]).is_some() && group(&placed[2]) == group(&placed[3]));
+    assert!(group(&placed[4]).is_some() && group(&placed[4]) == group(&placed[5]));
+    assert_ne!(group(&placed[2]), group(&placed[4]));
+    session.cancel_editing();
+    assert_eq!(session.chosen_prefab(), None);
+
+    // A click chooses the whole group, which is separated again.
+    session.set_focus(None);
+    session.press(at(64.0, 64.0), false);
+    session.release();
+    let chosen = session.chosen();
+    assert_eq!((chosen.count, chosen.grouped), (2, true));
+    assert!(session.separate_chosen());
+    assert!(!session.chosen().grouped);
+    session.press(at(64.0, 64.0), false);
+    session.release();
+    assert_eq!(session.chosen().count, 1);
+
+    // Further folders are read; what cannot be read is reported.
+    let other = folder.path().join("other");
+    fs::create_dir_all(other.join("Ruins")).unwrap();
+    fs::write(other.join("Ruins/broken.dungeondraft_prefab"), "{").unwrap();
+    let missing = folder.path().join("missing");
+    workspace.settings().set_prefab_folders(vec![
+        PackFolder { path: other.to_string_lossy().into(), bookmark: None },
+        PackFolder { path: missing.to_string_lossy().into(), bookmark: None },
+    ]);
+    let shelf = workspace.prefabs();
+    assert_eq!(shelf.prefabs.len(), 2);
+    assert_eq!(shelf.problems.len(), 1, "{:?}", shelf.problems);
+    let broken = shelf.prefabs.iter().find(|entry| entry.set == "Ruins").unwrap();
+    assert!(!broken.is_own);
+    session.set_focus(Some(Kind::Prefabs));
+    assert!(matches!(
+        session.choose_prefab(Some(broken.file.clone())),
+        Err(PrefabProblem::File(_))
+    ));
+    assert!(workspace.forget_prefab(&broken.file).is_err(), "only those of macDraft");
+    assert!(broken.file.exists());
+
+    // Forgotten, the file is gone.
+    workspace.forget_prefab(&entry.file).unwrap();
+    assert!(!entry.file.exists());
+    assert_eq!(workspace.prefabs().prefabs.len(), 1);
 }

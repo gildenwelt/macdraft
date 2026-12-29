@@ -1,6 +1,7 @@
 //! Shapes of paths, walls, roofs and areas, in map units and without GPU types.
 //! The rules are described in `docs/spec/rendering.md`, section 3.
 
+mod delaunay;
 mod floor;
 mod outline;
 mod random;
@@ -10,8 +11,10 @@ mod strip;
 mod visibility;
 mod wall;
 
+pub use delaunay::{delaunay_edges, spanning_tree};
 pub use floor::{fill, floor_pieces, FloorPiece};
 pub use outline::{corners, cut_lines, cut_outlines, Bitmap, Fill, Offsets};
+pub use random::Random;
 pub use roof::{roof_shape, RoofFace, RoofShape};
 pub use shore::{shore_distance, ShoreDistance, MAX_DISTANCE};
 pub use strip::{strip, Crowded, Strip, StripVertex};

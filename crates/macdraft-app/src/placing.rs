@@ -26,8 +26,9 @@ use crate::editing::NEAR_HANDLE;
 use crate::material::MaterialStyle;
 use crate::pattern::{PatternBrush, PATTERN_CATEGORIES};
 use crate::roof::RoofBrush;
+use crate::scatter::{ScatterBrush, Scattered};
 use crate::session::Session;
-use crate::settings::CaveStyle;
+use crate::settings::{CaveStyle, TagFilter};
 use crate::terrain::TerrainStyle;
 use crate::water::WaterBrush;
 use crate::workspace::lock;
@@ -72,6 +73,10 @@ pub enum Kind {
     Patterns,
     /// Roofs are drawn along a ridge, by their style (REQ-036).
     Roofs,
+    /// Prefabs are files of their own, not textures (REQ-038).
+    Prefabs,
+    /// The trace image is a picture from anywhere, not part of the map (REQ-040).
+    Trace,
 }
 
 impl Kind {
@@ -111,6 +116,7 @@ impl Kind {
             Self::Materials => Some(Category::Materials),
             Self::Patterns => Some(Category::Patterns),
             Self::Roofs => Some(Category::Roofs),
+            Self::Prefabs | Self::Trace => None,
         }
     }
 }
@@ -202,6 +208,10 @@ pub struct Brush {
     pub pattern: PatternBrush,
     /// Kept in the settings.
     pub roof: RoofBrush,
+    /// Kept in the settings.
+    pub scatter: ScatterBrush,
+    /// The look of the next scattered object; nothing while placing one at a time.
+    pub scattered: Option<Scattered>,
 }
 
 impl Brush {
@@ -237,6 +247,8 @@ impl Brush {
             material: MaterialStyle::default(),
             pattern: PatternBrush::default(),
             roof: RoofBrush::default(),
+            scatter: ScatterBrush::default(),
+            scattered: None,
         }
     }
 
@@ -260,28 +272,34 @@ impl Brush {
             | Kind::Water
             | Kind::Materials
             | Kind::Patterns
-            | Kind::Roofs => return None,
+            | Kind::Roofs
+            | Kind::Prefabs
+            | Kind::Trace => return None,
         };
         let style = LineStyle { layer: self.layer, ..self.line.clone() };
         Some(NewLine { list, texture: self.texture.clone()?, points, closed, style })
     }
 
     /// The object that appears at a position of the map.
-    fn object(&self, position: Vec2) -> Option<NewObject> {
+    pub(crate) fn object(&self, position: Vec2) -> Option<NewObject> {
         if self.kind() != Kind::Objects {
             return None;
         }
+        let scattered = self.scattered.filter(|_| self.scatter.on);
+        let rotation = scattered.map_or(self.rotation, |s| s.rotation);
+        let scale = scattered.map_or(self.scale, |s| s.scale);
+        let color = scattered.and_then(|s| s.color).unwrap_or(self.color);
         Some(NewObject {
             texture: self.texture.clone()?,
             placement: Placement {
                 position,
-                rotation: self.rotation.to_radians(),
-                scale: Vec2::new(self.scale, self.scale),
+                rotation: rotation.to_radians(),
+                scale: Vec2::new(scale, scale),
             },
             mirror: self.mirror,
             layer: self.layer,
             shadow: self.shadow,
-            color: self.is_colorable.then_some(self.color),
+            color: self.is_colorable.then_some(color),
         })
     }
 
@@ -371,7 +389,7 @@ impl Session {
         scope: Scope,
         search: &str,
         pack: Option<&str>,
-        tag: Option<&str>,
+        tags: Option<&TagFilter>,
     ) -> Choices {
         let Some(library) = self.shared.workspace.library() else { return Choices::default() };
         let Some(category) = kind.category() else { return Choices::default() };
@@ -382,8 +400,9 @@ impl Session {
             Scope::Recent => Some(settings.recent_objects()),
             Scope::Favorites => Some(settings.favorite_objects()),
         };
-        let (pack, tag) = (pack.map(str::to_owned), tag.map(str::to_owned));
-        let query = Query { search: search.to_owned(), pack, tag, only };
+        let pack = pack.map(str::to_owned);
+        let tagged = tags.and_then(|filter| self.shared.workspace.tagged(filter));
+        let query = Query { search: search.to_owned(), pack, tagged, only };
         let categories = match kind {
             Kind::Buildings => TILESETS,
             Kind::Patterns => PATTERN_CATEGORIES,
@@ -454,6 +473,7 @@ impl Session {
         Brush {
             pattern,
             roof: settings.roof(),
+            scatter: settings.scatter(),
             text: settings.text(),
             building: settings.building(),
             cave,
@@ -497,6 +517,11 @@ impl Session {
         self.shared.workspace.settings().set_material(brush.material);
         self.shared.workspace.settings().set_pattern(&brush.pattern.clone().clamped());
         self.shared.workspace.settings().set_roof(&brush.roof);
+        self.shared.workspace.settings().set_scatter(&ScatterBrush {
+            on: before.scatter.on,
+            textures: before.scatter.textures.clone(),
+            ..brush.scatter.clone().clamped()
+        });
         let light = LightStyle {
             range: brush.light.range.clamp(*LIGHT_RANGES.start(), *LIGHT_RANGES.end()),
             intensity: brush
@@ -505,6 +530,13 @@ impl Session {
                 .clamp(*LIGHT_INTENSITIES.start(), *LIGHT_INTENSITIES.end()),
             ..brush.light
         };
+        // The mode and the objects to scatter have their own methods.
+        let scatter = ScatterBrush {
+            on: before.scatter.on,
+            textures: before.scatter.textures.clone(),
+            ..brush.scatter.clone().clamped()
+        };
+        let scatters_otherwise = scatter.on && scatter != before.scatter;
         self.change_brush(Brush {
             texture,
             is_colorable,
@@ -514,9 +546,14 @@ impl Session {
             portal,
             terrain,
             light,
+            scatter,
+            scattered: before.scattered,
             ..brush
         });
         self.follow_blasted();
+        if scatters_otherwise {
+            self.next_scattered();
+        }
     }
 
     pub(crate) fn change_brush(&self, brush: Brush) {
@@ -632,6 +669,10 @@ impl Session {
             self.hover_roof(at, invert);
             return;
         }
+        if self.places_prefabs() {
+            self.hover_prefab(at, invert);
+            return;
+        }
         let snaps = self.shared.workspace.settings().snaps() != invert;
         {
             let mut state = lock(&self.shared.state);
@@ -673,7 +714,9 @@ impl Session {
             | Kind::Water
             | Kind::Materials
             | Kind::Patterns
-            | Kind::Roofs => return false,
+            | Kind::Roofs
+            | Kind::Prefabs
+            | Kind::Trace => return false,
             Kind::Buildings if self.brush().building.shape == BuildingShape::Polygon => {
                 return self.add_point(at)
             }

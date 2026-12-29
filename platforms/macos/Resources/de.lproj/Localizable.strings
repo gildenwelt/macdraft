@@ -165,7 +165,6 @@
 "Mirror" = "Spiegeln";
 "Bring to Front" = "Nach vorne";
 "Send to Back" = "Nach hinten";
-"Show Selection" = "Auswahl zeigen";
 "View" = "Darstellung";
 "Enter Full Screen" = "Vollbild ein";
 "Window" = "Fenster";
@@ -202,12 +201,8 @@
 "Color" = "Farbe";
 "Click to place. Control and the mouse wheel change the size, Option and the wheel the angle." = "Klicken setzt das Objekt. Ctrl und Mausrad ändern die Größe, Option und Mausrad den Winkel.";
 "Stop Placing" = "Setzen beenden";
-"Library" = "Bibliothek";
-"Find objects, paths and walls and place them on the map" = "Objekte, Pfade und Wände suchen und auf die Karte setzen";
-"Show and change what is selected" = "Ausgewähltes zeigen und ändern";
 "Nothing selected" = "Nichts ausgewählt";
 "%lld elements selected" = "%lld Elemente ausgewählt";
-"Kind" = "Art";
 "Objects" = "Objekte";
 "Paths" = "Pfade";
 "Walls" = "Wände";
@@ -365,3 +360,190 @@
 "Choose a style; each click adds a point of the ridge. Double-click or Return finishes the roof. Delete removes the last point." = "Wähle einen Stil; jeder Klick setzt einen Punkt des Firsts. Ein Doppelklick oder Return schließt das Dach ab. Löschen entfernt den letzten Punkt.";
 "Choose Roofs in the library to change the shading of the level." = "Wähle Dächer in der Bibliothek, um die Schattierung der Ebene zu ändern.";
 "Click an object, a path, a wall, a door, a pattern, a roof or the middle of a light on the map, or drag a frame around several." = "Klicke ein Objekt, einen Pfad, eine Wand, eine Tür, ein Muster, ein Dach oder die Mitte eines Lichts auf der Karte an oder ziehe einen Rahmen um mehrere.";
+"Place" = "Platzieren";
+"Scatter" = "Streuen";
+"Angle" = "Winkel";
+"From" = "Von";
+"To" = "Bis";
+"Spread" = "Abstand";
+"Add or Remove a Color" = "Farbe hinzufügen oder entfernen";
+"Clear Colors" = "Farben leeren";
+"%lld objects chosen" = "%lld Objekte gewählt";
+"Click an object to scatter it alone; its plus or Command-click adds or removes one. Hold and drag on the map: the objects of a stroke keep their distance, and a stroke is one step." = "Klicke ein Objekt an, um nur dieses zu streuen; sein Plus oder Befehl-Klick fügt eins hinzu oder entfernt es. Halte die Maustaste und ziehe auf der Karte: Die Objekte eines Zugs halten Abstand, und ein Zug ist ein Schritt.";
+"Scatter Too" = "Auch streuen";
+"Do Not Scatter" = "Nicht streuen";
+
+/* Prefabs (REQ-038) */
+"%lld free-standing doors of the prefab cannot be placed yet." = "%lld freistehende Türen des Prefabs können noch nicht platziert werden.";
+"%lld parts of the prefab are not understood; they are kept as they are or left out:" = "%lld Teile des Prefabs werden nicht verstanden; sie bleiben, wie sie sind, oder werden weggelassen:";
+"%lld prefabs found" = "%lld Prefabs gefunden";
+"A prefab of this name exists in the set." = "Im Set gibt es schon ein Prefab dieses Namens.";
+"Choose a prefab. A click on an element of a group chooses the whole group; Separate in the inspector takes it apart." = "Wähle ein Prefab. Ein Klick auf ein Element einer Gruppe wählt die ganze Gruppe; Trennen im Inspektor löst sie auf.";
+"Choose elements on the map and click Make Prefab in the inspector. Further folders with prefabs can be added in the settings." = "Wähle Elemente auf der Karte und klicke im Inspektor auf Prefab erstellen. Weitere Ordner mit Prefabs lassen sich in den Einstellungen hinzufügen.";
+"Click on the map to place the prefab; each copy is a group of its own. Escape stops." = "Klicke auf die Karte, um das Prefab zu platzieren; jede Kopie ist eine eigene Gruppe. Escape beendet.";
+"Copies placed in maps stay and can be separated." = "Platzierte Kopien bleiben in den Karten und lassen sich trennen.";
+"Default" = "Standard";
+"Deletes the prefab; copies placed in maps stay." = "Löscht das Prefab; platzierte Kopien bleiben in den Karten.";
+"Forget" = "Vergessen";
+"Forget this prefab forever?" = "Dieses Prefab für immer vergessen?";
+"Forget…" = "Vergessen …";
+"Further folders with prefabs" = "Weitere Ordner mit Prefabs";
+"Make Prefab" = "Prefab erstellen";
+"Make Prefab…" = "Prefab erstellen …";
+"New Set" = "Neues Set";
+"No Prefabs" = "Keine Prefabs";
+"Nothing chosen can be part of a prefab: walls and texts cannot." = "Nichts Gewähltes kann Teil eines Prefabs sein: Wände und Texte können es nicht.";
+"Only macDraft's own folder" = "Nur der eigene Ordner von macDraft";
+"Prefabs" = "Prefabs";
+"Reload" = "Neu laden";
+"Separate" = "Trennen";
+"Set" = "Set";
+"Takes the chosen elements out of their group." = "Nimmt die gewählten Elemente aus ihrer Gruppe.";
+"The name cannot be used: it must not be empty, begin with a dot or a space, or contain a slash, backslash or colon." = "Der Name ist nicht verwendbar: Er darf nicht leer sein, nicht mit einem Punkt oder Leerzeichen beginnen und keinen Schrägstrich, Backslash oder Doppelpunkt enthalten.";
+"There is no folder for prefabs." = "Es gibt keinen Ordner für Prefabs.";
+"Walls and texts cannot be part of a prefab; they are left out." = "Wände und Texte können nicht Teil eines Prefabs sein; sie werden weggelassen.";
+
+/* Tags (REQ-039) */
+"%lld tags chosen" = "%lld Schlagwörter gewählt";
+"Add" = "Hinzufügen";
+"Choose a Tag" = "Wähle ein Schlagwort";
+"Choose a Tag Set" = "Wähle eine Schlagwortgruppe";
+"Clear" = "Leeren";
+"Copy the tags of the packs?" = "Die Schlagwörter der Pakete kopieren?";
+"Edit Tags…" = "Schlagwörter bearbeiten …";
+"Import…" = "Importieren …";
+"Its objects are marked; a click on an object gives it the tag or takes it away." = "Seine Objekte sind markiert; ein Klick auf ein Objekt gibt ihm das Schlagwort oder nimmt es ihm.";
+"New Tag" = "Neues Schlagwort";
+"Only Tagged" = "Nur markierte";
+"Own Tags" = "Eigene Schlagwörter";
+"Own tags take the place of those of the packs. A copy keeps the tags you know." = "Eigene Schlagwörter treten an die Stelle derer der Pakete. Eine Kopie behält die Schlagwörter, die du kennst.";
+"Showing %lld of %lld objects; search to narrow them down." = "%lld von %lld Objekten werden gezeigt; eine Suche grenzt sie ein.";
+"Start Empty" = "Leer beginnen";
+"Tag Set" = "Schlagwortgruppe";
+"Tag Sets" = "Schlagwortgruppen";
+"Tags" = "Schlagwörter";
+"Tags of the Packs" = "Schlagwörter der Pakete";
+"The library shows the objects of all its tags." = "Die Bibliothek zeigt die Objekte all ihrer Schlagwörter.";
+"The tags of the file take the place of your own tags." = "Die Schlagwörter der Datei treten an die Stelle deiner eigenen.";
+"The tags of the packs cannot be changed. Choose Own Tags to change a copy of them, which takes their place." = "Die Schlagwörter der Pakete lassen sich nicht ändern. Wähle Eigene Schlagwörter, um eine Kopie zu ändern, die an ihre Stelle tritt.";
+
+/* Trace image (REQ-040) */
+"Center" = "Zentrieren";
+"Choose Image…" = "Bild wählen …";
+"Drag the image on the map to move it; Control and the mouse wheel change its size." = "Ziehe das Bild auf der Karte, um es zu verschieben; Control und das Mausrad ändern seine Größe.";
+"Drag the image on the map to move it; Control and the mouse wheel change its size. T shows or hides it. It is kept with this map in macDraft, never written into the map and never exported." = "Ziehe das Bild auf der Karte, um es zu verschieben; Control und das Mausrad ändern seine Größe. T blendet es ein und aus. macDraft merkt es sich zu dieser Karte, schreibt es nie in die Karte und exportiert es nie.";
+"Image" = "Bild";
+"Opacity" = "Deckkraft";
+"Scale" = "Maßstab";
+"Show Trace Image" = "Trace-Bild zeigen";
+"Trace Image" = "Trace-Bild";
+
+/* Map size (REQ-041) */
+"Bottom" = "Unten";
+"Cells are added on each side, negative numbers take them away; the map stays between %lld and %lld cells wide and high. Elements move along and are kept even outside of the map, while floors, terrain, caves and materials that are taken away are lost. The change cannot be undone; Revert to Saved brings the saved map back." = "Auf jeder Seite werden Zellen hinzugefügt, negative Zahlen nehmen welche weg; die Karte bleibt zwischen %lld und %lld Zellen breit und hoch. Elemente wandern mit und bleiben auch außerhalb der Karte erhalten, während weggenommene Böden, Gelände, Höhlen und Materialien verloren gehen. Die Änderung lässt sich nicht rückgängig machen; Zurück zur letzten Fassung holt die gespeicherte Karte zurück.";
+"Change Map Size" = "Kartengröße ändern";
+"Change Map Size…" = "Kartengröße ändern …";
+"Change Size" = "Größe ändern";
+"Current Size" = "Aktuelle Größe";
+"Left" = "Links";
+"New Size" = "Neue Größe";
+"Right" = "Rechts";
+"The new size %lld × %lld cells is not possible." = "Die neue Größe von %lld × %lld Zellen ist nicht möglich.";
+"Top" = "Oben";
+
+/* Universal VTT export (REQ-042) */
+"Choose the folder for the files." = "Wähle den Ordner für die Dateien.";
+"File Type" = "Dateityp";
+"Files that already exist: %lld" = "Bereits vorhandene Dateien: %lld";
+"Image Format" = "Bildformat";
+"Not every virtual tabletop reads WebP inside a Universal VTT file." = "Nicht jeder virtuelle Spieltisch liest WebP in einer Universal-VTT-Datei.";
+"The file holds the image together with the walls, doors and lights of the level, for virtual tabletops." = "Die Datei enthält das Bild zusammen mit den Wänden, Türen und Lichtern der Ebene, für virtuelle Spieltische.";
+"Universal VTT (.dd2vtt)" = "Universal VTT (.dd2vtt)";
+
+/* JPEG export (REQ-043) */
+"JPEG" = "JPEG";
+"Too large for JPEG. At most %lld pixels per cell are possible." = "Zu groß für JPEG. Höchstens %lld Pixel pro Feld sind möglich.";
+
+/* Map wizard (REQ-044) */
+"Boundary: %lld cells" = "Rand: %lld Felder";
+"Cave" = "Höhle";
+"Choose a floor below." = "Wähle unten einen Boden.";
+"Complexity" = "Komplexität";
+"Density" = "Dichte";
+"Design" = "Bauart";
+"Dungeon" = "Verlies";
+"Finish" = "Fertig";
+"Floor" = "Boden";
+"Generate" = "Generieren";
+"Generate replaces the floors, the walls of buildings and the cave of the level; everything else stays. Each result can be undone." = "Generieren ersetzt die Böden, die Gebäudewände und die Höhle der Ebene; alles andere bleibt. Jedes Ergebnis lässt sich rückgängig machen.";
+"Map Wizard" = "Karten-Assistent";
+"Map Wizard…" = "Karten-Assistent …";
+"Rolls a dungeon or a cave for the new map." = "Würfelt ein Verlies oder eine Höhle für die neue Karte.";
+
+/* Asset packs (REQ-045) */
+"%lld files, %@" = "%lld Dateien, %@";
+"A pack is still being built." = "Ein Paket wird noch gebaut.";
+"Allow other mapping software to read the pack" = "Anderen Kartenprogrammen das Lesen erlauben";
+"Build a pack from a folder of raw assets" = "Ein Paket aus einem Ordner mit Rohdateien bauen";
+"Choose the folder with the raw assets of the pack." = "Wähle den Ordner mit den Rohdateien des Pakets.";
+"Continue Building" = "Weiter bauen";
+"Create Asset Pack" = "Asset-Paket erstellen";
+"Create Asset Pack…" = "Asset-Paket erstellen …";
+"Create Pack" = "Paket erstellen";
+"Create…" = "Erstellen …";
+"Description" = "Beschreibung";
+"Embed Thumbnails" = "Vorschaubilder einbetten";
+"Folder" = "Ordner";
+"If you quit now, the pack is not written." = "Wenn du jetzt beendest, wird das Paket nicht geschrieben.";
+"Keywords" = "Stichwörter";
+"Making thumbnails" = "Vorschaubilder entstehen";
+"Minimum Redness" = "Mindest-Rotanteil";
+"Minimum Saturation" = "Mindestsättigung";
+"Notes" = "Hinweise";
+"Only the original program shows them; macDraft makes its own." = "Nur das Originalprogramm zeigt sie; macDraft erzeugt eigene.";
+"Own Thresholds for Custom Colours" = "Eigene Schwellen für eigene Farben";
+"Packs in a pack folder appear in the library at once." = "Pakete in einem Paketordner erscheinen sofort in der Bibliothek.";
+"Raw Assets" = "Rohdateien";
+"Redness Tolerance" = "Rot-Toleranz";
+"The folder holds textures and data as for the original. macDraft writes only pack.json into it, which keeps the id of the pack." = "Der Ordner enthält textures und data wie für das Original. macDraft schreibt nur pack.json hinein, die die ID des Pakets bewahrt.";
+"The pack could not be written: %@" = "Das Paket konnte nicht geschrieben werden: %@";
+"The pack keeps the id of its earlier build, so maps keep finding it." = "Das Paket behält die ID seines früheren Baus, damit Karten es weiter finden.";
+"They decide which parts of colourable objects take on a colour." = "Sie bestimmen, welche Teile einfärbbarer Objekte eine Farbe annehmen.";
+"Writing the pack" = "Paket wird geschrieben";
+"Written with %lld files" = "Mit %lld Dateien geschrieben";
+
+/* Menus */
+"Map" = "Karte";
+
+/* Map settings and levels (REQ-046) */
+"Add Level…" = "Ebene hinzufügen …";
+"Ambient Light" = "Umgebungslicht";
+"Copy of" = "Kopie von";
+"Dashes" = "Striche";
+"Delete Level…" = "Ebene löschen …";
+"Delete the level?" = "Ebene löschen?";
+"Deleting a level cannot be undone and clears the steps to take back." = "Das Löschen einer Ebene lässt sich nicht rückgängig machen und leert die Schritte zum Zurücknehmen.";
+"Done" = "Fertig";
+"Dotted" = "Punkte";
+"Dust" = "Staub";
+"Grid Color" = "Rasterfarbe";
+"Grime" = "Schmutz";
+"Level %@" = "Ebene %@";
+"Levels" = "Ebenen";
+"Map Settings…" = "Karteneinstellungen …";
+"Narrow Line" = "Schmale Linie";
+"New Level" = "Neue Ebene";
+"Noise" = "Rauschen";
+"Other" = "Andere";
+"Scratched" = "Kratzer";
+"Switch to the new level" = "Zur neuen Ebene wechseln";
+"The first level lies on top. Adding, deleting and moving levels clear the steps to take back." = "Die erste Ebene liegt oben. Hinzufügen, Löschen und Verschieben von Ebenen leeren die Schritte zum Zurücknehmen.";
+"The light where no light source shines, as it appears with lighting on." = "Das Licht dort, wo keine Lichtquelle scheint, sichtbar bei eingeschalteter Beleuchtung.";
+"The new level lies on top of the others." = "Die neue Ebene liegt über den anderen.";
+"Thick Line" = "Dicke Linie";
+"Wear" = "Abnutzung";
+
+/* Tools in the toolbar (REQ-047) */
+"Sidebar" = "Seitenleiste";
+"Selection Tool" = "Auswahlwerkzeug";
+"Show or hide the sidebar with the tools" = "Seitenleiste mit den Werkzeugen ein- oder ausblenden";

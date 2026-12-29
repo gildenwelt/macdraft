@@ -39,7 +39,7 @@ It is built in two steps:
 Edges of smart floors, caves, materials, water, lights, texts, several levels: REQ-006, rest of REQ-007, REQ-010.
 Also: remembered settings (REQ-014), export of several levels (REQ-015), measuring (REQ-016), replacing missing textures in the view (REQ-017), app icon, list of licences.
 With it all functions planned for version 1 exist.
-The version number stays at 0.1.0 until the maintainer is satisfied with them.
+Releases: 0.1.0 after M5, 0.2.0 after M6.
 
 - Each element type is covered by tests with synthetic maps.
   The comparison with reference images is open, because none are available, see [open questions](open-questions.md).
@@ -83,6 +83,17 @@ It is built in steps:
 - **M6g Patterns:** draw patterns as rectangles, ellipses and polygons, choose one by a click, change its look and corners: REQ-034.
 - **M6h Patterns as elements:** choose patterns with the other elements, move, turn, mirror, copy, reorder and delete them, change them in the inspector: REQ-035.
 - **M6i Roofs:** draw roofs as boxes and along ridges, change their shading per level, choose and change them with the other elements: REQ-036.
+- **M6j Scatter:** scatter several objects in one stroke with random angle, size and colour: REQ-037.
+- **M6k Prefabs:** make prefabs of chosen elements, place them as groups, choose groups together and separate them: REQ-038.
+- **M6l Tags:** filter objects by several tags and by tag sets, keep own tags in place of those of the packs, import and export them: REQ-039.
+- **M6m Trace image:** lay a picture over the map, move, scale, fade and hide it, never export it: REQ-040.
+- **M6n Map size:** add or take away cells on every side, with elements and grids moving along: REQ-041.
+- **M6o Universal VTT:** export levels as `.dd2vtt` files with walls, doors and lights, PNG or WebP inside: REQ-042.
+- **M6p JPEG:** export images as JPEG with a quality, also inside Universal VTT files: REQ-043.
+- **M6q Map wizard:** roll a dungeon or a cave for a level, from the New dialog or the menu: REQ-044.
+- **M6r Create asset packs:** build packs from folders of raw assets, with thumbnails and the id kept, also from the command line: REQ-045.
+- **M6s Map settings and levels:** grid style and colour, wear, ambient light, and levels added, copied, renamed, ordered and deleted: REQ-046.
+- **M7a Tools in the toolbar:** one button shows and hides the sidebar, and the tools that choose its content sit next to it: REQ-047.
 
 ## Feature coverage
 

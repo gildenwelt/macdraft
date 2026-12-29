@@ -115,7 +115,7 @@ struct ColorField: View {
         .accessibilityLabel(Text(verbatim: String(format: "#%06x", entry & 0xff_ffff)))
     }
 
-    private static func color(_ number: UInt32) -> Color {
+    static func color(_ number: UInt32) -> Color {
         let part = { (shift: UInt32) in Double((number >> shift) & 0xff) / 255 }
         return Color(.sRGB, red: part(16), green: part(8), blue: part(0), opacity: part(24))
     }

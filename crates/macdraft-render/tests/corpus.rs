@@ -38,3 +38,46 @@ fn every_level_can_be_drawn() {
     assert!(count > 0, "no maps found");
     eprintln!("{count} levels drawn");
 }
+
+/// Thumbnails for new packs from real images (REQ-045). Only small packs, for the time.
+#[test]
+#[ignore = "needs real files, run make test-corpus"]
+fn images_of_packs_get_thumbnails() {
+    use macdraft_core::pack::{thumbnail_place, Pack};
+    use macdraft_render::{pack_thumbnail, thumbnail};
+    use rayon::prelude::*;
+    let root = std::env::var_os("MACDRAFT_CORPUS").expect("MACDRAFT_CORPUS is not set");
+    let packs = walkdir::WalkDir::new(PathBuf::from(root).join("packs")).follow_links(true);
+    let (mut count, mut failures) = (0, Vec::new());
+    for file in packs.sort_by_file_name() {
+        let file = file.unwrap().into_path();
+        let is_pack = file.extension().is_some_and(|e| e == "dungeondraft_pack");
+        if !is_pack || std::fs::metadata(&file).unwrap().len() > 30 << 20 {
+            continue;
+        }
+        let Ok(pack) = Pack::open(&file) else { continue };
+        let root = format!("res://packs/{}/", pack.id());
+        let images: Vec<(&String, &str)> = pack
+            .entries()
+            .keys()
+            .filter_map(|path| {
+                let inner = path.strip_prefix(&root)?;
+                Some((path, thumbnail_place(pack.id(), inner)?.1))
+            })
+            .collect();
+        let failed: Vec<String> = images
+            .par_iter()
+            .filter_map(|(path, kind)| {
+                let bytes = pack.read(path).ok()?;
+                // Images that cannot be read at all are no fault of the thumbnails.
+                let readable = thumbnail(&bytes, 64, false).is_ok();
+                (readable && pack_thumbnail(&bytes, kind).is_err()).then(|| (*path).clone())
+            })
+            .collect();
+        failures.extend(failed);
+        count += images.len();
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+    assert!(count > 0, "no images found");
+    eprintln!("{count} thumbnails made");
+}

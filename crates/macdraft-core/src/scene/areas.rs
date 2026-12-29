@@ -1,6 +1,5 @@
 //! Caves, materials and water.
 
-use super::light::add_line;
 use super::{
     layer, rgba, vertex, Builder, Effect, Kind, StripStyle, MISSING_IMAGE, MISSING_STRIP, WHITE,
 };
@@ -27,9 +26,24 @@ struct Pool<'a> {
     outlines: Vec<&'a [Vec2]>,
 }
 
+/// The walls of a cave: its outline, open at the entrances and where buildings stand, and whether
+/// each line is closed. Nothing if they cannot be calculated.
+pub(super) fn cave_lines(
+    cave: &Cave,
+    buildings: &[Vec<Vec2>],
+    offsets: Option<&Offsets>,
+) -> Option<Vec<(Vec<Vec2>, bool)>> {
+    let bitmap = |grid| Bitmap { grid, cell: CAVE_CELL, offsets, strength: 1.0, margin: 1.0 };
+    let closed = BitGrid::empty();
+    let entrances = cave.entrances.as_ref().unwrap_or(&closed);
+    let outlines = bitmap(&cave.bitmap).outlines();
+    let lines = geometry::cut_outlines(outlines, &bitmap(entrances).outlines());
+    lines.and_then(|lines| cut_again(lines, buildings))
+}
+
 impl Builder<'_> {
     /// The table that makes outlines irregular. It is needed only for caves and materials.
-    fn offsets(&mut self, level: &Level) -> Option<Offsets> {
+    pub(super) fn offsets(&mut self, level: &Level) -> Option<Offsets> {
         let distortion = self.map.world.distortion.as_ref()?;
         let materials = level.materials.iter().filter(|m| !m.bitmap.is_empty()).count();
         let caves = usize::from(level.cave.as_ref().is_some_and(|c| !c.bitmap.is_empty()));
@@ -113,15 +127,12 @@ impl Builder<'_> {
             [red, green, blue, 1.0 - ENTRANCE_FADE * open as f32]
         });
 
-        let outlines = bitmap(&cave.bitmap).outlines();
-        let lines = geometry::cut_outlines(outlines, &bitmap(entrances).outlines());
-        let lines = lines.and_then(|lines| cut_again(lines, buildings));
-        let Some(lines) = lines else {
+        let Some(lines) = cave_lines(cave, buildings, offsets) else {
             self.not_drawn.insert("caves", 1);
             return;
         };
+        self.cave_lines.clone_from(&lines);
         for (points, closed) in lines {
-            add_line(&mut self.cave_edges, points.clone(), closed);
             self.wall(&Wall {
                 at: 0,
                 common: Default::default(),

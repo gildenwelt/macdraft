@@ -22,6 +22,7 @@ use crate::building::{BuildingBrush, BuildingShape};
 use crate::material::MaterialStyle;
 use crate::pattern::{PatternBrush, PatternShape};
 use crate::roof::{RoofBrush, RoofMode, RoofType};
+use crate::scatter::ScatterBrush;
 use crate::water::{WaterBrush, WaterShape};
 use crate::workspace::lock;
 
@@ -49,16 +50,18 @@ pub struct PackFolder {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ExportDefaults {
-    /// `png` or `webp`.
+    /// `png`, `jpeg` or `webp`.
     pub format: String,
     pub ppi: u32,
     pub quality: u8,
     pub lossless: bool,
+    /// Universal VTT files instead of images (REQ-042).
+    pub universal_vtt: bool,
 }
 
 impl Default for ExportDefaults {
     fn default() -> Self {
-        Self { format: "png".into(), ppi: 256, quality: 90, lossless: false }
+        Self { format: "png".into(), ppi: 256, quality: 90, lossless: false, universal_vtt: false }
     }
 }
 
@@ -82,6 +85,8 @@ pub struct NewMapDefaults {
     pub terrain: Option<TextureRef>,
     /// The user's own sizes, besides the fixed ones.
     pub templates: Vec<SizeTemplate>,
+    /// Open the map wizard for the new map (REQ-044).
+    pub map_wizard: bool,
 }
 
 impl Default for NewMapDefaults {
@@ -94,6 +99,7 @@ impl Default for NewMapDefaults {
             building_wear: true,
             terrain: None,
             templates: Vec::new(),
+            map_wizard: false,
         }
     }
 }
@@ -269,6 +275,55 @@ impl WaterDefaults {
     }
 }
 
+/// How objects are scattered: the last choice (REQ-037). Colours are AARRGGBB texts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScatterDefaults {
+    pub on: bool,
+    pub textures: Vec<String>,
+    pub rotation: (f64, f64),
+    pub scale: (f64, f64),
+    pub spread: f64,
+    pub colors: Vec<String>,
+    pub under: bool,
+}
+
+impl Default for ScatterDefaults {
+    fn default() -> Self {
+        Self::from(&ScatterBrush::default())
+    }
+}
+
+impl From<&ScatterBrush> for ScatterDefaults {
+    fn from(brush: &ScatterBrush) -> Self {
+        Self {
+            on: brush.on,
+            textures: brush.textures.iter().map(|texture| texture.path().to_owned()).collect(),
+            rotation: brush.rotation,
+            scale: brush.scale,
+            spread: brush.spread,
+            colors: brush.colors.iter().map(|color| color.to_text()).collect(),
+            under: brush.under,
+        }
+    }
+}
+
+impl ScatterDefaults {
+    /// Colours that cannot be read are left out.
+    pub fn brush(&self) -> ScatterBrush {
+        ScatterBrush {
+            on: self.on,
+            textures: self.textures.iter().cloned().map(TextureRef::new).collect(),
+            rotation: self.rotation,
+            scale: self.scale,
+            spread: self.spread,
+            colors: self.colors.iter().filter_map(|text| Color::parse(text)).collect(),
+            under: self.under,
+        }
+        .clamped()
+    }
+}
+
 /// How roofs are drawn and what they look like: the last choice (REQ-036).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -385,6 +440,21 @@ pub struct MapState {
     pub composition: StoredComposition,
     /// Missing textures and those that are drawn instead (REQ-017).
     pub replacements: Replacements,
+    /// The picture over the map to draw after (REQ-040).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trace: Option<StoredTrace>,
+}
+
+/// A trace image as it is kept: the file, and where and how it is shown.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StoredTrace {
+    pub file: String,
+    pub scale: f64,
+    pub opacity: f64,
+    /// The middle of the image in map units.
+    pub x: f64,
+    pub y: f64,
+    pub visible: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -428,6 +498,24 @@ impl From<StoredComposition> for Composition {
     }
 }
 
+/// What the window for new packs starts with (REQ-045).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PackBuildDefaults {
+    /// The folder of raw assets used last.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<PackFolder>,
+    /// For packs without a description of their own.
+    pub author: String,
+    pub thumbnails: bool,
+}
+
+impl Default for PackBuildDefaults {
+    fn default() -> Self {
+        Self { folder: None, author: String::new(), thumbnails: true }
+    }
+}
+
 /// What is shown next to a map when it is opened: the one used last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -438,9 +526,37 @@ pub enum Sidebar {
     None,
 }
 
+/// Whose tags the library uses (REQ-039).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TagsMode {
+    /// Those of the packs.
+    #[default]
+    Packs,
+    /// The user's own book, which takes their place.
+    Own,
+}
+
+/// The tags by which the library filters objects: those of a set and further ones (REQ-039).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TagFilter {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+impl TagFilter {
+    pub fn is_empty(&self) -> bool {
+        self.set.is_none() && self.tags.is_empty()
+    }
+}
+
 #[derive(Default)]
 struct State {
     folders: Vec<PackFolder>,
+    /// Further folders with prefabs (REQ-038).
+    prefab_folders: Vec<PackFolder>,
     preferred: BTreeMap<String, String>,
     export: ExportDefaults,
     /// Newest first, as the next ones.
@@ -448,7 +564,12 @@ struct State {
     recent: Vec<TextureRef>,
     snaps: bool,
     sidebar: Sidebar,
+    /// The library tool used last, by its name; empty for the first one (REQ-047).
+    library_tool: String,
+    tags_mode: TagsMode,
+    tag_filter: TagFilter,
     new_map: NewMapDefaults,
+    pack_build: PackBuildDefaults,
     text: TextDefaults,
     building: BuildingDefaults,
     cave: CaveStyle,
@@ -456,6 +577,7 @@ struct State {
     material: MaterialStyle,
     pattern: PatternDefaults,
     roof: RoofDefaults,
+    scatter: ScatterDefaults,
     maps: HashMap<String, MapState>,
     /// Values that the files do not have yet, by key.
     changed: Map<String, Value>,
@@ -497,13 +619,19 @@ impl Settings {
                     let mut values = values.unwrap_or_default();
                     let mut wrong = Vec::new();
                     take(&mut values, "pack_folders", &mut state.folders, &mut wrong);
+                    let prefab_folders = &mut state.prefab_folders;
+                    take(&mut values, "prefab_folders", prefab_folders, &mut wrong);
                     take(&mut values, "preferred_packs", &mut state.preferred, &mut wrong);
                     take(&mut values, "export", &mut state.export, &mut wrong);
                     take(&mut values, "favorite_objects", &mut state.favorites, &mut wrong);
                     take(&mut values, "recent_objects", &mut state.recent, &mut wrong);
                     take(&mut values, "snap", &mut state.snaps, &mut wrong);
                     take(&mut values, "sidebar", &mut state.sidebar, &mut wrong);
+                    take(&mut values, "library_tool", &mut state.library_tool, &mut wrong);
+                    take(&mut values, "tags_mode", &mut state.tags_mode, &mut wrong);
+                    take(&mut values, "tag_filter", &mut state.tag_filter, &mut wrong);
                     take(&mut values, "new_map", &mut state.new_map, &mut wrong);
+                    take(&mut values, "pack_build", &mut state.pack_build, &mut wrong);
                     take(&mut values, "text", &mut state.text, &mut wrong);
                     take(&mut values, "building", &mut state.building, &mut wrong);
                     take(&mut values, "cave", &mut state.cave, &mut wrong);
@@ -511,6 +639,7 @@ impl Settings {
                     take(&mut values, "material", &mut state.material, &mut wrong);
                     take(&mut values, "pattern", &mut state.pattern, &mut wrong);
                     take(&mut values, "roof", &mut state.roof, &mut wrong);
+                    take(&mut values, "scatter", &mut state.scatter, &mut wrong);
                     if !wrong.is_empty() {
                         let text = format!("{SETTINGS}: {} cannot be used", wrong.join(", "));
                         state.problems.insert(SETTINGS, text);
@@ -545,6 +674,23 @@ impl Settings {
     /// Files that cannot be read or written.
     pub fn problems(&self) -> Vec<String> {
         lock(&self.inner.state).problems.values().cloned().collect()
+    }
+
+    /// Where the settings are kept, if anywhere.
+    pub fn folder(&self) -> Option<&Path> {
+        self.inner.folder.as_deref()
+    }
+
+    /// Folders with prefabs besides that of macDraft (REQ-038).
+    pub fn prefab_folders(&self) -> Vec<PackFolder> {
+        lock(&self.inner.state).prefab_folders.clone()
+    }
+
+    pub fn set_prefab_folders(&self, folders: Vec<PackFolder>) {
+        self.change(|state| {
+            state.changed.insert("prefab_folders".into(), json!(folders));
+            state.prefab_folders = folders;
+        });
     }
 
     pub fn pack_folders(&self) -> Vec<PackFolder> {
@@ -585,6 +731,19 @@ impl Settings {
 
     pub fn new_map(&self) -> NewMapDefaults {
         lock(&self.inner.state).new_map.clone()
+    }
+
+    pub fn pack_build(&self) -> PackBuildDefaults {
+        lock(&self.inner.state).pack_build.clone()
+    }
+
+    pub fn set_pack_build(&self, defaults: PackBuildDefaults) {
+        if self.pack_build() != defaults {
+            self.change(|state| {
+                state.changed.insert("pack_build".into(), json!(defaults));
+                state.pack_build = defaults;
+            });
+        }
     }
 
     pub fn text(&self) -> TextStyle {
@@ -643,6 +802,20 @@ impl Settings {
             self.change(|state| {
                 state.changed.insert("roof".into(), json!(roof));
                 state.roof = roof;
+            });
+        }
+    }
+
+    pub fn scatter(&self) -> ScatterBrush {
+        lock(&self.inner.state).scatter.brush()
+    }
+
+    pub fn set_scatter(&self, brush: &ScatterBrush) {
+        let scatter = ScatterDefaults::from(&brush.clone().clamped());
+        if lock(&self.inner.state).scatter != scatter {
+            self.change(|state| {
+                state.changed.insert("scatter".into(), json!(scatter));
+                state.scatter = scatter;
             });
         }
     }
@@ -744,6 +917,32 @@ impl Settings {
     }
 
     /// What is shown next to a map that is opened.
+    pub fn tags_mode(&self) -> TagsMode {
+        lock(&self.inner.state).tags_mode
+    }
+
+    pub fn set_tags_mode(&self, mode: TagsMode) {
+        if self.tags_mode() != mode {
+            self.change(|state| {
+                state.tags_mode = mode;
+                state.changed.insert("tags_mode".into(), json!(mode));
+            });
+        }
+    }
+
+    pub fn tag_filter(&self) -> TagFilter {
+        lock(&self.inner.state).tag_filter.clone()
+    }
+
+    pub fn set_tag_filter(&self, filter: TagFilter) {
+        if self.tag_filter() != filter {
+            self.change(|state| {
+                state.changed.insert("tag_filter".into(), json!(filter));
+                state.tag_filter = filter;
+            });
+        }
+    }
+
     pub fn sidebar(&self) -> Sidebar {
         lock(&self.inner.state).sidebar
     }
@@ -755,6 +954,21 @@ impl Settings {
         self.change(|state| {
             state.sidebar = sidebar;
             state.changed.insert("sidebar".into(), json!(sidebar));
+        });
+    }
+
+    /// The library tool used last, by its name; empty if none was used yet (REQ-047).
+    pub fn library_tool(&self) -> String {
+        lock(&self.inner.state).library_tool.clone()
+    }
+
+    pub fn set_library_tool(&self, tool: &str) {
+        if self.library_tool() == tool {
+            return;
+        }
+        self.change(|state| {
+            state.library_tool = tool.to_owned();
+            state.changed.insert("library_tool".into(), json!(tool));
         });
     }
 
@@ -922,7 +1136,15 @@ mod tests {
         let path = |name: &str| TextureRef::new(format!("res://{name}"));
         let replacements = [(path("old.png"), path("new.png"))].into();
         let (level, composition) = (Some(level), composition.into());
-        MapState { level, place, grid: true, below, composition, replacements }
+        let trace = Some(StoredTrace {
+            file: "/sketch.png".into(),
+            scale: 2.0,
+            opacity: 0.25,
+            x: 10.0,
+            y: -3.5,
+            visible: false,
+        });
+        MapState { level, place, grid: true, below, composition, replacements, trace }
     }
 
     #[test]
@@ -933,9 +1155,27 @@ mod tests {
         assert!(!path.exists(), "nothing is written without a change");
         let folders = vec![PackFolder { path: "/a ü".into(), bookmark: Some("AA==".into()) }];
         settings.set_pack_folders(folders.clone());
+        let prefab_folders = vec![PackFolder { path: "/prefabs".into(), bookmark: None }];
+        settings.set_prefab_folders(prefab_folders.clone());
+        settings.set_tags_mode(TagsMode::Own);
+        let filter = TagFilter { set: Some("Forest".into()), tags: vec!["Trees".into()] };
+        settings.set_tag_filter(filter.clone());
         settings.set_preferred_packs([("id".into(), "/file".into())].into());
-        let export = ExportDefaults { format: "webp".into(), ppi: 70, quality: 5, lossless: true };
+        let export = ExportDefaults {
+            format: "webp".into(),
+            ppi: 70,
+            quality: 5,
+            lossless: true,
+            universal_vtt: true,
+        };
         settings.set_export(export.clone());
+        assert!(settings.pack_build().thumbnails);
+        let pack_build = PackBuildDefaults {
+            folder: Some(PackFolder { path: "/raw".into(), bookmark: Some("b".into()) }),
+            author: "Someone".into(),
+            thumbnails: false,
+        };
+        settings.set_pack_build(pack_build.clone());
         let object = |number: usize| TextureRef::new(format!("res://{number}.png"));
         for number in (0..150).chain([100]) {
             settings.add_recent_object(object(number));
@@ -946,12 +1186,15 @@ mod tests {
         settings.set_snaps(true);
         assert_eq!(settings.sidebar(), Sidebar::Library);
         settings.set_sidebar(Sidebar::Selection);
+        assert_eq!(settings.library_tool(), "");
+        settings.set_library_tool("lights");
         let template = SizeTemplate { name: "Hall".into(), width: 7, height: 9 };
         let new_map = NewMapDefaults {
             width: 48,
             object_shadow: false,
             terrain: Some(object(7)),
             templates: vec![template],
+            map_wizard: true,
             ..NewMapDefaults::default()
         };
         settings.set_new_map(new_map.clone());
@@ -1001,19 +1244,34 @@ mod tests {
             texture: Some(object(8)),
         };
         settings.set_roof(&roof);
+        let scatter = ScatterBrush {
+            on: true,
+            textures: vec![object(5), object(6)],
+            rotation: (-90.0, 45.0),
+            scale: (0.5, 2.0),
+            spread: 1.5,
+            colors: vec![Color { a: 255, r: 1, g: 2, b: 3 }],
+            under: true,
+        };
+        settings.set_scatter(&scatter);
         settings.set_map("/map", state(3));
         settings.save();
 
         let again = Settings::open(Some(path));
         assert!(!again.is_new() && again.problems().is_empty());
         assert_eq!(again.pack_folders(), folders);
+        assert_eq!(again.prefab_folders(), prefab_folders);
+        assert_eq!(again.tags_mode(), TagsMode::Own);
+        assert_eq!(again.tag_filter(), filter);
         assert_eq!(again.preferred_packs()["id"], "/file");
         assert_eq!(again.export(), export);
         let recent = again.recent_objects();
         assert_eq!((recent.len(), &recent[..2]), (100, &[object(100), object(149)][..]));
         assert!(again.snaps() && again.favorite_objects() == [object(2)]);
         assert_eq!(again.sidebar(), Sidebar::Selection);
+        assert_eq!(again.library_tool(), "lights");
         assert_eq!(again.new_map(), new_map);
+        assert_eq!(again.pack_build(), pack_build);
         assert_eq!(again.text(), text);
         assert_eq!(again.building(), building);
         assert_eq!(again.cave(), cave);
@@ -1021,6 +1279,7 @@ mod tests {
         assert_eq!(again.material(), material);
         assert_eq!(again.pattern(), pattern);
         assert_eq!(again.roof(), roof);
+        assert_eq!(again.scatter(), scatter);
         assert_eq!(again.map("/map"), Some(state(3)));
         assert_eq!(again.map("/other"), None);
     }
