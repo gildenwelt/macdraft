@@ -98,6 +98,17 @@ How the original changes the size of a map (D):
 - Floor cells and their colours, terrain weights and the bitmaps of caves and materials are copied into grids of the new size at that shift; what lies outside is lost, new terrain samples belong to the first slot.
 - Afterwards its undo history is empty.
 
+How the original changes settings and levels (D):
+
+- The grid textures are `res://textures/grid/dashes.png`, `dotted_line.png`, `narrow_line.png` and `thick_line.png`, offered as Dashes, Dotted, Narrow Line and Thick Line.
+- The wear textures are `res://textures/wear/grime.png`, `dust.png`, `noise.png` and `scratched.png`, or none.
+- A new level is inserted first in the list, so it gets index 0 and every other level moves down by one; the level shown before stays the current one.
+  It is empty as in a new map, or a copy of a level whose elements all get new ids, with the references to walls following them.
+- Deleting a level is not possible for the last one; the current level is then the one above, or the next one if the first was deleted.
+  Afterwards its undo history is empty.
+- Levels are reordered by dragging; the current level stays the same level.
+- How macDraft does this is described in [DEC-055](../decisions/055-level-changes-rebuild-the-map.md).
+
 An `embedded` entry (D) has `width`, `height`, `format` (`raw` = RGBA8 pixels, `png`; default `raw`) and `data` (Base64).
 Elements refer to it as `embedded://<name>`.
 

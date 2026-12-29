@@ -351,3 +351,60 @@ fn packs_are_built_again_from_their_files() {
     assert!(count > 0, "no packs found");
     eprintln!("{count} packs with {files} files built again");
 }
+
+/// Every level of every map is copied and deleted again, and the order of the levels is reversed
+/// (REQ-046).
+#[test]
+#[ignore = "needs real files, run make test-corpus"]
+fn levels_are_copied_deleted_and_ordered() {
+    use macdraft_core::map::{with_level_order, with_new_level, without_level};
+    let ids = |map: &MapFile| {
+        let (mut seen, mut twice) = (std::collections::BTreeSet::new(), 0);
+        let mut open = vec![&map.document()["world"]["levels"]];
+        while let Some(value) = open.pop() {
+            match value {
+                serde_json::Value::Array(list) => open.extend(list),
+                serde_json::Value::Object(object) => {
+                    if let Some(id) = object.get("node_id").and_then(serde_json::Value::as_str) {
+                        twice += usize::from(!seen.insert(id.to_owned()));
+                    }
+                    open.extend(object.values());
+                }
+                _ => {}
+            }
+        }
+        twice
+    };
+    let (mut count, mut failures) = (0, Vec::new());
+    for file in WalkDir::new(corpus("maps")).follow_links(true).sort_by_file_name() {
+        let file = file.unwrap().into_path();
+        if file.extension().is_none_or(|e| e != "dungeondraft_map") {
+            continue;
+        }
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        let Ok(map) = MapFile::from_bytes(&std::fs::read(&file).unwrap()) else { continue };
+        let read = |text: &str| MapFile::from_bytes(text.as_bytes()).unwrap();
+        let known = ids(&map);
+        for level in &map.world.levels {
+            let (text, _) = with_new_level(&map, "Copy", Some(level.index)).unwrap();
+            let copied = read(&text);
+            if copied.issues.len() > map.issues.len() || ids(&copied) > known {
+                failures.push(format!("{name}: copy of level {}", level.index));
+            }
+            let (text, _) = without_level(&copied, 0).unwrap();
+            if read(&text).world.levels != map.world.levels {
+                failures.push(format!("{name}: copy of level {} not deleted", level.index));
+            }
+            count += 1;
+        }
+        let reverse: Vec<u32> = (0..map.world.levels.len() as u32).rev().collect();
+        let (text, _) = with_level_order(&map, &reverse).unwrap();
+        let (text, _) = with_level_order(&read(&text), &reverse).unwrap();
+        if read(&text).world.levels != map.world.levels {
+            failures.push(format!("{name}: reversed twice differs"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+    assert!(count > 0, "no maps found");
+    eprintln!("{count} levels copied and deleted");
+}

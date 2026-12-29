@@ -519,3 +519,31 @@
 
 /* Menus */
 "Map" = "Karte";
+
+/* Map settings and levels (REQ-046) */
+"Add Level…" = "Ebene hinzufügen …";
+"Ambient Light" = "Umgebungslicht";
+"Copy of" = "Kopie von";
+"Dashes" = "Striche";
+"Delete Level…" = "Ebene löschen …";
+"Delete the level?" = "Ebene löschen?";
+"Deleting a level cannot be undone and clears the steps to take back." = "Das Löschen einer Ebene lässt sich nicht rückgängig machen und leert die Schritte zum Zurücknehmen.";
+"Done" = "Fertig";
+"Dotted" = "Punkte";
+"Dust" = "Staub";
+"Grid Color" = "Rasterfarbe";
+"Grime" = "Schmutz";
+"Level %@" = "Ebene %@";
+"Levels" = "Ebenen";
+"Map Settings…" = "Karteneinstellungen …";
+"Narrow Line" = "Schmale Linie";
+"New Level" = "Neue Ebene";
+"Noise" = "Rauschen";
+"Other" = "Andere";
+"Scratched" = "Kratzer";
+"Switch to the new level" = "Zur neuen Ebene wechseln";
+"The first level lies on top. Adding, deleting and moving levels clear the steps to take back." = "Die erste Ebene liegt oben. Hinzufügen, Löschen und Verschieben von Ebenen leeren die Schritte zum Zurücknehmen.";
+"The light where no light source shines, as it appears with lighting on." = "Das Licht dort, wo keine Lichtquelle scheint, sichtbar bei eingeschalteter Beleuchtung.";
+"The new level lies on top of the others." = "Die neue Ebene liegt über den anderen.";
+"Thick Line" = "Dicke Linie";
+"Wear" = "Abnutzung";

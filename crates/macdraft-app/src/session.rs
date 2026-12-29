@@ -185,6 +185,9 @@ pub(crate) struct State {
     pub(crate) trace: TraceState,
     /// The map was resized: the place shown no longer fits it (REQ-041).
     pub(crate) forget_place: bool,
+    /// The levels were created, deleted or ordered anew: the level the next window shows, which
+    /// has another index in the new map (REQ-046).
+    pub(crate) moved_level: Option<u32>,
 }
 
 pub(crate) struct Shared {
@@ -281,6 +284,7 @@ impl Session {
             is_finished: false,
             trace: TraceState::new(trace),
             forget_place: false,
+            moved_level: None,
         };
         let shared = Arc::new(Shared {
             workspace: workspace.clone(),
@@ -723,10 +727,15 @@ impl Shared {
                 scale: scale / density,
             };
             MapState {
-                level: state.status.level,
+                level: state.moved_level.or(state.status.level),
                 place: state.view.place().map(place).filter(|_| !state.forget_place),
                 grid: state.status.grid,
-                below: state.below.iter().map(|(level, below)| (*level, *below)).collect(),
+                // Indices of the old levels mean nothing in the new map.
+                below: if state.moved_level.is_some() {
+                    Default::default()
+                } else {
+                    state.below.iter().map(|(level, below)| (*level, *below)).collect()
+                },
                 composition: state.status.composition.into(),
                 replacements: state.replacements.clone(),
                 trace: state.trace.stored(),

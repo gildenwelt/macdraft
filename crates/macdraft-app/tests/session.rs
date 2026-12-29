@@ -837,6 +837,49 @@ fn at(x: f64, y: f64) -> Vec2 {
 }
 
 #[test]
+fn map_settings_and_levels_change() {
+    use macdraft_core::edit::{GridStyle, Wear};
+    let workspace = workspace();
+    let session = open(&workspace, &fixtures::sample_map());
+    let original = session.text().unwrap();
+    let red = Color { a: 255, r: 200, g: 10, b: 10 };
+    assert_eq!(session.map_look().grid_style, Some(GridStyle::Dotted));
+    assert_eq!(session.grid_palette().len(), 4);
+    assert!(session.set_grid_style(GridStyle::Dashes));
+    assert!(session.set_grid_color(red));
+    assert!(session.set_building_wear(Some(Wear::Noise)));
+    assert!(session.set_ambient_light(red));
+    assert!(session.rename_level(0, "Cellar"));
+    assert!(!session.rename_level(0, "Cellar"), "nothing changes");
+    let look = session.map_look();
+    assert_eq!(
+        (look.grid_style, look.grid_color, look.wear),
+        (Some(GridStyle::Dashes), red, Some(Some(Wear::Noise)))
+    );
+    assert_eq!(session.ambient_light(), Some(red));
+    assert_eq!(session.info().levels[0].label, "Cellar");
+    for _ in 0..5 {
+        assert!(session.undo());
+    }
+    assert_eq!(session.text().unwrap(), original);
+
+    let (text, shown) = session.with_new_level("Attic", None, false).unwrap();
+    let two = MapFile::from_bytes(text.as_bytes()).unwrap();
+    assert_eq!((two.world.levels.len(), shown), (2, 1), "the shown level moved down");
+    let (_, shown) = session.with_new_level("Attic", Some(0), true).unwrap();
+    assert_eq!(shown, 0, "the new level is shown");
+    assert!(session.without_level(0).is_err(), "the last level stays");
+    let session = open(&workspace, &serde_json::from_str(&text).unwrap());
+    session.select_level(1);
+    let (text, shown) = session.with_level_order(&[1, 0]).unwrap();
+    let swapped = MapFile::from_bytes(text.as_bytes()).unwrap();
+    assert_eq!((swapped.world.levels[0].label.as_str(), shown), ("Ground", 0));
+    let (text, shown) = session.without_level(1).unwrap();
+    let one = MapFile::from_bytes(text.as_bytes()).unwrap();
+    assert_eq!((one.world.levels[0].label.as_str(), shown), ("Attic", 0));
+}
+
+#[test]
 fn the_map_wizard_rolls_one_step_at_a_time() {
     use macdraft_core::generate::{Design, Wizard};
     let workspace = workspace();

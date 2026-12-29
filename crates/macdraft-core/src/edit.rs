@@ -10,6 +10,7 @@ mod pattern;
 mod portal;
 mod prefab;
 mod roof;
+mod settings;
 mod shape;
 mod terrain;
 mod text;
@@ -47,6 +48,10 @@ pub use prefab::{Prefab, PrefabError, MAX_PREFAB_BYTES, MAX_PREFAB_ELEMENTS, PRE
 pub use roof::{
     roof_box, roof_contains, roof_eave, roof_outline, roof_width, RoofShading, RoofStyle,
     ROOF_WIDTHS, SHADE_CONTRASTS, SUN_DIRECTIONS,
+};
+pub use settings::{
+    set_ambient_light, set_building_wear, set_grid_color, set_grid_style, set_level_label,
+    GridStyle, Wear, MAX_LABEL,
 };
 pub use shape::{least, nearest, PointChange, WIDTHS};
 pub use terrain::{TerrainBrush, TerrainSwitch, TerrainWeights, BRUSH_SIZES, SAMPLE, STRENGTHS};
@@ -1083,7 +1088,7 @@ impl<'a> Editor<'a> {
 const COUNTERS: &[&str] = &["next_node_id", "next_prefab_id"];
 
 /// Hands out ids that are not used anywhere in the map.
-struct Counter {
+pub(crate) struct Counter {
     key: &'static str,
     stored: Option<Value>,
     next: i64,
@@ -1091,7 +1096,7 @@ struct Counter {
 }
 
 impl Counter {
-    fn new(map: &MapFile, key: &'static str, field: &str) -> Self {
+    pub(crate) fn new(map: &MapFile, key: &'static str, field: &str) -> Self {
         let stored = map.document()["world"].get(key).cloned();
         let number = |value: &Value| variant::parse_id(value.as_str()?).map(i64::from);
         let mut highest = -1;
@@ -1110,11 +1115,17 @@ impl Counter {
         Self { key, stored, next, is_used: false }
     }
 
-    fn next(&mut self) -> Option<Value> {
+    pub(crate) fn next(&mut self) -> Option<Value> {
         let id = i32::try_from(self.next).ok()?;
         self.next += 1;
         self.is_used = true;
         Some(variant::id_to_text(id).into())
+    }
+
+    /// The value of the counter in the map after the ids taken, if any were.
+    pub(crate) fn finish(&self) -> Option<Value> {
+        let after = variant::id_to_text(i32::try_from(self.next).ok()?);
+        self.is_used.then(|| after.into())
     }
 
     fn change(self) -> Option<Change> {

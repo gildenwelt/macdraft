@@ -5,7 +5,8 @@ import MacDraftCore
 @MainActor
 final class MapModel: ObservableObject {
     let session: MapSession
-    let info: MapInfo
+    /// Names of levels change with the map (REQ-046).
+    @Published private(set) var info: MapInfo
     @Published private(set) var status: SessionStatus
     /// The chosen objects, paths and walls (REQ-018, REQ-022).
     @Published private(set) var selection: ChosenElements
@@ -40,6 +41,7 @@ final class MapModel: ObservableObject {
                 showsSelection = false
                 showsLibrary = false
                 showsWizard = false
+                showsSettings = false
             } else {
                 cancelReplacing()
             }
@@ -52,6 +54,7 @@ final class MapModel: ObservableObject {
                 showsMissing = false
                 showsLibrary = false
                 showsWizard = false
+                showsSettings = false
             }
             rememberSidebar()
             markLights()
@@ -64,6 +67,7 @@ final class MapModel: ObservableObject {
                 showsMissing = false
                 showsSelection = false
                 showsWizard = false
+                showsSettings = false
             } else {
                 stopPlacing()
                 stopPainting()
@@ -79,6 +83,18 @@ final class MapModel: ObservableObject {
                 showsMissing = false
                 showsSelection = false
                 showsLibrary = false
+                showsSettings = false
+            }
+        }
+    }
+    /// Settings of the map and its levels next to the map (REQ-046).
+    @Published var showsSettings = false {
+        didSet {
+            if showsSettings {
+                showsMissing = false
+                showsSelection = false
+                showsLibrary = false
+                showsWizard = false
             }
         }
     }
@@ -177,6 +193,10 @@ final class MapModel: ObservableObject {
         let before = status
         status = Timing.measure("  status", least: 5) { session.status() }
         if status.revision != before.revision {
+            let fresh = session.info()
+            if fresh != info {
+                info = fresh
+            }
             missing = Timing.measure("  missing", least: 5) { session.missing() }
             replaced = Timing.measure("  replaced", least: 5) { session.replaced() }
         }
@@ -372,13 +392,14 @@ final class MapModel: ObservableObject {
     }
 
     var showsInspector: Bool {
-        get { showsMissing || showsSelection || showsLibrary || showsWizard }
+        get { showsMissing || showsSelection || showsLibrary || showsWizard || showsSettings }
         set {
             if !newValue {
                 showsMissing = false
                 showsSelection = false
                 showsLibrary = false
                 showsWizard = false
+                showsSettings = false
             }
         }
     }
@@ -435,6 +456,24 @@ final class MapModel: ObservableObject {
         let document = self.document
         DispatchQueue.main.async {
             document?.replaceMap(with: content)
+        }
+        return nil
+    }
+
+    /// Creates, deletes or orders levels; the window then gets the new map (REQ-046). Returns why
+    /// it failed.
+    func changeLevels(_ change: (MapSession) throws -> ChangedLevels) -> String? {
+        let changed: ChangedLevels
+        do {
+            changed = try change(session)
+        } catch LevelChangeError.Failed(let reason) {
+            return reason
+        } catch {
+            return error.localizedDescription
+        }
+        let document = self.document
+        DispatchQueue.main.async {
+            document?.replaceLevels(with: changed)
         }
         return nil
     }

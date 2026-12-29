@@ -4,10 +4,10 @@ use std::sync::Arc;
 
 use macdraft_ffi::{
     back_up_map, Brush, ChangeObserver, ColorFilter, Composition, Core, ElementKind, ExportCheck,
-    ExportDefaults, ExportProgress, ExportSettings, Grip, ImageFormat, LevelFile, LineProperty,
-    MapArea, MapContent, MapSession, MissingOrigin, ObjectScope, ObjectTag, OpenError,
-    PackBuildDefaults, PackBuildError, PackFolder, PackProgress, SaveError, SessionPhase,
-    WallJoint,
+    ExportDefaults, ExportProgress, ExportSettings, GridStyle, Grip, ImageFormat, LevelFile,
+    LineProperty, MapArea, MapContent, MapSession, MissingOrigin, ObjectScope, ObjectTag,
+    OpenError, PackBuildDefaults, PackBuildError, PackFolder, PackProgress, SaveError,
+    SessionPhase, WallJoint, WearChoice,
 };
 use macdraft_fixtures as fixtures;
 
@@ -170,6 +170,32 @@ fn packs_are_built_from_folders() {
     let again = core.scan_pack(path("")).unwrap();
     assert!(again.has_id);
     assert_eq!(again.form, form);
+}
+
+#[test]
+fn map_settings_and_levels_change() {
+    let core = Core::new(1 << 30, None, Arc::new(Silent));
+    let map = content(&fixtures::sample_map().to_string()).unwrap();
+    let session = MapSession::new(core.clone(), map, None, Arc::new(Silent));
+    let look = session.map_look();
+    assert_eq!((look.grid_style, look.wear), (Some(GridStyle::Dotted), WearChoice::None));
+    assert!(session.set_grid_style(GridStyle::ThickLine));
+    assert!(session.set_building_wear(WearChoice::Dust));
+    assert!(!session.set_building_wear(WearChoice::Other));
+    assert!(session.set_grid_color(0x7fff_0000));
+    assert!(session.set_ambient_light(0xff20_3040));
+    assert_eq!(session.ambient_light(), Some(0xff20_3040));
+    assert!(session.rename_level(0, "Cellar".into()));
+    let look = session.map_look();
+    assert_eq!(look.grid_color, 0x7fff_0000);
+    assert_eq!((look.grid_style, look.wear), (Some(GridStyle::ThickLine), WearChoice::Dust));
+    let changed = session.with_new_level("Attic".into(), Some(0), true).unwrap();
+    assert_eq!(changed.level, 0);
+    let next = MapSession::new(core, changed.content, None, Arc::new(Silent));
+    let labels: Vec<String> = next.info().levels.into_iter().map(|level| level.label).collect();
+    assert_eq!(labels, ["Attic", "Cellar"]);
+    assert!(next.with_level_order(vec![0, 0]).is_err());
+    assert_eq!(next.without_level(0).unwrap().level, 0);
 }
 
 #[test]

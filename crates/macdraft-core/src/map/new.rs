@@ -16,6 +16,8 @@ pub const NEW_MAP_SIDES: RangeInclusive<u32> = 1..=500;
 
 /// Textures of the original that a new map names, as the original does.
 const GRID: &str = "res://textures/grid/dotted_line.png";
+/// The palette of the grid in a new map, also for maps without one.
+pub const GRID_COLORS: [&str; 4] = ["7fffffff", "7fcccccc", "7f333333", "7f000000"];
 const WEAR: &str = "res://textures/wear/grime.png";
 const CAVE: &str = "res://textures/caves/colorable/floor.png";
 const TERRAIN: [&str; 4] = [
@@ -100,7 +102,7 @@ fn document(new: &NewMap) -> Value {
                     "object_custom_colors": object_colors,
                     "scatter_custom_colors": object_colors,
                     "light_colors": colors(&["ffeccd8b", "ffeaefca", "ff80beff", "ffffad58", "ff4dd569"]),
-                    "grid_colors": colors(&["7fffffff", "7fcccccc", "7f333333", "7f000000"]),
+                    "grid_colors": colors(&GRID_COLORS),
                     "deep_water_colors": colors(&["ff3aa19a", "ff8bceb0", "ffffcc55", "ff3c8ab8"]),
                     "shallow_water_colors": colors(&["ff3ac3b2", "ff8bceb0", "ffcc5555", "ff54c1da"]),
                     "cave_ground_colors": colors(&["ff7f7e71"]),
@@ -135,7 +137,8 @@ fn document(new: &NewMap) -> Value {
     })
 }
 
-fn level(width: usize, height: usize) -> Value {
+/// An empty level as the original makes it, for new maps and new levels (REQ-046).
+pub(crate) fn level(width: usize, height: usize) -> Value {
     let cells = width * height;
     // Four bits per cell and side, and three more.
     let bits = (4 * width + 3) * (4 * height + 3);

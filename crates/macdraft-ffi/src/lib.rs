@@ -64,6 +64,74 @@ pub enum ResizeError {
     Map { reason: String },
 }
 
+/// The patterns of the grid the original offers (REQ-046).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum GridStyle {
+    Dashes,
+    Dotted,
+    NarrowLine,
+    ThickLine,
+}
+
+impl From<macdraft_core::edit::GridStyle> for GridStyle {
+    fn from(style: macdraft_core::edit::GridStyle) -> Self {
+        use macdraft_core::edit::GridStyle as Core;
+        match style {
+            Core::Dashes => Self::Dashes,
+            Core::Dotted => Self::Dotted,
+            Core::NarrowLine => Self::NarrowLine,
+            Core::ThickLine => Self::ThickLine,
+        }
+    }
+}
+
+impl From<GridStyle> for macdraft_core::edit::GridStyle {
+    fn from(style: GridStyle) -> Self {
+        match style {
+            GridStyle::Dashes => Self::Dashes,
+            GridStyle::Dotted => Self::Dotted,
+            GridStyle::NarrowLine => Self::NarrowLine,
+            GridStyle::ThickLine => Self::ThickLine,
+        }
+    }
+}
+
+/// The wear of buildings and caves: none, one the original offers, or another texture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum WearChoice {
+    None,
+    Grime,
+    Dust,
+    Noise,
+    Scratched,
+    /// A texture the original does not offer; it stays until another is chosen.
+    Other,
+}
+
+/// The look of the whole map.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct MapLook {
+    /// Nothing for a grid texture the original does not offer.
+    pub grid_style: Option<GridStyle>,
+    /// AARRGGBB.
+    pub grid_color: u32,
+    pub wear: WearChoice,
+}
+
+/// A map with levels created, deleted or ordered anew, and the level it shows.
+#[derive(uniffi::Record)]
+pub struct ChangedLevels {
+    pub content: Arc<MapContent>,
+    pub level: u32,
+}
+
+/// Why the levels cannot be changed (REQ-046).
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum LevelChangeError {
+    #[error("{reason}")]
+    Failed { reason: String },
+}
+
 /// Why a pack cannot be built (REQ-045).
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum PackBuildError {
@@ -1150,6 +1218,15 @@ pub struct TerrainInfo {
 pub struct ObjectTag {
     pub name: String,
     pub count: u64,
+}
+
+fn changed_levels(
+    result: Result<(String, u32), macdraft_core::map::LevelError>,
+) -> Result<ChangedLevels, LevelChangeError> {
+    let failed = |reason: String| LevelChangeError::Failed { reason };
+    let (text, level) = result.map_err(|error| failed(error.to_string()))?;
+    let map = MapFile::from_bytes(text.as_bytes()).map_err(|error| failed(error.to_string()))?;
+    Ok(ChangedLevels { content: Arc::new(MapContent { map: Arc::new(map) }), level })
 }
 
 fn number_of(color: Color) -> u32 {
@@ -3197,6 +3274,86 @@ impl MapSession {
     pub fn text(&self) -> Result<Vec<u8>, SaveError> {
         let text = self.session.text().map_err(|reason| SaveError::Map { reason })?;
         Ok(text.into_bytes())
+    }
+
+    /// The grid and the wear of the map (REQ-046).
+    pub fn map_look(&self) -> MapLook {
+        use macdraft_core::edit::Wear;
+        let look = self.session.map_look();
+        MapLook {
+            grid_style: look.grid_style.map(GridStyle::from),
+            grid_color: number_of(look.grid_color),
+            wear: match look.wear {
+                None => WearChoice::Other,
+                Some(None) => WearChoice::None,
+                Some(Some(Wear::Grime)) => WearChoice::Grime,
+                Some(Some(Wear::Dust)) => WearChoice::Dust,
+                Some(Some(Wear::Noise)) => WearChoice::Noise,
+                Some(Some(Wear::Scratched)) => WearChoice::Scratched,
+            },
+        }
+    }
+
+    /// Colours that the map offers for the grid, as AARRGGBB.
+    pub fn grid_palette(&self) -> Vec<u32> {
+        self.session.grid_palette().into_iter().map(number_of).collect()
+    }
+
+    /// Of the shown level, as AARRGGBB.
+    pub fn ambient_light(&self) -> Option<u32> {
+        self.session.ambient_light().map(number_of)
+    }
+
+    /// One step to take back each; they return whether the map has changed.
+    pub fn set_grid_style(&self, style: GridStyle) -> bool {
+        self.session.set_grid_style(style.into())
+    }
+
+    pub fn set_grid_color(&self, color: u32) -> bool {
+        self.session.set_grid_color(color_of(color))
+    }
+
+    /// `Other` changes nothing.
+    pub fn set_building_wear(&self, wear: WearChoice) -> bool {
+        use macdraft_core::edit::Wear;
+        let wear = match wear {
+            WearChoice::None => None,
+            WearChoice::Grime => Some(Wear::Grime),
+            WearChoice::Dust => Some(Wear::Dust),
+            WearChoice::Noise => Some(Wear::Noise),
+            WearChoice::Scratched => Some(Wear::Scratched),
+            WearChoice::Other => return false,
+        };
+        self.session.set_building_wear(wear)
+    }
+
+    /// Of the shown level.
+    pub fn set_ambient_light(&self, color: u32) -> bool {
+        self.session.set_ambient_light(color_of(color))
+    }
+
+    pub fn rename_level(&self, index: u32, label: String) -> bool {
+        self.session.rename_level(index, &label)
+    }
+
+    /// The map with a new level on top, as a copy of `copy_of` or empty. This window keeps showing
+    /// the old map: the new one takes its place as a whole, without steps to take back.
+    pub fn with_new_level(
+        &self,
+        label: String,
+        copy_of: Option<u32>,
+        switch_to: bool,
+    ) -> Result<ChangedLevels, LevelChangeError> {
+        changed_levels(self.session.with_new_level(&label, copy_of, switch_to))
+    }
+
+    pub fn without_level(&self, index: u32) -> Result<ChangedLevels, LevelChangeError> {
+        changed_levels(self.session.without_level(index))
+    }
+
+    /// `order` names the present indices, the new first one first.
+    pub fn with_level_order(&self, order: Vec<u32>) -> Result<ChangedLevels, LevelChangeError> {
+        changed_levels(self.session.with_level_order(&order))
     }
 
     /// Replaces the floors, walls of buildings and cave of the shown level with a floor plan of the

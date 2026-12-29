@@ -109,6 +109,9 @@ enum MainMenu {
                     #selector(MapDocument.changeMapSize(_:))),
                 item(
                     String(localized: "Map Wizard…"), #selector(MapDocument.showMapWizard(_:))),
+                item(
+                    String(localized: "Map Settings…"),
+                    #selector(MapDocument.showMapSettings(_:))),
             ])
     }
 

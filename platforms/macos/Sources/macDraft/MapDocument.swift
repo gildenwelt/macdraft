@@ -142,6 +142,15 @@ final class MapDocument: NSDocument {
     @objc func exportImage(_ sender: Any?) { model?.startExport() }
     @objc func changeMapSize(_ sender: Any?) { model?.showsResize = true }
     @objc func showMapWizard(_ sender: Any?) { model?.showsWizard = true }
+    @objc func showMapSettings(_ sender: Any?) { model?.showsSettings = true }
+
+    /// Levels were created, deleted or ordered anew (REQ-046): the new map takes the place of the
+    /// old one, on the level it names, with the settings still open.
+    func replaceLevels(with changed: ChangedLevels) {
+        replaceMap(with: changed.content)
+        model?.session.selectLevel(index: changed.level)
+        model?.showsSettings = true
+    }
 
     /// The map with another size takes the place of the old one as a whole (REQ-041). As in the
     /// original, the steps before cannot be taken back; Revert to Saved still can.
@@ -190,7 +199,8 @@ final class MapDocument: NSDocument {
         case #selector(duplicateObjects(_:)),
             #selector(bringToFront(_:)), #selector(sendToBack(_:)):
             return model.canEdit
-        case #selector(exportImage(_:)), #selector(changeMapSize(_:)), #selector(showMapWizard(_:)):
+        case #selector(exportImage(_:)), #selector(changeMapSize(_:)), #selector(showMapWizard(_:)),
+            #selector(showMapSettings(_:)):
             return !model.isChoosing
         case #selector(toggleLibrary(_:)):
             mark(model.showsLibrary)

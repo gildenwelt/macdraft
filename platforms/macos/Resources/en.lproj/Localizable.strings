@@ -519,3 +519,31 @@
 
 /* Menus */
 "Map" = "Map";
+
+/* Map settings and levels (REQ-046) */
+"Add Level…" = "Add Level…";
+"Ambient Light" = "Ambient Light";
+"Copy of" = "Copy of";
+"Dashes" = "Dashes";
+"Delete Level…" = "Delete Level…";
+"Delete the level?" = "Delete the level?";
+"Deleting a level cannot be undone and clears the steps to take back." = "Deleting a level cannot be undone and clears the steps to take back.";
+"Done" = "Done";
+"Dotted" = "Dotted";
+"Dust" = "Dust";
+"Grid Color" = "Grid Color";
+"Grime" = "Grime";
+"Level %@" = "Level %@";
+"Levels" = "Levels";
+"Map Settings…" = "Map Settings…";
+"Narrow Line" = "Narrow Line";
+"New Level" = "New Level";
+"Noise" = "Noise";
+"Other" = "Other";
+"Scratched" = "Scratched";
+"Switch to the new level" = "Switch to the new level";
+"The first level lies on top. Adding, deleting and moving levels clear the steps to take back." = "The first level lies on top. Adding, deleting and moving levels clear the steps to take back.";
+"The light where no light source shines, as it appears with lighting on." = "The light where no light source shines, as it appears with lighting on.";
+"The new level lies on top of the others." = "The new level lies on top of the others.";
+"Thick Line" = "Thick Line";
+"Wear" = "Wear";
